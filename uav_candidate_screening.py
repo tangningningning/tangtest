@@ -7,6 +7,7 @@ from time import perf_counter
 from cache_lstm_mappo import hit_rates
 from offloading_ga import build_legal_node_sets
 from uav_mobility_controller import MotionUnavailable, joint_trajectory, movement_cost
+from uav_predictive_greedy import GreedyForwardEvaluator, GreedyWork
 from uav_target_optimizer import (
     EvaluationUnavailable, ForwardEvaluator, TargetSelection, candidate_targets, predicted_demand,
 )
@@ -50,6 +51,7 @@ class TopKSelection:
     current_position_utility: float | None
     old_target_utility: float | None
     rounds: tuple[ExactRound, ...]
+    greedy_work: GreedyWork | None = None
 
 
 def _validate_top_k(value):
@@ -141,6 +143,15 @@ def screen_coordinate_round(evaluator, current, candidates, *, top_k):
 
 def select_top_k(optimizer, slot, forecast, old_targets, *, top_k):
     """用原优化器的输入、几何及精确评价执行独立的全局 Top-K 搜索。"""
+    return _select_top_k(optimizer, slot, forecast, old_targets, top_k, ForwardEvaluator)
+
+
+def select_greedy_top3(optimizer, slot, forecast, old_targets):
+    """使用相同筛选流程和贪心 KKT 前瞻进行独立验证。"""
+    return _select_top_k(optimizer, slot, forecast, old_targets, 3, GreedyForwardEvaluator)
+
+
+def _select_top_k(optimizer, slot, forecast, old_targets, top_k, evaluator_type):
     _validate_top_k(top_k)
     positions = {u.node_id: u.position_xy_m for u in slot.uavs}
     motion, total_slots = optimizer.motion, optimizer.total_slots
@@ -150,15 +161,16 @@ def select_top_k(optimizer, slot, forecast, old_targets, *, top_k):
     def feasible(targets):
         return joint_trajectory(positions, targets, total_slots, slot.slot, motion, old_targets, demand.horizon)[0]
 
-    evaluator = ForwardEvaluator(slot, demand, motion, total_slots, optimizer.forward_parameters,
-                                 optimizer.previous_labels, old_targets)
+    evaluator = evaluator_type(slot, demand, motion, total_slots, optimizer.forward_parameters,
+                               optimizer.previous_labels, old_targets)
     rounds = []
     position_score = old_score = None
 
     def result(targets, status, score):
         selection = TargetSelection(dict(targets), status, score, evaluator.ga_calls, len(evaluator.cache),
                                     evaluator.ga_seconds)
-        return TopKSelection(selection, position_score, old_score, tuple(rounds))
+        return TopKSelection(selection, position_score, old_score, tuple(rounds),
+                             getattr(evaluator, 'greedy_work', None))
 
     def fallback(status):
         targets = old_targets if old_targets is not None and feasible(old_targets) else positions
