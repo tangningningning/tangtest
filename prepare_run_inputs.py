@@ -1,6 +1,6 @@
 """只读准备逐服务时延候选和式(60)训练节点统计。"""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import hashlib
 import json
 import math
@@ -10,8 +10,7 @@ import numpy as np
 
 from cache_lstm_mappo import service_report_totals, slot_local_reports
 from communication_model import CommunicationModel
-from cpu_kkt import ReferenceTimePolicy
-from offloading_ga import FitnessEvaluator
+from offloading_ga import build_legal_node_sets
 from parameter_initialization import build_baseline_environment_kwargs
 from project_configuration import DEFAULT_PROJECT_CONFIG
 from simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
@@ -51,7 +50,7 @@ def load_inputs(project_root, config_path):
     protocol_files = {*paths.values(), *(root/name for name in (
         '模型2.pdf', 'task_generation.py', 'prepare_run_inputs.py', 'network_topology.py',
         'simulation_environment.py', 'communication_model.py', 'cpu_kkt.py', 'offloading_ga.py',
-        'solve_snapshot.py'))}
+        'solve_snapshot.py', 'cloud_kkt.py'))}
     return dict(root=root, docs=docs, kwargs=kwargs, manifest=manifest, splits=splits,
                 metadata=metadata, trajectory=trajectory, vehicle_count=counts,
                 manifest_path=manifest_path,
@@ -142,67 +141,121 @@ def summarize_reference_delays(slots):
     return results
 
 
+def solve_reference_fixed_point(coefficients, *, tolerance=1e-11):
+    """求正参考表的自洽解，使用与正式 KKT 相同的平方根权重。"""
+    coefficients = np.asarray(coefficients, dtype=np.float64)
+    if (coefficients.ndim != 2 or coefficients.shape[0] != coefficients.shape[1]
+            or not np.isfinite(coefficients).all() or (coefficients < 0).any()):
+        raise ConfigurationError('Calibration coefficient matrix must be finite, square and nonnegative')
+    diagonal = np.diag(coefficients)
+    if not (diagonal > 0).all():
+        raise ConfigurationError('Every service requires positive observed baseline delay')
+    reference = diagonal.copy()
+    for step in range(1, 10001):
+        root_ref = np.sqrt(reference)
+        updated = root_ref * (coefficients @ (1 / root_ref))
+        if not np.isfinite(updated).all() or not (updated > 0).all():
+            raise ConfigurationError('Nonfinite reference fixed point')
+        residual = float(np.max(np.abs(np.log(updated) - np.log(reference))))
+        if residual <= tolerance:
+            return reference, step, residual
+        reference = updated
+    raise ConfigurationError('Reference fixed point has not met the residual tolerance')
+
+
+def _calibration_coefficients(slot, model):
+    """固定就近合法方案，提取每服务的完成时延系数。"""
+    legal = build_legal_node_sets(slot)
+    if not legal.complete or not slot.tasks:
+        raise ConfigurationError(f'Calibration requires a complete legal domain at slot {slot.slot}')
+    by_receiver = defaultdict(list)
+    for task in slot.tasks:
+        distances = slot.reachability_by_vehicle[task.vehicle_id].distances_m
+        nodes = legal.nodes_by_task[task.task_id]
+        node = slot.cloud.node_id if nodes == (slot.cloud.node_id,) else min(nodes,key=lambda n:(distances[n],n))
+        by_receiver[node].append(task)
+    counts = np.zeros(len(TASK_TYPES),dtype=np.int64)
+    terms = np.zeros((len(TASK_TYPES),len(TASK_TYPES)),dtype=np.float64)
+    edges = {n.node_id:n for n in (*slot.rsus,*slot.uavs)}
+    for node,tasks in by_receiver.items():
+        for task in tasks:
+            counts[task.service_type-1] += 1
+        if node == slot.cloud.node_id:
+            pools = (('data_bits',slot.cloud.shared_upload_capacity_bit_per_s),
+                     ('cpu_cycles',slot.cloud.shared_cpu_capacity_cycle_per_s))
+        else:
+            rates = model.evaluate_edge_node(slot,node,tasks,None)
+            for task in tasks:
+                terms[task.service_type-1,task.service_type-1] += rates[task.vehicle_id].upload_delay_s
+            pools = (('cpu_cycles',edges[node].compute_capacity_cycle_per_s),)
+        for demand,capacity in pools:
+            if capacity is None or not math.isfinite(capacity) or capacity<=0:
+                raise ConfigurationError(f'Calibration missing positive pool capacity: {node}/{demand}')
+            roots = np.zeros(len(TASK_TYPES),dtype=np.float64)
+            for task in tasks:
+                roots[task.service_type-1] += math.sqrt(getattr(task,demand))
+            terms += np.outer(roots,roots) / capacity
+    return counts,terms
+
+
 def calibration_candidates(inputs, task_seed):
-    """明确候选口径后计算原始秒数，保留正式逐服务参考表的空值。"""
+    """候选独立任务批次用自洽的时延权重校准，三种聚合分别求解。"""
     if type(task_seed) is not int or task_seed < 0:
         raise ConfigurationError('Calibration requires an explicit nonnegative task seed')
     kwargs = inputs['kwargs']
     topology = kwargs['topology']
     physics = ('.uplink_bandwidth_hz:', '.uplink_noise_power_w:', '.position.z_m:',
-               '.max_3d_distance_m:', '.cpu_capacity_cycle_per_s:', '.transmit_power_w:')
+               '.max_3d_distance_m:', '.cpu_capacity_cycle_per_s:', '.transmit_power_w:',
+               '.shared_upload_capacity_bit_per_s:', '.shared_cpu_capacity_cycle_per_s:')
     missing = [x for x in topology.missing_parameters if any(field in x for field in physics)]
-    communication = CommunicationModel(topology.communication_parameters(inputs['docs']['system']['communication']))
+    model = CommunicationModel(topology.communication_parameters(inputs['docs']['system']['communication']))
     missing.extend(f'communication.{field}' for n in topology.edge_nodes
-                   for field in communication.parameters.missing_gain_parameters(n))
-    blockers = list(dict.fromkeys(missing))
-    if blockers:
-        raise ConfigurationError('Calibration inputs are not approved/ready: ' + ', '.join(blockers))
+                   for field in model.parameters.missing_gain_parameters(n))
+    if missing:
+        raise ConfigurationError('Calibration physical inputs unavailable: ' + ', '.join(dict.fromkeys(missing)))
     splits = selected_splits(inputs, 'reference_time_calibration_split_ids', 'calibration')
-    policy = ReferenceTimePolicy(mode='uniform_raw_delay', uniform_reference_confirmed=True,
-        uniform_reference_evidence='Equal pre-normalization weights solely for this offline candidate baseline')
+    methods = ('task_pooled_s','equal_nonempty_slot_s','system_vehicle_weighted_s')
+    size = len(TASK_TYPES)
+    numerators = np.zeros((len(methods),size,size),dtype=np.float64)
+    denominators = np.zeros((len(methods),size),dtype=np.float64)
     task_digest = hashlib.sha256()
-
-    def evaluated_slots():
-        for split in splits:
-            window = (split['start_time_s'], split['end_time_s'])
-            with Model2Environment.from_project(inputs['root'], seed=task_seed,
-                    observation_window_time_s=window, **kwargs) as env:
-                for _ in range(env.num_slots):
-                    slot = env.step()
-                    if not slot.tasks or slot.coordinate_anomalies:
-                        raise ConfigurationError(f'Invalid calibration slot: {split["id"]}/{slot.slot}')
-                    evaluator = FitnessEvaluator(slot, communication, None, reference_policy=policy)
-                    evaluator.prepare()
-                    assignments = {}
-                    for task in slot.tasks:
-                        legal = evaluator.legal.nodes_by_task[task.task_id]
-                        distances = slot.reachability_by_vehicle[task.vehicle_id].distances_m
-                        assignments[task.task_id] = (slot.cloud.node_id if legal == (slot.cloud.node_id,)
-                            else min(legal, key=lambda node: (distances[node], node)))
-                    evaluation = evaluator.evaluate(assignments)
-                    delays = {}
-                    for task in sorted(slot.tasks, key=lambda task: task.vehicle_id):
-                        delay = evaluation.task_delays[task.task_id]['completion_delay_s']
-                        delays.setdefault(task.service_type, []).append(delay)
-                        record = (split['id'], slot.source_time_s, task.task_id, task.vehicle_id,
-                                  task.service_type, task.data_bits, task.cpu_cycles)
-                        task_digest.update((json.dumps(record, ensure_ascii=False, separators=(',', ':'),
-                                                       allow_nan=False)+'\n').encode('utf-8'))
-                    yield len(slot.active_vehicle_ids), delays
-
-    samples = evaluated_slots()
-    try:
-        services = summarize_reference_delays(samples)
-    finally:
-        samples.close()
+    observed_windows = []
+    for split in splits:
+        window = (split['start_time_s'],split['end_time_s'])
+        seen = 0
+        with Model2Environment.from_project(inputs['root'],seed=task_seed,
+                observation_window_time_s=window,**kwargs) as env:
+            for _ in range(env.num_slots):
+                slot = env.step()
+                counts, terms = _calibration_coefficients(slot,model)
+                vehicles = len(slot.active_vehicle_ids)
+                observed = counts>0
+                equal_slot = np.divide(1.,counts,out=np.zeros(size),where=observed)
+                numerators += np.stack((terms,terms*equal_slot[:,None],terms/vehicles))
+                denominators += np.stack((counts,observed,counts/vehicles))
+                for task in sorted(slot.tasks,key=lambda t:t.vehicle_id):
+                    record=(split['id'],slot.source_time_s,task.task_id,task.vehicle_id,task.service_type,
+                            task.data_bits,task.cpu_cycles)
+                    task_digest.update((json.dumps(record,ensure_ascii=False,separators=(',', ':'),
+                                                   allow_nan=False)+chr(10)).encode('utf-8'))
+                    seen += 1
+            observed_windows.append(dict(split_id=split['id'],start_s=window[0],end_s=window[1],
+                                         active_slots=env.num_slots,generated_tasks=seen))
+    if (denominators<=0).any():
+        raise ConfigurationError('Every service must have positive calibration sample support')
+    candidates = {}
+    for method,numerator,denominator in zip(methods,numerators,denominators):
+        refs,steps,residual = solve_reference_fixed_point(numerator/denominator[:,None])
+        candidates[method] = dict(seconds=dict(zip(TASK_TYPES,refs.tolist())),iterations=steps,
+                                  maximum_log_residual=residual,denominator=denominator.tolist())
     verify_sources(inputs)
-    return dict(status='candidate_only_approval_required', formal_reference_frozen=False, task_seed=task_seed,
-        split_ids=[s['id'] for s in splits], topology_id=topology.topology_id,
-        source_files_sha256=inputs['manifest']['source_files_sha256'],
-        input_fingerprints={str(path): digest for path, digest in inputs['fingerprints'].items()},
-        protocol='nearest_legal_edge_static_c0_unweighted_kkt_abc',
-        canonical_task_batch_sha256=task_digest.hexdigest(),
-        actual_task_count=sum(result['tasks'] for result in services.values()), services=services)
+    return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
+        topology_id=topology.topology_id,protocol='nearest_legal_static_c0_kkt_self_consistent_abc_v1',
+        calibration_task_manifest=dict(task_seed_candidate=task_seed,windows=observed_windows,
+            canonical_task_batch_sha256=task_digest.hexdigest(),actual_task_count=int(denominators[0].sum()),
+            tasks_by_service=dict(zip(TASK_TYPES,denominators[0].astype(int).tolist())),
+            service_slots=dict(zip(TASK_TYPES,denominators[1].astype(int).tolist()))),
+        input_fingerprints={str(path):digest for path,digest in inputs['fingerprints'].items()},candidates=candidates)
 
 
 def summarize_training_reports(slots, node_ids):
