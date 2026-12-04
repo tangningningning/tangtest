@@ -1,12 +1,15 @@
-"""未接入正式入口的 UAV 两阶段候选筛选原型。"""
+"""独立调用的 UAV 全局 Top-K 候选筛选与正式精确复评。"""
 
 from dataclasses import dataclass, replace
 import math
+from time import perf_counter
 
 from cache_lstm_mappo import hit_rates
 from offloading_ga import build_legal_node_sets
-from uav_mobility_controller import joint_trajectory, movement_cost
-from uav_target_optimizer import EvaluationUnavailable
+from uav_mobility_controller import MotionUnavailable, joint_trajectory, movement_cost
+from uav_target_optimizer import (
+    EvaluationUnavailable, ForwardEvaluator, TargetSelection, candidate_targets, predicted_demand,
+)
 
 
 @dataclass(frozen=True)
@@ -14,6 +17,44 @@ class ScreenedTarget:
     targets: dict
     ranking_utility: float
     exact_score_cached: bool
+    proxy_rank: int | None = None
+
+
+@dataclass(frozen=True)
+class ScreenedRound:
+    feasible_alternatives: int
+    proxy_evaluations: int
+    finalists: tuple[ScreenedTarget, ...]
+
+
+@dataclass(frozen=True)
+class ExactCandidate:
+    screened: ScreenedTarget
+    utility: float
+
+
+@dataclass(frozen=True)
+class ExactRound:
+    initial_targets: dict
+    initial_utility: float
+    screening: ScreenedRound
+    proxy_seconds: float
+    exact_seconds: float
+    exact_candidates: tuple[ExactCandidate, ...]
+    selected_targets: dict | None
+
+
+@dataclass(frozen=True)
+class TopKSelection:
+    selection: TargetSelection
+    current_position_utility: float | None
+    old_target_utility: float | None
+    rounds: tuple[ExactRound, ...]
+
+
+def _validate_top_k(value):
+    if type(value) is not int or value < 1:
+        raise ValueError('Top-K must be an explicit positive integer')
 
 
 def _joint_target_key(targets):
@@ -68,17 +109,14 @@ def optimistic_target_utility(evaluator, path, velocities):
     return score
 
 
-def screen_coordinate_round(evaluator, current, candidates, *, max_per_uav):
-    """基准完整评价后筛选单坐标替换，按原遍历顺序返回。"""
-    if type(max_per_uav) is not int or max_per_uav < 1:
-        raise ValueError('max_per_uav must be an explicit positive integer')
+def screen_coordinate_round(evaluator, current, candidates, *, top_k):
+    """全局选出 K 个尚未复评的新目标，保留可直接复用的精确分数。"""
+    _validate_top_k(top_k)
     positions = {u.node_id: u.position_xy_m for u in evaluator.slot.uavs}
-    ranked = []
-    current_key = _joint_target_key(current)
+    known, new = [], []
+    seen = {_joint_target_key(current)}
     for node in sorted(candidates):
-        known, new = [], []
-        seen = {current_key}
-        for index, target in enumerate(candidates[node]):
+        for target in candidates[node]:
             trial = {**current, node: target}
             key = _joint_target_key(trial)
             if key in seen:
@@ -88,11 +126,79 @@ def screen_coordinate_round(evaluator, current, candidates, *, max_per_uav):
                 evaluator.slot.slot, evaluator.motion, evaluator.old_targets, evaluator.demand.horizon)
             if not feasible:
                 continue
+            index = len(known) + len(new)
             if key in evaluator.cache:
                 known.append((index, ScreenedTarget(trial, evaluator.cache[key], True)))
             else:
                 score = optimistic_target_utility(evaluator, path, velocities)
                 new.append((index, ScreenedTarget(trial, score, False)))
-        selected = sorted(new, key=lambda entry: -entry[1].ranking_utility)[:max_per_uav]
-        ranked.extend(candidate for _, candidate in sorted(known + selected, key=lambda entry: entry[0]))
-    return tuple(ranked)
+    shortlist = sorted(new, key=lambda entry: -entry[1].ranking_utility)[:top_k]
+    ranked = [(index, replace(candidate, proxy_rank=rank))
+              for rank, (index, candidate) in enumerate(shortlist, 1)]
+    finalists = tuple(candidate for _, candidate in sorted(known + ranked, key=lambda entry: entry[0]))
+    return ScreenedRound(len(known) + len(new), len(new), finalists)
+
+
+def select_top_k(optimizer, slot, forecast, old_targets, *, top_k):
+    """用原优化器的输入、几何及精确评价执行独立的全局 Top-K 搜索。"""
+    _validate_top_k(top_k)
+    positions = {u.node_id: u.position_xy_m for u in slot.uavs}
+    motion, total_slots = optimizer.motion, optimizer.total_slots
+    motion.validate(positions)
+    demand = predicted_demand(slot, forecast, total_slots)
+
+    def feasible(targets):
+        return joint_trajectory(positions, targets, total_slots, slot.slot, motion, old_targets, demand.horizon)[0]
+
+    evaluator = ForwardEvaluator(slot, demand, motion, total_slots, optimizer.forward_parameters,
+                                 optimizer.previous_labels, old_targets)
+    rounds = []
+    position_score = old_score = None
+
+    def result(targets, status, score):
+        selection = TargetSelection(dict(targets), status, score, evaluator.ga_calls, len(evaluator.cache),
+                                    evaluator.ga_seconds)
+        return TopKSelection(selection, position_score, old_score, tuple(rounds))
+
+    def fallback(status):
+        targets = old_targets if old_targets is not None and feasible(old_targets) else positions
+        if not feasible(targets):
+            raise MotionUnavailable('Current joint geometry is infeasible; no safe fallback can be declared')
+        return result(targets, status, None)
+
+    if not demand.evaluation_feasible:
+        return fallback('e_eval_zero_no_search')
+    try:
+        evaluator.prepare()
+        if type(optimizer.rounds) is not int or optimizer.rounds < 1:
+            return fallback('coordination_budget_missing')
+        if not feasible(positions):
+            raise MotionUnavailable('Current joint positions violate the model constraints')
+        candidates = candidate_targets(slot, demand, motion, old_targets)
+        position_score = evaluator.evaluate(positions)
+        current, score = positions, position_score
+        if old_targets is not None and feasible(old_targets):
+            old_score = evaluator.evaluate(old_targets)
+            if old_score > score:
+                current, score = dict(old_targets), old_score
+
+        for _ in range(optimizer.rounds):
+            started = perf_counter()
+            screening = screen_coordinate_round(evaluator, current, candidates, top_k=top_k)
+            proxy_seconds = perf_counter() - started
+            started = perf_counter()
+            exact = []
+            best_target, best_score = None, score
+            for candidate in screening.finalists:
+                value = evaluator.evaluate(candidate.targets)
+                exact.append(ExactCandidate(candidate, value))
+                if value > best_score:
+                    best_target, best_score = candidate.targets, value
+            rounds.append(ExactRound(current, score, screening, proxy_seconds, perf_counter() - started,
+                                     tuple(exact), best_target))
+            if best_target is None:
+                break
+            current, score = best_target, best_score
+        return result(current, 'coordinated_target_selected', score)
+    except EvaluationUnavailable as error:
+        return fallback(str(error))
