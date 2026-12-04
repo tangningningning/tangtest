@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<edges>
+    <edge id="H_r0_c0_c1_E" from="J00" to="J01" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r0_c1_c0_W" from="J01" to="J00" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r0_c1_c2_E" from="J01" to="J02" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r0_c2_c1_W" from="J02" to="J01" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r1_c0_c1_E" from="J10" to="J11" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r1_c1_c0_W" from="J11" to="J10" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r1_c1_c2_E" from="J11" to="J12" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r1_c2_c1_W" from="J12" to="J11" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r2_c0_c1_E" from="J20" to="J21" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r2_c1_c0_W" from="J21" to="J20" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r2_c1_c2_E" from="J21" to="J22" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="H_r2_c2_c1_W" from="J22" to="J21" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c0_r0_r1_N" from="J00" to="J10" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c0_r1_r0_S" from="J10" to="J00" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c0_r1_r2_N" from="J10" to="J20" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c0_r2_r1_S" from="J20" to="J10" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c1_r0_r1_N" from="J01" to="J11" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c1_r1_r0_S" from="J11" to="J01" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c1_r1_r2_N" from="J11" to="J21" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c1_r2_r1_S" from="J21" to="J11" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c2_r0_r1_N" from="J02" to="J12" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c2_r1_r0_S" from="J12" to="J02" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c2_r1_r2_N" from="J12" to="J22" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+    <edge id="V_c2_r2_r1_S" from="J22" to="J12" priority="1" numLanes="1" speed="13.8888888889" width="3.500" />
+</edges>

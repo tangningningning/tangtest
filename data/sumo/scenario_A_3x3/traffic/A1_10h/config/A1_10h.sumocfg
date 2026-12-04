@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <input>
+    <net-file value="../../../network/scenario_A.net.xml" />
+    <route-files value="../routes/vehicle_routes_10h.rou.xml" />
+  </input>
+  <time>
+    <begin value="0" />
+    <end value="36600" />
+    <step-length value="1.0" />
+  </time>
+  <report>
+    <no-step-log value="true" />
+    <duration-log.disable value="true" />
+  </report>
+</configuration>

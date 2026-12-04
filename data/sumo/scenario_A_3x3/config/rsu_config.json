@@ -1,0 +1,24 @@
+{
+  "scenario_id": "A_3x3",
+  "count": 9,
+  "coordinate_unit": "m",
+  "communication_radius_m": 260.0,
+  "communication_condition": "sqrt((x_v-x_r)^2+(y_v-y_r)^2) <= communication_radius_m",
+  "radius_source": "Researcher specified for scenario A; latest model2 PDF gives only the symbol delta_RSU^com",
+  "placement": "5.5 m inward offset from each junction center into a roadside corner; not in a lane",
+  "roadside_clearance_basis": "7 m total two-way carriageway; 3.5 m half-width plus 2 m setback in both axes",
+  "sumo_to_model2_coordinate_shift_xy_m": [3.5, 3.5],
+  "rsus": [
+    {"id":"R00","junction_id":"J00","x_m":5.5,"y_m":5.5,"model2_x_m":9.0,"model2_y_m":9.0},
+    {"id":"R01","junction_id":"J01","x_m":265.5,"y_m":5.5,"model2_x_m":269.0,"model2_y_m":9.0},
+    {"id":"R02","junction_id":"J02","x_m":514.5,"y_m":5.5,"model2_x_m":518.0,"model2_y_m":9.0},
+    {"id":"R10","junction_id":"J10","x_m":5.5,"y_m":265.5,"model2_x_m":9.0,"model2_y_m":269.0},
+    {"id":"R11","junction_id":"J11","x_m":265.5,"y_m":265.5,"model2_x_m":269.0,"model2_y_m":269.0},
+    {"id":"R12","junction_id":"J12","x_m":514.5,"y_m":265.5,"model2_x_m":518.0,"model2_y_m":269.0},
+    {"id":"R20","junction_id":"J20","x_m":5.5,"y_m":514.5,"model2_x_m":9.0,"model2_y_m":518.0},
+    {"id":"R21","junction_id":"J21","x_m":265.5,"y_m":514.5,"model2_x_m":269.0,"model2_y_m":518.0},
+    {"id":"R22","junction_id":"J22","x_m":514.5,"y_m":514.5,"model2_x_m":518.0,"model2_y_m":518.0}
+  ],
+  "cache_capacity_bit": null,
+  "compute_capacity_cycle_per_s": null
+}

@@ -1,0 +1,37 @@
+{
+  "network_file": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.net.xml",
+  "network_location": {
+    "netOffset": "0.00,0.00",
+    "convBoundary": "0.00,0.00,520.00,520.00",
+    "origBoundary": "0.00,0.00,520.00,520.00",
+    "projParameter": "!"
+  },
+  "network_coordinate_unit_from_project_config": "m",
+  "network_coordinate_type_from_project_config": "local Cartesian",
+  "vehicle_coordinates_used": "trajectory x,y (SUMO local Cartesian frame)",
+  "rsu_coordinates_used": "rsu_config_10h.json x_m,y_m (SUMO local Cartesian frame)",
+  "model2_coordinates_relation": "x_model2=x_sumo+3.5; y_model2=y_sumo+3.5; RSU model2 coords obey same translation",
+  "coordinate_transform_error_count": 0,
+  "original_radius_m": 260.0,
+  "analysis_radius_m": 300.0,
+  "rsu_position_hash_original": "dc43afc44d382f73783df8378c0fc5908511f26c848b923080505e2a7f697ed7",
+  "rsu_position_hash_10h": "85005cae525ef2e85396ab85d95a10f17679015f248e8e7522c5253ae1092370",
+  "rsu_ids_count": 9,
+  "rsu_positions_unchanged": true,
+  "distance_calculation": "sqrt((x_vehicle-x_rsu)^2+(y_vehicle-y_rsu)^2) <= 300 m; x/y and x_m/y_m used, avoiding duplicate translation",
+  "coordinate_stats_vehicle_sumo": {
+    "x_min": -1.75,
+    "x_max": 521.75,
+    "y_min": -1.75,
+    "y_max": 521.75
+  },
+  "coordinate_stats_vehicle_model2": {
+    "x_min": 1.75,
+    "x_max": 525.25,
+    "y_min": 1.75,
+    "y_max": 525.25
+  },
+  "network_external_boundary_xy": "0.00,0.00,520.00,520.00",
+  "vehicle_coordinates_use_lane_offsets": true,
+  "vehicle_row_count": 977602
+}

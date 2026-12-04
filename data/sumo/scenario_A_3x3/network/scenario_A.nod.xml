@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<nodes>
+    <node id="J00" x="0.000" y="0.000" type="priority" />
+    <node id="J01" x="260.000" y="0.000" type="priority" />
+    <node id="J02" x="520.000" y="0.000" type="priority" />
+    <node id="J10" x="0.000" y="260.000" type="priority" />
+    <node id="J11" x="260.000" y="260.000" type="priority" />
+    <node id="J12" x="520.000" y="260.000" type="priority" />
+    <node id="J20" x="0.000" y="520.000" type="priority" />
+    <node id="J21" x="260.000" y="520.000" type="priority" />
+    <node id="J22" x="520.000" y="520.000" type="priority" />
+</nodes>

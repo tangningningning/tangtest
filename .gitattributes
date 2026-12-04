@@ -1,0 +1,10 @@
+# 保存进入实验指纹协议的输入字节，包括换行
+/config/project_config.json -text
+/task_generation.py -text
+/data/model2_preparation/**/dataset_manifest.json -text
+/data/model2_preparation/**/split_manifest.json -text
+/data/model2_preparation/**/training_xy_statistics.json -text
+/data/sumo/scenario_A_3x3/**/run_metadata.json -text
+/data/sumo/scenario_A_3x3/config/network_config.json -text
+/data/sumo/scenario_A_3x3/network/scenario_A.net.xml -text
+/reports/GA-KKT正式参数建议_v2.json -text

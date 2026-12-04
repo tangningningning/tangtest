@@ -30,3 +30,18 @@ __pycache__/
 /data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/
 /data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/figures/
 /data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/coverage/vehicle_*.csv
+
+# 非本实验的本地场景及历史数据
+/data/sumo/scenario_B_real_map/
+/data/sumo/scenario_A_3x3/traffic/A1_stable/
+
+# 可复现的 A1 原始和逐车派生输出
+/data/sumo/scenario_A_3x3/traffic/A1_10h/demand/
+/data/sumo/scenario_A_3x3/traffic/A1_10h/routes/
+/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/*
+!/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/*summary.json
+!/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_hour.csv
+/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/dwell/
+/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/traffic/*.csv
+/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/coverage/rsu_vehicle_coverage_per_second_300m.csv
+/reports/*历史可用性_*.csv

@@ -4,6 +4,9 @@ from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
+import subprocess
+import sys
+from importlib.metadata import PackageNotFoundError, version
 import argparse
 import hashlib
 import json
@@ -404,6 +407,50 @@ def collect_training_batch(system, jobs, log, batch_id, trainer):
     return outcomes, metrics
 
 
+def experiment_version(prepared):
+    """记录实际代码、配置、冻结制品和 Conda 运行环境版本。"""
+    root = prepared['root']
+    def git_value(*arguments):
+        try:
+            result = subprocess.run(('git','-C',str(root),*arguments), capture_output=True,
+                                    text=True,encoding='utf-8',errors='replace',check=False,timeout=15)
+        except (OSError,subprocess.TimeoutExpired):
+            return None
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    commit = git_value('rev-parse','HEAD')
+    branch = git_value('branch','--show-current')
+    git_status = git_value('status','--porcelain')
+    distribution = []
+    for path in sorted((Path(sys.prefix)/'conda-meta').glob('*.json')):
+        record = json.loads(path.read_text(encoding='utf-8'))
+        distribution.append({key:record[key] for key in ('name','version','build') if key in record})
+    runtime = {}
+    for name in ('numpy','torch','PyMuPDF'):
+        try:
+            runtime[name] = version(name)
+        except PackageNotFoundError:
+            runtime[name] = None
+    dataset = prepared['documents']['experiment']['task_arrivals']['dataset_id']
+    frozen = root/'data'/'model2_preparation'/'task_arrivals'/dataset/'dataset_manifest.json'
+    informer = prepared['documents']['uav']['informer']
+    weights_path = informer.get('weights_path')
+    if not weights_path and informer['training'].get('output_directory'):
+        weights_path = Path(informer['training']['output_directory'])/'informer_best.pt'
+    weights = root/weights_path if weights_path else None
+    return {
+        'git': {'commit':commit,'branch':branch or None,
+                'working_tree_clean':None if git_status is None else not git_status},
+        'python_sha256': {path.name:file_hash(path) for path in sorted(root.glob('*.py'))},
+        'configuration_sha256':file_hash(prepared['paths']['project']),
+        'model2_pdf_sha256':file_hash(root/'模型2.pdf'),
+        'frozen_task_manifest_sha256':file_hash(frozen) if frozen.is_file() else None,
+        'informer_weights_sha256':file_hash(weights) if weights and weights.is_file() else None,
+        'conda': {'environment':Path(sys.prefix).name, 'python_version':sys.version.split()[0],
+                  'packages':distribution,'runtime_distributions':runtime},
+    }
+
+
 def configuration_snapshot(system):
     """保存配置内容、代码和制品标识，不扫描或泄漏未来车辆状态。"""
     p = system.settings
@@ -421,7 +468,7 @@ def configuration_snapshot(system):
                  'solve_snapshot.py'):
         paths['code:'+name] = p['root']/name
     archive = p.get('task_arrival_archive')
-    return {'topology_id': p['topology_id'],
+    return {'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
             'node_index_by_id': dict(p['topology'].node_index_by_id),
             'edge_index_by_id': dict(p['topology'].edge_index_by_id),
             'mode': system.mode, 'configurations': p['documents'], 'data_manifest': p['manifest'],
@@ -538,6 +585,7 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
     return {'status': result.status, 'dataset_id': manifest['dataset_id'], 'cache_basis': 'static_c0',
             'topology_id': slot.topology_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
             'solve_snapshot': snapshot.to_record(), 'result': result,
+            'experiment_version': experiment_version(p),
             'utility_inputs': {'expected_hit_rate': expected_hit, 'actual_hit_rate': actual_hit,
                                'normalized_mean_delay': normalized_delay, 'cache_update_cost': snapshot.cache_update_cost,
                                'previous_movement_cost': 0.,

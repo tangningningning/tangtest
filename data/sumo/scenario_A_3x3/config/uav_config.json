@@ -1,0 +1,25 @@
+{
+  "scenario_id": "A_3x3",
+  "count": 3,
+  "motion_model": "continuous horizontal movement; UAVs are not SUMO vehicles",
+  "coordinate_unit": "m",
+  "coordinate_frame": "SUMO local Cartesian frame",
+  "sumo_to_model2_coordinate_shift_xy_m": [3.5, 3.5],
+  "fixed_altitude_m": null,
+  "max_horizontal_speed_m_per_s": null,
+  "max_3d_communication_distance_m": null,
+  "horizontal_coverage_radius_formula": "sqrt((max_3d_communication_distance_m)^2 - fixed_altitude_m^2), requiring max_3d_communication_distance_m > fixed_altitude_m",
+  "minimum_horizontal_separation_m": null,
+  "activity_area_xy_m": [[-3.5, -3.5], [523.5, 523.5]],
+  "model2_activity_area_xy_m": [[0.0, 0.0], [527.0, 527.0]],
+  "initial_positions_are_candidates_not_final_values": true,
+  "initial_positions_xy_m": [
+    {"id":"U0","x_m":130.0,"y_m":130.0,"model2_x_m":133.5,"model2_y_m":133.5},
+    {"id":"U1","x_m":390.0,"y_m":130.0,"model2_x_m":393.5,"model2_y_m":133.5},
+    {"id":"U2","x_m":260.0,"y_m":390.0,"model2_x_m":263.5,"model2_y_m":393.5}
+  ],
+  "candidate_pairwise_distances_m": {"U0-U1":260.0,"U0-U2":290.6880553005,"U1-U2":290.6880553005},
+  "initial_positions_condition": "Candidate set satisfies the model2 separation constraint only if minimum_horizontal_separation_m <= 260.0 m; adjust if the chosen d_min is larger.",
+  "cache_capacity_bit": null,
+  "compute_capacity_cycle_per_s": null
+}
