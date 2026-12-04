@@ -173,11 +173,12 @@ class ForwardEvaluator:
                 generator=TaskGenerator(seed=stream_seed(p.random_seed,self.slot.slot,scenario,tau,'tasks'),slot_duration_s=self.motion.slot_duration_s)
                 self.tasks[(scenario,tau)]=tuple(replace(task,task_id=f'pred:{self.slot.slot}:{scenario}:{tau}:{task.task_id}') for task in generator.generate_slot_tasks(sorted(points),self.slot.slot+tau))
 
-    def state(self,path,tau,tasks):
+    def state(self,path,tau,tasks,*,link_geometry_cache=None):
         slot=self.slot;future_slot=slot.slot+tau
         vehicles={v:VehicleState(v,future_slot,slot.source_time_s+tau,*xy,None,None) for v,xy in self.demand.inside_by_step[tau-1].items()}
         uavs=tuple(replace(u,position_xy_m=path[tau][u.node_id],fixed_position=False) for u in slot.uavs)
-        reach={v:calculate_vehicle_reachability(vehicle,(*slot.rsus,*uavs)) for v,vehicle in vehicles.items()}
+        reach={v:calculate_vehicle_reachability(vehicle,(*slot.rsus,*uavs),link_geometry_cache=link_geometry_cache)
+               for v,vehicle in vehicles.items()}
         caches={n:replace(c,applies_to_slot=future_slot) for n,c in slot.cache_state.items()}
         return replace(slot,slot=future_slot,source_time_s=slot.source_time_s+tau,
             active_vehicle_ids=tuple(sorted(vehicles)),vehicles=MappingProxyType(vehicles),tasks=tasks,

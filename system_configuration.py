@@ -395,6 +395,10 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
     if mode == 'train' and (isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1):
         issues.append('cache.complete_episodes_per_batch: positive integer required')
     forward = uav.get('forward_evaluation', {})
+    for key in ('solver_mode', 'joint_trial_solver_mode'):
+        value = forward.get(key, 'full_ga')
+        if value not in ('full_ga', 'greedy_kkt_top3'):
+            issues.append(f'uav.forward_evaluation.{key}: choose full_ga or greedy_kkt_top3')
     try:
         ga_reference_policy = load_ga_reference_policy(forward)
     except (ConfigurationError, TypeError, ValueError) as error:
@@ -425,6 +429,9 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
         rounds = uav.get('control', {}).get('coordination_rounds')
         if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
             issues.append('uav.control.coordination_rounds: positive integer required')
+        if 'greedy_kkt_top3' in (forward.get('solver_mode'), forward.get('joint_trial_solver_mode')):
+            if forward.get('scenario_count') != 3 or rounds != 2:
+                issues.append('greedy_kkt_top3 requires the frozen three scenes and two coordination rounds')
     communication = None
 
     data = system.get('data', {})

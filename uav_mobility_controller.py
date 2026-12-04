@@ -47,7 +47,7 @@ def inside(point,bounds):
     return len(point)==2 and all(math.isfinite(float(v)) for v in point) and all(bounds[0][i]<=point[i]<=bounds[1][i] for i in (0,1))
 
 
-def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_targets,horizon):
+def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_targets,horizon,*,track_cache=None):
     """返回可行标记、原因、全部离散位置及区间速度。
     
     新目标受预测时域可达距离限制；原目标仅豁免该项，所有目标均检查直到T的各端点。
@@ -65,9 +65,30 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
         ids=sorted(points)
         return all(inside(p,parameters.bounds_xy_m) for p in points.values()) and all(math.dist(points[a],points[b])+1e-9>=parameters.minimum_separation_m for i,a in enumerate(ids) for b in ids[i+1:])
     if not valid(path[0]):return False,'current_joint_position_infeasible',(),()
-    for _ in range(total_slots-current_slot):
-        speeds={n:tracking_velocity(path[-1][n],targets[n],parameters.max_speed_by_node[n],parameters.slot_duration_s) for n in positions}
-        new={n:tuple(path[-1][n][i]+speeds[n][i]*parameters.slot_duration_s for i in (0,1)) for n in positions}
+    steps = total_slots-current_slot
+    tracks = None
+    if track_cache is not None:
+        tracks = {}
+        dt = parameters.slot_duration_s
+        for node, position in positions.items():
+            speed = parameters.max_speed_by_node[node]
+            key = (node, tuple(position), tuple(targets[node]), speed, dt, steps)
+            if key not in track_cache:
+                track = []
+                point = position
+                for _ in range(steps):
+                    velocity = tracking_velocity(point, targets[node], speed, dt)
+                    point = tuple(point[i] + velocity[i]*dt for i in (0,1))
+                    track.append((point, velocity))
+                track_cache[key] = tuple(track)
+            tracks[node] = track_cache[key]
+    for step in range(steps):
+        if tracks is None:
+            speeds={n:tracking_velocity(path[-1][n],targets[n],parameters.max_speed_by_node[n],parameters.slot_duration_s) for n in positions}
+            new={n:tuple(path[-1][n][i]+speeds[n][i]*parameters.slot_duration_s for i in (0,1)) for n in positions}
+        else:
+            new={n:tracks[n][step][0] for n in positions}
+            speeds={n:tracks[n][step][1] for n in positions}
         if not valid(new):return False,'remaining_discrete_trajectory_infeasible',(),()
         velocities.append(speeds);path.append(new)
     return True,'feasible',tuple(path),tuple(velocities)
@@ -106,6 +127,7 @@ class MotionDecision:
     interval_displacements: dict
     lookahead_ga_calls: int = 0
     lookahead_ga_seconds: float = 0.
+    lookahead: dict | None = None
 
 
 class UAVMobilityController:
@@ -145,6 +167,7 @@ class UAVMobilityController:
         forecast_status='not_requested';status='target_held'
         horizon=min(8,self.total_slots-slot.slot)
         lookahead_ga_calls,lookahead_ga_seconds=0,0.
+        lookahead = None
         if slot.slot==1 or triggered:
             from informer_predictor import PredictionUnavailable
             try:
@@ -152,9 +175,24 @@ class UAVMobilityController:
                 forecast_status=forecast.status
             except PredictionUnavailable as error:
                 forecast=None;forecast_status=str(error)
+            started = perf_counter()
             result=optimizer.select(slot,forecast,self.targets)
             targets,status=result.targets,result.status
             lookahead_ga_calls,lookahead_ga_seconds=result.ga_calls,result.ga_seconds
+            trace = getattr(optimizer, 'last_selection', None)
+            rounds = trace.rounds if trace is not None else ()
+            baselines = (() if trace is None else
+                         tuple(v for v in (trace.current_position_utility, trace.old_target_utility) if v is not None))
+            gain = result.predicted_utility-max(baselines) if baselines and result.predicted_utility is not None else None
+            lookahead = {'seconds': perf_counter()-started, 'effective': result.predicted_utility is not None,
+                'horizon': horizon, 'forecast_history_count': len(forecast.history_vehicle_ids) if forecast else 0,
+                'screening_seconds': math.fsum(r.proxy_seconds for r in rounds),
+                'predicted_gain': gain, 'predicted_utility': result.predicted_utility,
+                'rounds': [{'scored': r.screening.proxy_evaluations,
+                            'candidate_nodes': [next(n for n in sorted(r.initial_targets)
+                                if r.initial_targets[n] != c.targets[n])
+                                for c in r.screening.finalists if not c.exact_score_cached]}
+                           for r in rounds]}
         else:targets=self.targets
         feasible,reason,path,vel=joint_trajectory(positions,targets,self.total_slots,slot.slot,self.parameters,self.targets,horizon)
         if not feasible:raise MotionUnavailable(reason)
@@ -162,7 +200,7 @@ class UAVMobilityController:
         return MotionDecision(slot.slot,dict(targets),dict(vel[0]),dict(path[1]),previous_cost,
             {n:math.dist(positions[n],targets[n]) for n in positions},status,triggered,forecast_status,
             dict(positions),{n:tuple(path[1][n][i]-positions[n][i] for i in (0,1)) for n in positions},
-            lookahead_ga_calls,lookahead_ga_seconds)
+            lookahead_ga_calls,lookahead_ga_seconds,lookahead)
 
 
 def run_joint_slot(environment,cache_runner,controller,predictor,target_optimizer,

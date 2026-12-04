@@ -573,8 +573,20 @@ class CommunicationModel:
             raise LinkCalculationError("Equations (26)-(27) produced a non-finite or non-positive gain")
         return gain, p_los, p_nlos
 
+    def _edge_gain(self, node, distance, gain_cache=None):
+        key = (type(node), self._gain_signature(node), distance) if gain_cache is not None else None
+        if key is not None and key in gain_cache:
+            return gain_cache[key]
+        if isinstance(node, RSUState):
+            values = (self.calculate_rsu_channel_gain(distance), None, None)
+        else:
+            values = self.calculate_uav_channel_gain(distance, node.fixed_altitude_m)
+        if key is not None:
+            gain_cache[key] = values
+        return values
+
     def compute_link_gain(
-        self, slot: EnvironmentSlot, vehicle_id: str, node_id: str
+        self, slot: EnvironmentSlot, vehicle_id: str, node_id: str, *, gain_cache=None
     ) -> LinkGainResult:
         """计算当前时隙增益，或返回明确状态，不填造数值。"""
 
@@ -621,15 +633,7 @@ class CommunicationModel:
                 "missing_parameters", tuple(dict.fromkeys(missing_gain)),
             )
         try:
-            if isinstance(node, RSUState):
-                gain = self.calculate_rsu_channel_gain(distance)
-                p_los = p_nlos = None
-            else:
-                if node.fixed_altitude_m is None:
-                    raise MissingCommunicationParametersError((f"{node.node_id}.fixed_altitude_m",))
-                gain, p_los, p_nlos = self.calculate_uav_channel_gain(
-                    distance, node.fixed_altitude_m
-                )
+            gain, p_los, p_nlos = self._edge_gain(node, distance, gain_cache)
         except MissingCommunicationParametersError as error:
             return LinkGainResult(
                 slot.slot, vehicle_id, node_id, distance, None, None, None,
@@ -908,6 +912,29 @@ class CommunicationModel:
             data_bits=row.data_bits,
         )
 
+    @staticmethod
+    def _orthogonal_rate(signal, density, bandwidth, count):
+        bandwidth_per_vehicle = bandwidth / count
+        if bandwidth_per_vehicle * count > bandwidth:
+            bandwidth_per_vehicle = math.nextafter(bandwidth_per_vehicle, 0.0)
+        noise = _positive_number(density * bandwidth_per_vehicle, "allocated_band_noise_w")
+        sinr = signal / noise
+        rate = bandwidth_per_vehicle * (math.log1p(sinr) / math.log(2.0))
+        if not math.isfinite(sinr) or sinr < 0.0 or not math.isfinite(rate) or rate <= 0.0:
+            raise LinkCalculationError("Invalid orthogonal uplink SINR or rate")
+        return bandwidth_per_vehicle, noise, sinr, rate
+
+    def solo_edge_rate_bps(self, node, vehicle_id, distance_m, *, gain_cache=None):
+        """对已经判定覆盖的链路，复用正式增益和正交速率内核。"""
+        if distance_m == 0.0:
+            raise ZeroDistanceError(f"Distance-dependent gain is undefined for {vehicle_id}->{node.node_id}")
+        gain, _, _ = self._edge_gain(node, distance_m, gain_cache)
+        link = (vehicle_id, node.node_id)
+        power = self._resolve_parameter("vehicle_transmit_power_w", vehicle_id)
+        bandwidth = self._resolve_parameter("edge_bandwidth_hz", link)
+        density = self._resolve_parameter("noise_power_spectral_density_w_per_hz", link)
+        return self._orthogonal_rate(power * gain, density, bandwidth, 1)[-1]
+
     def evaluate_assignment(
         self,
         slot: EnvironmentSlot,
@@ -948,22 +975,12 @@ class CommunicationModel:
             if node_totals.setdefault(node_id, total_bandwidth) != total_bandwidth:
                 raise ParameterValidationError(f"Edge links disagree on node bandwidth for {node_id}")
             count = node_counts[node_id]
-            bandwidth = total_bandwidth / count
-            if bandwidth * count > total_bandwidth:
-                bandwidth = math.nextafter(bandwidth, 0.0)
             density = self._resolve_parameter("noise_power_spectral_density_w_per_hz", link)
-            noise = _positive_number(density * bandwidth, "allocated_band_noise_w")
             signal = transmit_power * gain
-            sinr = signal / noise
-            rate = bandwidth * (math.log1p(sinr) / math.log(2.0))
-            if not math.isfinite(sinr) or sinr < 0.0:
-                raise LinkCalculationError(
-                    f"Invalid SINR for {vehicle_id}->{node_id}: {sinr}"
-                )
-            if not math.isfinite(rate) or rate <= 0.0:
-                raise LinkCalculationError(
-                    f"Invalid upload rate for {vehicle_id}->{node_id}: {rate}"
-                )
+            try:
+                bandwidth, noise, sinr, rate = self._orthogonal_rate(signal, density, total_bandwidth, count)
+            except LinkCalculationError as error:
+                raise LinkCalculationError(f"{error} for {vehicle_id}->{node_id}") from error
             delay = float(task.data_bits) / rate
             if not math.isfinite(delay) or delay < 0.0:
                 raise LinkCalculationError(

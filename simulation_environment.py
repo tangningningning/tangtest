@@ -702,6 +702,8 @@ class CacheManager:
 def calculate_vehicle_reachability(
     vehicle: VehicleState,
     edge_nodes: Sequence[EdgeNodeState],
+    *,
+    link_geometry_cache=None,
 ) -> VehicleReachability:
     """返回全部已知几何链路，未知输入不能当作超出范围。"""
 
@@ -711,7 +713,10 @@ def calculate_vehicle_reachability(
     reachable: list[str] = []
     unknown: list[str] = []
     for node in edge_nodes:
-        if position is None:
+        cache_key = (position, node) if link_geometry_cache is not None else None
+        if cache_key is not None and cache_key in link_geometry_cache:
+            distance, is_covered = link_geometry_cache[cache_key]
+        elif position is None:
             distance: float | None = None
             is_covered: bool | None = None
         elif isinstance(node, RSUState):
@@ -723,6 +728,8 @@ def calculate_vehicle_reachability(
             distance = math.dist((*position, 0.0), position_xyz) if position_xyz is not None else None
             maximum_range = node.max_3d_communication_distance_m
             is_covered = distance <= maximum_range if distance is not None and maximum_range is not None else None
+        if cache_key is not None:
+            link_geometry_cache[cache_key] = distance, is_covered
         distances[node.node_id] = distance
         covered[node.node_id] = is_covered
         if is_covered is True:

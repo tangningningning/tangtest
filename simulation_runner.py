@@ -27,6 +27,7 @@ from mappo_checkpoint import TrainingProgress, restore_training_checkpoint, save
 from informer_predictor import extract_histories
 from uav_mobility_controller import UAVMobilityController, run_joint_slot
 from uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
+from uav_candidate_screening import GreedyUAVTargetOptimizer
 from offloading_ga import (normalized_fitness_for_system, ga_snapshot_identity, solve_task_offloading_ga,
                            validate_current_tasks)
 from solve_snapshot import build_solve_snapshot
@@ -156,12 +157,21 @@ class EpisodeComponents:
 
 class IntegratedSystem:
     """统一网络与工厂；每个新回合重新创建环境、历史和控制状态。"""
-    def __init__(self, validation):
+    def __init__(self, validation, *, joint_trial=False):
         self.settings = validation.require_ready()
-        self.mode = validation.mode
+        self.mode = 'joint-trial' if joint_trial else validation.mode
         if self.mode == 'ga':
             raise ConfigurationError('Use solve_ga_snapshot for standalone validation')
         p = self.settings
+        forward = p['documents']['uav']['forward_evaluation']
+        self.uav_solver_mode = forward.get('solver_mode', 'full_ga')
+        if joint_trial:
+            if (validation.mode != 'train' or p['episode_plan_path'] is None or not p['jobs']
+                    or p['policy_path'] is not None):
+                raise ConfigurationError('Joint trial requires the frozen training plan and original fresh policy')
+            self.uav_solver_mode = forward.get('joint_trial_solver_mode')
+            if self.uav_solver_mode != 'greedy_kkt_top3':
+                raise ConfigurationError('Joint trial explicitly requires greedy_kkt_top3 in the project configuration')
         verify_configuration_fingerprints(p)
         with torch.random.fork_rng():
             if p['policy_path'] is None:
@@ -206,7 +216,8 @@ class IntegratedSystem:
             evaluation = ForwardEvaluationParameters(p['communication'], p['ga'], None,
                 p['weights'], forward['scenario_count'], forward['random_seed'], p['ga_reference_policy'],
                 p['ga_randomness'], identity_context, p['reference_provider'], provenance)
-            optimizer = UAVTargetOptimizer(p['motion'], env.num_slots, evaluation, uav['control']['coordination_rounds'])
+            optimizer_type = GreedyUAVTargetOptimizer if self.uav_solver_mode == 'greedy_kkt_top3' else UAVTargetOptimizer
+            optimizer = optimizer_type(p['motion'], env.num_slots, evaluation, uav['control']['coordination_rounds'])
             controller = UAVMobilityController(p['motion'], uav['control']['load_imbalance_threshold'], env.num_slots)
             return EpisodeComponents(env, collector, controller, RecordedPredictor(p['predictor']),
                                      optimizer, p['communication'], None, p['ga'], p['ga_reference_policy'],
@@ -287,6 +298,7 @@ class SlotTrace:
             'prediction_status': motion.forecast_status, 'task_count': len(slot.tasks),
             'cache_event': cache['triggered'], 'cache_changed_nodes': changed,
             'uav_event': motion.triggered, 'uav_control_status': motion.status,
+            'uav_lookahead': motion.lookahead,
             'uav_current_positions': motion.current_positions, 'uav_targets': motion.targets,
             'previous_actual_velocities': cache['previous_velocities'],
             'interval_velocities': motion.velocities, 'interval_displacements': motion.interval_displacements,
@@ -309,7 +321,9 @@ class SlotTrace:
             'preloaded_history_slots': self.components.environment.preloaded_history_slots,
             'seconds_by_stage': {**self.payloads['committed']['seconds_by_stage'],
                 'informer': self.components.predictor.seconds if self.components.predictor.last_slot == slot.slot else 0.,
-                'lookahead_ga_kkt': motion.lookahead_ga_seconds},
+                'lookahead_ga_kkt': motion.lookahead_ga_seconds,
+                'uav_lookahead': motion.lookahead['seconds'] if motion.lookahead else 0.,
+                'candidate_screening': motion.lookahead['screening_seconds'] if motion.lookahead else 0.},
             'lookahead_ga_calls': motion.lookahead_ga_calls,
             'ga_master_random_seed': result.master_random_seed,
             'ga_effective_random_seed': result.effective_random_seed,
@@ -339,6 +353,7 @@ def run_complete_episode(components, log, episode_id):
     rows = []
     labels = {}
     attempted_slot = 0
+    started = perf_counter()
     try:
         if env.current_slot != 0 or components.controller.last_slot != 0:
             raise ValueError('A new complete episode requires fresh environment/control state')
@@ -361,6 +376,7 @@ def run_complete_episode(components, log, episode_id):
         if not math.isclose(total, math.fsum(record.rewards), abs_tol=1e-10, rel_tol=1e-10):
             raise ValueError('Logged rewards differ from complete episode rewards')
         summary = {'episode_id': episode_id, 'status': 'completed', 'slots': len(rows),
+            'episode_wall_seconds': perf_counter()-started,
             'seconds_by_stage': {name: math.fsum(r['seconds_by_stage'][name] for r in rows)
                                  for name in rows[0]['seconds_by_stage']},
             'lookahead_ga_calls': sum(r['lookahead_ga_calls'] for r in rows),
@@ -510,7 +526,8 @@ def configuration_snapshot(system):
     for name in ('simulation_runner.py', 'system_configuration.py', 'simulation_environment.py',
                  'cache_lstm_mappo.py', 'cache_mappo_training.py', 'mappo_checkpoint.py', 'offloading_ga.py', 'cpu_kkt.py',
                  'communication_model.py', 'task_generation.py', 'uav_mobility_controller.py',
-                 'uav_target_optimizer.py', 'informer_predictor.py', 'network_topology.py',
+                 'uav_target_optimizer.py', 'uav_candidate_screening.py', 'uav_predictive_greedy.py',
+                 'uav_screening_proxy.py', 'informer_predictor.py', 'network_topology.py',
                  'rsu_service_popularity.py',
                  'parameter_initialization.py', 'prepare_task_arrivals.py', 'project_configuration.py',
                  'solve_snapshot.py'):
@@ -519,7 +536,8 @@ def configuration_snapshot(system):
     return {'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
             'node_index_by_id': dict(p['topology'].node_index_by_id),
             'edge_index_by_id': dict(p['topology'].edge_index_by_id),
-            'mode': system.mode, 'configurations': p['documents'], 'data_manifest': p['manifest'],
+            'mode': system.mode, 'uav_solver_mode': system.uav_solver_mode,
+            'configurations': p['documents'], 'data_manifest': p['manifest'],
             'rsu_service_popularity': p['rsu_popularity_metadata'],
             'registered_task_arrivals': archive['manifest']['dataset_id'] if archive else None,
             'execution_episodes': p['jobs'], 'model_selection_episodes': p['selection_jobs'],
@@ -775,15 +793,21 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
             'training_checkpoint': checkpoint_path, 'formal_policy': formal_policy}
 
 
-def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None):
+def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
-    system = IntegratedSystem(validation)
+    system = IntegratedSystem(validation, joint_trial=joint_trial)
     p = system.settings
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     snapshot = configuration_snapshot(system)
     snapshot['resume_training_checkpoint'] = resume_train_checkpoint
+    jobs = p['jobs'][:1] if joint_trial else p['jobs']
+    if joint_trial:
+        job = jobs[0]
+        begin, end = episode_window(job, p['splits'][job['split_id']])
+        if end-begin+1 != 60:
+            raise ConfigurationError('Joint trial requires the first complete frozen 60-slot training episode')
+        snapshot['joint_trial'] = {'selected_job': job, 'ppo_update': False}
     log = ExperimentLog(p['output_directory']/run_id, snapshot)
-    jobs = p['jobs']
     outcomes = []
     status = 'interrupted'
     try:
@@ -796,7 +820,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
             batch = FrozenCollectionBatch(system.networks)
             for index, job in enumerate(jobs):
                 torch.manual_seed(job['torch_seed'])
-                episode_id = f'episode-{index+1}'
+                episode_id = 'joint-trial-episode-1' if joint_trial else f'episode-{index+1}'
                 try:
                     components = system.new_episode(batch, job)
                 except (Exception, KeyboardInterrupt) as error:
@@ -811,6 +835,8 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                     return {'status': 'interrupted', 'output_directory': str(log.directory)}
             summary = {'status': 'completed', 'mode': system.mode, 'episode_count': len(outcomes),
                        'output_directory': str(log.directory)}
+            if joint_trial:
+                summary.update(ppo_updates=0, training_batches=0, episode=outcomes[0].summary)
         log.write('run', summary)
         status = summary['status']
         return summary
@@ -828,7 +854,8 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
 def main(argv=None):
     """默认validate；明确选择其他模式且预检通过后才运行。"""
     parser = argparse.ArgumentParser(description='Model 2 integrated system')
-    parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate'), default='validate')
+    parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate', 'joint-trial'),
+                        default='validate')
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
     parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
     parser.add_argument('--for-mode', choices=('ga', 'run', 'train', 'evaluate'), default='run')
@@ -845,7 +872,7 @@ def main(argv=None):
         parser.error('ga-snapshot requires --snapshot-slot')
     if args.mode != 'ga-snapshot' and (args.snapshot_slot is not None or args.static_initial_cache):
         parser.error('Snapshot options require ga-snapshot mode')
-    target_mode = {'validate': args.for_mode, 'ga-snapshot': 'ga'}.get(args.mode, args.mode)
+    target_mode = {'validate': args.for_mode, 'ga-snapshot': 'ga', 'joint-trial': 'train'}.get(args.mode, args.mode)
     validation = validate_configuration(args.project_root, args.config,
                                         target_mode)
     if args.mode == 'validate' or not validation.ready:
@@ -861,7 +888,7 @@ def main(argv=None):
         print(json.dumps(json_value(result), ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if result['result'].evaluation is not None else 1
     result = execute_system(validation, max_train_batches=args.max_train_batches,
-                            resume_train_checkpoint=args.resume_train_checkpoint)
+                            resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial')
     print(json.dumps(json_value(result), ensure_ascii=False, indent=2))
     return 0 if result['status'] in ('completed', 'paused') else 1
 

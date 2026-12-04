@@ -8,6 +8,7 @@ from cache_lstm_mappo import hit_rates
 from offloading_ga import build_legal_node_sets
 from uav_mobility_controller import MotionUnavailable, joint_trajectory, movement_cost
 from uav_predictive_greedy import GreedyForwardEvaluator, GreedyWork
+from uav_screening_proxy import PreparedProxy
 from uav_target_optimizer import (
     EvaluationUnavailable, ForwardEvaluator, TargetSelection, candidate_targets, predicted_demand,
 )
@@ -117,6 +118,16 @@ def screen_coordinate_round(evaluator, current, candidates, *, top_k):
     positions = {u.node_id: u.position_xy_m for u in evaluator.slot.uavs}
     known, new = [], []
     seen = {_joint_target_key(current)}
+    accelerated = isinstance(evaluator, GreedyForwardEvaluator)
+    if accelerated and evaluator.screening_proxy is None:
+        evaluator.screening_proxy = PreparedProxy(evaluator)
+
+    def trajectory(trial):
+        if accelerated:
+            return evaluator.trajectory(trial)
+        return joint_trajectory(positions, trial, evaluator.total_slots, evaluator.slot.slot,
+                                evaluator.motion, evaluator.old_targets, evaluator.demand.horizon)
+
     for node in sorted(candidates):
         for target in candidates[node]:
             trial = {**current, node: target}
@@ -124,17 +135,34 @@ def screen_coordinate_round(evaluator, current, candidates, *, top_k):
             if key in seen:
                 continue
             seen.add(key)
-            feasible, _, path, velocities = joint_trajectory(positions, trial, evaluator.total_slots,
-                evaluator.slot.slot, evaluator.motion, evaluator.old_targets, evaluator.demand.horizon)
+            feasible, _, path, velocities = trajectory(trial)
             if not feasible:
                 continue
             index = len(known) + len(new)
             if key in evaluator.cache:
                 known.append((index, ScreenedTarget(trial, evaluator.cache[key], True)))
             else:
-                score = optimistic_target_utility(evaluator, path, velocities)
+                score = (evaluator.screening_proxy.score(key, path, velocities) if accelerated
+                         else optimistic_target_utility(evaluator, path, velocities))
                 new.append((index, ScreenedTarget(trial, score, False)))
-    shortlist = sorted(new, key=lambda entry: -entry[1].ranking_utility)[:top_k]
+    ordered = sorted(new, key=lambda entry: -entry[1].ranking_utility)
+    if accelerated:
+        # 只对可能影响入选或名次的浮点近邻恢复原标量口径。
+        start = 0
+        while start < min(top_k, len(ordered)):
+            end = start + 1
+            while end < len(ordered) and math.isclose(ordered[end-1][1].ranking_utility,
+                    ordered[end][1].ranking_utility, rel_tol=1e-12, abs_tol=1e-12):
+                end += 1
+            if end-start > 1:
+                for j in range(start, end):
+                    index, candidate = ordered[j]
+                    _, _, path, velocities = trajectory(candidate.targets)
+                    score = optimistic_target_utility(evaluator, path, velocities)
+                    ordered[j] = (index, replace(candidate, ranking_utility=score))
+            start = end
+        ordered.sort(key=lambda entry: (-entry[1].ranking_utility, entry[0]))
+    shortlist = ordered[:top_k]
     ranked = [(index, replace(candidate, proxy_rank=rank))
               for rank, (index, candidate) in enumerate(shortlist, 1)]
     finalists = tuple(candidate for _, candidate in sorted(known + ranked, key=lambda entry: entry[0]))
@@ -214,3 +242,19 @@ def _select_top_k(optimizer, slot, forecast, old_targets, top_k, evaluator_type)
         return result(current, 'coordinated_target_selected', score)
     except EvaluationUnavailable as error:
         return fallback(str(error))
+
+
+class GreedyUAVTargetOptimizer:
+    """控制器适配层，实际时隙求解器沿用原入口。"""
+
+    def __init__(self, motion, total_slots, forward_parameters, coordination_rounds):
+        self.motion = motion
+        self.total_slots = total_slots
+        self.forward_parameters = forward_parameters
+        self.rounds = coordination_rounds
+        self.previous_labels = {}
+        self.last_selection = None
+
+    def select(self, slot, forecast, old_targets):
+        self.last_selection = select_greedy_top3(self, slot, forecast, old_targets)
+        return self.last_selection.selection

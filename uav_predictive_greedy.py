@@ -29,6 +29,21 @@ class _EdgeGroup:
     cost: float = 0.
 
 
+class _PreparedReferences:
+    def __init__(self, provider):
+        self.provider = provider
+        self.mode = provider.mode
+        self.service_reference_times_s = provider.service_reference_times_s
+        self.values = {}
+
+    def resolve(self, tasks, *, episode_id=None, lookahead=False):
+        tasks = tuple(tasks)
+        key = (lookahead, tuple((t.task_id, t.service_type) for t in tasks))
+        if key not in self.values:
+            self.values[key] = self.provider.resolve(tasks, episode_id=episode_id, lookahead=lookahead)
+        return self.values[key]
+
+
 def _complete_assignment(evaluator, seed, ordered_tasks, roots, work):
     assignments = dict(seed)
     groups = {node: _EdgeGroup() for node in evaluator.edge_frequency}
@@ -108,14 +123,31 @@ class GreedyForwardEvaluator(ForwardEvaluator):
     def __init__(self, slot, demand, motion, total_slots, parameters, previous_labels, old_targets):
         super().__init__(slot, demand, motion, total_slots, parameters, previous_labels, old_targets)
         self.greedy_work = GreedyWork()
+        self.track_cache = {}
+        self.link_cache = {}
+        self.geometry_cache = {}
+        self.gain_cache = {}
+        self.screening_proxy = None
+
+    def prepare(self):
+        super().prepare()
+        self.reference_provider = _PreparedReferences(self.reference_provider)
+        self.references_by_step = {key: self.reference_provider.resolve(tasks, lookahead=True)
+                                   for key, tasks in self.tasks.items()}
+
+    def trajectory(self, targets):
+        positions = {node.node_id: node.position_xy_m for node in self.slot.uavs}
+        return joint_trajectory(positions, targets, self.total_slots, self.slot.slot, self.motion,
+                                self.old_targets, self.demand.horizon, track_cache=self.track_cache)
+
+    def state(self, path, tau, tasks):
+        return super().state(path, tau, tasks, link_geometry_cache=self.geometry_cache)
 
     def evaluate(self, targets):
         key = tuple((node, tuple(targets[node])) for node in sorted(targets))
         if key in self.cache:
             return self.cache[key]
-        positions = {node.node_id: node.position_xy_m for node in self.slot.uavs}
-        feasible, reason, path, velocities = joint_trajectory(
-            positions, targets, self.total_slots, self.slot.slot, self.motion, self.old_targets, self.demand.horizon)
+        feasible, reason, path, velocities = self.trajectory(targets)
         if not feasible:
             raise MotionUnavailable(reason)
 
@@ -143,7 +175,9 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                     future, p.communication_model, mode='lookahead', reference_policy=p.reference_policy,
                     reference_provider=self.reference_provider, provenance=p.snapshot_provenance,
                     identity=identity, previous_by_vehicle=warm[scenario], cache_update_cost=0.,
-                    ga_parameters=parameters, ga_randomness=randomness, uav_motion={
+                    ga_parameters=parameters, ga_randomness=randomness, lookahead_link_cache=self.link_cache,
+                    lookahead_geometry_cache=self.geometry_cache, lookahead_gain_cache=self.gain_cache,
+                    uav_motion={
                         'velocities_m_per_s': velocities[step] if step < len(velocities) else None,
                         'next_positions_xy_m': path[step + 1] if step + 1 < len(path) else None,
                         'previous_velocities_m_per_s': velocities[step - 1], 'targets_xy_m': targets,

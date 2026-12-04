@@ -121,15 +121,26 @@ class SolveSnapshot:
         return ids
 
 
-def _candidate_links(slot, model, legal):
+def _candidate_links(slot, model, legal, link_cache=None, gain_cache=None):
     links, issues = {}, []
     parameters = model.parameters
+    nodes = {node.node_id: node for node in (*slot.rsus, *slot.uavs)} if link_cache is not None else {}
     for task in slot.tasks:
         vehicle = task.vehicle_id
         for node in legal.candidate_edges_by_task[task.task_id]:
             key = (vehicle, node)
-            readiness = model.check_parameters(slot, vehicle, node)
-            gain = model.compute_link_gain(slot, vehicle, node)
+            cache_key = None
+            if link_cache is not None:
+                relation = slot.reachability_by_vehicle[vehicle]
+                cache_key = (id(parameters), slot.slot, vehicle, slot.vehicles[vehicle].position_xy_m,
+                             nodes[node], relation.distances_m[node], relation.within_coverage[node])
+            if cache_key is not None and cache_key in link_cache:
+                readiness, gain = link_cache[cache_key]
+            else:
+                readiness = model.check_parameters(slot, vehicle, node)
+                gain = model.compute_link_gain(slot, vehicle, node, gain_cache=gain_cache)
+                if cache_key is not None:
+                    link_cache[cache_key] = readiness, gain
             links[key] = MappingProxyType({
                 'gain': gain, 'readiness': readiness,
                 'transmit_power_w': parameters._lookup('vehicle_transmit_power_w', vehicle)[0],
@@ -155,13 +166,17 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
                          reference_policy=None, reference_provider=None, provenance=None, identity=None,
                          previous_by_vehicle=None, cache_before=None, cache_event_triggered=False,
                          cache_update_cost=None, uav_motion=None, edge_cpu_frequency_hz=None,
-                         cloud_cpu_frequency_hz=None, ga_parameters=None, ga_randomness=None):
+                         cloud_cpu_frequency_hz=None, ga_parameters=None, ga_randomness=None,
+                         lookahead_link_cache=None, lookahead_geometry_cache=None, lookahead_gain_cache=None):
     """一次构造合法域、通信输入、KKT 容量和可核对的同槽来源。"""
     from offloading_ga import (GAParameters, GARandomness, OffloadingInputError,
                                build_legal_node_sets, derive_ga_seed)
 
     if mode not in (*FORMAL_MODES, 'evaluation'):
         raise OffloadingInputError(f'Unknown solve snapshot mode: {mode}')
+    if mode != 'lookahead' and any(value is not None for value in (
+            lookahead_link_cache, lookahead_geometry_cache, lookahead_gain_cache)):
+        raise OffloadingInputError('Link reuse is scoped to one lookahead control decision')
     if mode in FORMAL_MODES and (edge_cpu_frequency_hz is not None or cloud_cpu_frequency_hz is not None):
         raise OffloadingInputError('Formal snapshots use CPU resources from the current environment slot')
     original_cache = slot.cache_state if cache_before is None else cache_before
@@ -175,7 +190,8 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
     issues.extend(i for group in legal.unresolved_tasks.values() for i in group)
     nodes = (*slot.rsus, *slot.uavs)
     if set(slot.reachability_by_vehicle) != set(slot.active_vehicle_ids) or any(
-            slot.reachability_by_vehicle.get(vehicle) != calculate_vehicle_reachability(state, nodes)
+            slot.reachability_by_vehicle.get(vehicle) != calculate_vehicle_reachability(
+                state, nodes, link_geometry_cache=lookahead_geometry_cache)
             for vehicle, state in slot.vehicles.items()):
         raise OffloadingInputError(f'slot_id={slot.slot}: reachability does not match current actual coordinates')
     edge_ids = {node.node_id for node in nodes}
@@ -232,7 +248,8 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
         if isinstance(frequency, bool) or not isinstance(frequency, (int, float)) or not math.isfinite(frequency) or frequency <= 0:
             issues.append(f'edge_cpu_cycle_per_s[{node_id}] unavailable')
     parameters = communication.parameters
-    candidate_links, link_issues = _candidate_links(slot, CommunicationModel(parameters), legal)
+    candidate_links, link_issues = _candidate_links(slot, CommunicationModel(parameters), legal,
+                                                    lookahead_link_cache, lookahead_gain_cache)
     issues.extend(link_issues)
 
     if mode in FORMAL_MODES:
