@@ -1,0 +1,1080 @@
+{
+  "status": "completed",
+  "code_git_commit": "855aa74de2663a9e1aaba211031b47aa53b64e86",
+  "control_slot": 36,
+  "time_s": 636.0,
+  "state_sha256": "f81b4f0a3e378187b8d011dd8ce977331361cec37847cc78079efe80ce97d3e3",
+  "ga_reference_artifact": "results/model2/A1_10h/uav_topk_slot_0036_comparison.json",
+  "online": {
+    "selection": {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "status": "coordinated_target_selected",
+      "predicted_utility": -0.802618028693287,
+      "ga_calls": 0,
+      "evaluated_joint_targets": 7,
+      "ga_seconds": 0.0
+    },
+    "current_position_utility": -3.0924382670816533,
+    "old_target_utility": -3.0924382670816533,
+    "rounds": [
+      {
+        "initial_targets": {
+          "UAV:U0": [
+            133.5,
+            133.5
+          ],
+          "UAV:U1": [
+            393.5,
+            133.5
+          ],
+          "UAV:U2": [
+            263.5,
+            393.5
+          ]
+        },
+        "initial_utility": -3.0924382670816533,
+        "screening": {
+          "feasible_alternatives": 243,
+          "proxy_evaluations": 243,
+          "finalists": [
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": 0.7365939226109173,
+              "exact_score_cached": false,
+              "proxy_rank": 1
+            },
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  359.45131009386955,
+                  162.92255454028714
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": 0.6669738384117979,
+              "exact_score_cached": false,
+              "proxy_rank": 3
+            },
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  365.5828833377799,
+                  144.48337822657456
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": 0.6734079858756011,
+              "exact_score_cached": false,
+              "proxy_rank": 2
+            }
+          ]
+        },
+        "proxy_seconds": 5.622569700004533,
+        "exact_seconds": 0.8540586000017356,
+        "exact_candidates": [
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": 0.7365939226109173,
+              "exact_score_cached": false,
+              "proxy_rank": 1
+            },
+            "utility": -0.802618028693287
+          },
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  359.45131009386955,
+                  162.92255454028714
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": 0.6669738384117979,
+              "exact_score_cached": false,
+              "proxy_rank": 3
+            },
+            "utility": -0.9238547032803544
+          },
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  365.5828833377799,
+                  144.48337822657456
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": 0.6734079858756011,
+              "exact_score_cached": false,
+              "proxy_rank": 2
+            },
+            "utility": -0.834047404228086
+          }
+        ],
+        "selected_targets": {
+          "UAV:U0": [
+            133.5,
+            133.5
+          ],
+          "UAV:U1": [
+            370.4430174546881,
+            152.6931121995674
+          ],
+          "UAV:U2": [
+            263.5,
+            393.5
+          ]
+        }
+      },
+      {
+        "initial_targets": {
+          "UAV:U0": [
+            133.5,
+            133.5
+          ],
+          "UAV:U1": [
+            370.4430174546881,
+            152.6931121995674
+          ],
+          "UAV:U2": [
+            263.5,
+            393.5
+          ]
+        },
+        "initial_utility": -0.802618028693287,
+        "screening": {
+          "feasible_alternatives": 243,
+          "proxy_evaluations": 240,
+          "finalists": [
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  359.45131009386955,
+                  162.92255454028714
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": -0.9238547032803544,
+              "exact_score_cached": true,
+              "proxy_rank": null
+            },
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  365.5828833377799,
+                  144.48337822657456
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": -0.834047404228086,
+              "exact_score_cached": true,
+              "proxy_rank": null
+            },
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  393.5,
+                  133.5
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": -3.0924382670816533,
+              "exact_score_cached": true,
+              "proxy_rank": null
+            },
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  260.81414527226775,
+                  378.74241942656187
+                ]
+              },
+              "ranking_utility": 0.6586695541973477,
+              "exact_score_cached": false,
+              "proxy_rank": 1
+            },
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  263.4540139600175,
+                  378.5000704906947
+                ]
+              },
+              "ranking_utility": 0.6586110357696157,
+              "exact_score_cached": false,
+              "proxy_rank": 2
+            },
+            {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  250.37585988760645,
+                  386.2366022888553
+                ]
+              },
+              "ranking_utility": 0.6579130679098566,
+              "exact_score_cached": false,
+              "proxy_rank": 3
+            }
+          ]
+        },
+        "proxy_seconds": 6.21578669999144,
+        "exact_seconds": 0.9401625999889802,
+        "exact_candidates": [
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  359.45131009386955,
+                  162.92255454028714
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": -0.9238547032803544,
+              "exact_score_cached": true,
+              "proxy_rank": null
+            },
+            "utility": -0.9238547032803544
+          },
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  365.5828833377799,
+                  144.48337822657456
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": -0.834047404228086,
+              "exact_score_cached": true,
+              "proxy_rank": null
+            },
+            "utility": -0.834047404228086
+          },
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  393.5,
+                  133.5
+                ],
+                "UAV:U2": [
+                  263.5,
+                  393.5
+                ]
+              },
+              "ranking_utility": -3.0924382670816533,
+              "exact_score_cached": true,
+              "proxy_rank": null
+            },
+            "utility": -3.0924382670816533
+          },
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  260.81414527226775,
+                  378.74241942656187
+                ]
+              },
+              "ranking_utility": 0.6586695541973477,
+              "exact_score_cached": false,
+              "proxy_rank": 1
+            },
+            "utility": -0.8818264314339531
+          },
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  263.4540139600175,
+                  378.5000704906947
+                ]
+              },
+              "ranking_utility": 0.6586110357696157,
+              "exact_score_cached": false,
+              "proxy_rank": 2
+            },
+            "utility": -0.8819291584161217
+          },
+          {
+            "screened": {
+              "targets": {
+                "UAV:U0": [
+                  133.5,
+                  133.5
+                ],
+                "UAV:U1": [
+                  370.4430174546881,
+                  152.6931121995674
+                ],
+                "UAV:U2": [
+                  250.37585988760645,
+                  386.2366022888553
+                ]
+              },
+              "ranking_utility": 0.6579130679098566,
+              "exact_score_cached": false,
+              "proxy_rank": 3
+            },
+            "utility": -0.8826377782649756
+          }
+        ],
+        "selected_targets": null
+      }
+    ],
+    "greedy_work": {
+      "snapshots": 168,
+      "incremental_costs": 12308,
+      "initial_node_costs": 1244,
+      "edge_link_reprices": 28862,
+      "complete_kkt_evaluations": 336,
+      "warm_selected": 8
+    }
+  },
+  "online_wall_seconds_including_audit": 13.90326270001242,
+  "online_audit_seconds": 0.03895129985176027,
+  "proxy_seconds": 11.838356399995973,
+  "greedy_candidate_reevaluation_seconds": 1.7942211999907158,
+  "resource_checks_online": {
+    "snapshots": 168,
+    "tasks": 2772,
+    "edge_max_bw_hz": 20000000.0,
+    "edge_max_cpu_excess_cycle_per_s": 1.9073486328125e-06,
+    "cloud_max_bps": 20000000.0,
+    "cloud_max_cpu_hz": 20000000000.0,
+    "edge_shared_groups": 801,
+    "cloud_shared_groups": 1,
+    "node_cost_max_residual": 1.7763568394002505e-15
+  },
+  "shared_resource_example": {
+    "scenario": 0,
+    "step": 1,
+    "node": "RSU:R01",
+    "tasks_at_node": 2,
+    "solo_rate_bps": 1290767.80159588,
+    "shared_rate_bps": 1263128.816548997,
+    "solo_bandwidth_hz": 20000000.0,
+    "shared_bandwidth_hz": 10000000.0
+  },
+  "selected_geometry": {
+    "max_speed_mps": 14.999999999999998,
+    "minimum_uav_distance_m": 237.71909699567223,
+    "prediction_path_distance_by_uav_m": {
+      "UAV:U0": 0.0,
+      "UAV:U1": 29.999999999999993,
+      "UAV:U2": 0.0
+    }
+  },
+  "old_top3_targets": {
+    "UAV:U0": [
+      133.5,
+      133.5
+    ],
+    "UAV:U1": [
+      370.4430174546881,
+      152.6931121995674
+    ],
+    "UAV:U2": [
+      263.5,
+      393.5
+    ]
+  },
+  "old_top3_ga_calls": 168,
+  "old_top3_wall_seconds": 252.1403856999823,
+  "old_top3_same_target_comparison": {
+    "targets": {
+      "UAV:U0": [
+        133.5,
+        133.5
+      ],
+      "UAV:U1": [
+        370.4430174546881,
+        152.6931121995674
+      ],
+      "UAV:U2": [
+        263.5,
+        393.5
+      ]
+    },
+    "greedy_utility": -0.802618028693287,
+    "stored_ga_utility": -0.6849866896040364,
+    "greedy_minus_ga": -0.11763133908925061,
+    "computed_in_online_run": true
+  },
+  "supplemental_final_target_ga": null,
+  "lightweight_final_target_ga_utility": -0.6849866896040364,
+  "lightweight_minus_ga_at_final_target_utility": -0.11763133908925061,
+  "ga_utility_change_vs_old_top3": 0.0,
+  "new_target_movement_relative_to_old_m": {
+    "UAV:U0": 0.0,
+    "UAV:U1": 0.0,
+    "UAV:U2": 0.0
+  },
+  "all_stored_same_target_comparisons": [
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          393.5,
+          133.5
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -3.0924382670816533,
+      "stored_ga_utility": -3.0026614108107856,
+      "greedy_minus_ga": -0.08977685627086762,
+      "computed_in_online_run": true
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -0.802618028693287,
+      "stored_ga_utility": -0.6849866896040364,
+      "greedy_minus_ga": -0.11763133908925061,
+      "computed_in_online_run": true
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          359.45131009386955,
+          162.92255454028714
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -0.9238547032803544,
+      "stored_ga_utility": -0.7904500695064447,
+      "greedy_minus_ga": -0.13340463377390965,
+      "computed_in_online_run": true
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          365.5828833377799,
+          144.48337822657456
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -0.834047404228086,
+      "stored_ga_utility": -0.7138923057712836,
+      "greedy_minus_ga": -0.12015509845680239,
+      "computed_in_online_run": true
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          260.81414527226775,
+          378.74241942656187
+        ]
+      },
+      "greedy_utility": -0.8818264314339531,
+      "stored_ga_utility": -0.7638026473137729,
+      "greedy_minus_ga": -0.11802378412018022,
+      "computed_in_online_run": true
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          263.4540139600175,
+          378.5000704906947
+        ]
+      },
+      "greedy_utility": -0.8819291584161217,
+      "stored_ga_utility": -0.7633907765459031,
+      "greedy_minus_ga": -0.11853838187021859,
+      "computed_in_online_run": true
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          250.37585988760645,
+          386.2366022888553
+        ]
+      },
+      "greedy_utility": -0.8826377782649756,
+      "stored_ga_utility": -0.7613198007400621,
+      "greedy_minus_ga": -0.12131797752491347,
+      "computed_in_online_run": true
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          347.8703992020858,
+          172.46074346086056
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.1121112657972034,
+      "stored_ga_utility": -0.9788213383299016,
+      "greedy_minus_ga": -0.13328992746730184,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          336.3166159822996,
+          182.02896652808715
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.2105648758820866,
+      "stored_ga_utility": -1.0576405698391915,
+      "greedy_minus_ga": -0.1529243060428951,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          352.71141686785734,
+          152.50766913833166
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.0463620536547233,
+      "stored_ga_utility": -0.9074268989785403,
+      "greedy_minus_ga": -0.138935154676183,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          338.9501172303676,
+          158.48620198868497
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.1270459385384644,
+      "stored_ga_utility": -0.9943111133051341,
+      "greedy_minus_ga": -0.13273482523333024,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          325.2668650980507,
+          164.6326083303726
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.2416880829201058,
+      "stored_ga_utility": -1.0865250909803645,
+      "greedy_minus_ga": -0.15516299193974126,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          311.9092109593111,
+          171.48609145092195
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.3379822517183804,
+      "stored_ga_utility": -1.1854009200467726,
+      "greedy_minus_ga": -0.1525813316716078,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          383.5664866948056,
+          161.8076900049355
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -0.9208436484744602,
+      "stored_ga_utility": -0.8149892543034161,
+      "greedy_minus_ga": -0.10585439417104414,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          378.77781967880867,
+          176.02360999010227
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.0301219993546522,
+      "stored_ga_utility": -0.8978379261050375,
+      "greedy_minus_ga": -0.13228407324961466,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          373.99898933187313,
+          190.24249362621987
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -1.176354757122988,
+      "stored_ga_utility": -1.0348361019500971,
+      "greedy_minus_ga": -0.14151865517289086,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          124.9877279551809,
+          145.850758059123
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          263.5,
+          393.5
+        ]
+      },
+      "greedy_utility": -0.9029983618035745,
+      "stored_ga_utility": -0.7772685075404864,
+      "greedy_minus_ga": -0.12572985426308814,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          257.423284469005,
+          364.1218869163562
+        ]
+      },
+      "greedy_utility": -0.9396854673434675,
+      "stored_ga_utility": -0.8294494290409011,
+      "greedy_minus_ga": -0.11023603830256634,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          256.5138611759313,
+          349.0455979195441
+        ]
+      },
+      "greedy_utility": -1.0048195874212953,
+      "stored_ga_utility": -0.875410673243743,
+      "greedy_minus_ga": -0.1294089141775523,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          228.3700775694235,
+          365.37725920146335
+        ]
+      },
+      "greedy_utility": -0.965138211036717,
+      "stored_ga_utility": -0.847021228513646,
+      "greedy_minus_ga": -0.11811698252307101,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          274.36914919999447,
+          383.162611757883
+        ]
+      },
+      "greedy_utility": -0.9012550396920774,
+      "stored_ga_utility": -0.780724487267632,
+      "greedy_minus_ga": -0.12053055242444544,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          262.746908528705,
+          408.48108317965904
+        ]
+      },
+      "greedy_utility": -0.9073719271812505,
+      "stored_ga_utility": -0.785487477783307,
+      "greedy_minus_ga": -0.12188444939794352,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          263.4665756682964,
+          363.5000186197716
+        ]
+      },
+      "greedy_utility": -0.9388510291995694,
+      "stored_ga_utility": -0.8330556174008725,
+      "greedy_minus_ga": -0.10579541179869689,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          238.02592831101254,
+          377.6547587085483
+        ]
+      },
+      "greedy_utility": -0.9013873772550908,
+      "stored_ga_utility": -0.7811261021234321,
+      "greedy_minus_ga": -0.12026127513165863,
+      "computed_in_online_run": false
+    },
+    {
+      "targets": {
+        "UAV:U0": [
+          133.5,
+          133.5
+        ],
+        "UAV:U1": [
+          370.4430174546881,
+          152.6931121995674
+        ],
+        "UAV:U2": [
+          238.18992504632752,
+          356.29247245731744
+        ]
+      },
+      "greedy_utility": -0.9531692177028657,
+      "stored_ga_utility": -0.8435319996053834,
+      "greedy_minus_ga": -0.10963721809748228,
+      "computed_in_online_run": false
+    }
+  ],
+  "stored_comparison_summary": {
+    "candidates": 25,
+    "min": -0.15516299193974126,
+    "max": -0.08977685627086762,
+    "mean": -0.12502937707389025,
+    "mean_abs": 0.12502937707389025,
+    "max_abs": 0.15516299193974126,
+    "online_reuse_count": 7
+  },
+  "stored_comparison_extra_work": {
+    "snapshots": 432,
+    "incremental_costs": 32083,
+    "initial_node_costs": 3154,
+    "edge_link_reprices": 75371,
+    "complete_kkt_evaluations": 856,
+    "warm_selected": 26
+  },
+  "stored_comparison_seconds": 4.925832599983551
+}
