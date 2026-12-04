@@ -11,3 +11,4 @@
 /results/model2/A1_10h/calibration/*.json text eol=lf
 /results/model2/A1_10h/calibration/orthogonal_equal/*.json text eol=lf
 /results/model2/A1_10h/calibration/task_records.jsonl -text
+/results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl -text

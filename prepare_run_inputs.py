@@ -16,7 +16,7 @@ from project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha2
 from simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
 from system_configuration import (ConfigurationError, cache_statistics_windows, feature_statistics_provenance,
                                   file_hash, load_configuration, resolved_path)
-from task_generation import TASK_TYPES, ZIPF_PROBABILITIES, Task, task_parameters
+from task_generation import TASK_TYPES, ZIPF_EXPONENT, ZIPF_PROBABILITIES, Task, task_parameters
 from uav_mobility_controller import load_imbalance
 
 
@@ -202,13 +202,87 @@ def _calibration_coefficients(slot, model):
     return counts, terms, assignments
 
 
+def freeze_calibration_tasks(inputs, config_path):
+    """从已有 A1 轨迹生成一次替代任务批次，将完整记录单独冻结。"""
+    root, project, _ = read_project_config(inputs['root'], config_path)
+    settings = project['runtime']['reference_calibration']
+    seed = settings['task_seed']
+    if type(seed) is not int or seed < 0:
+        raise ConfigurationError('Calibration requires the configured nonnegative task seed')
+    split, = selected_splits(inputs, 'reference_time_calibration_split_ids', 'calibration')
+    manifest_path = resolved_path(root, settings['frozen_task_manifest_path'])
+    records = resolved_path(root, settings['frozen_task_records_path'])
+    directory = resolved_path(root, settings['output_directory'])
+    if directory != records.parent or directory != manifest_path.parent or not directory.is_relative_to(root/'results'):
+        raise ConfigurationError('Replacement calibration task files must use the configured results directory')
+    if records.exists() or manifest_path.exists():
+        if not records.is_file() or not manifest_path.is_file():
+            raise ConfigurationError('Both calibration task files are required to reuse an existing batch')
+        return json.loads(manifest_path.read_text(encoding='utf-8'))
+    directory.mkdir(parents=True, exist_ok=True)
+    pending = records.with_suffix('.jsonl.pending')
+    digest = hashlib.sha256()
+    counts, service_slots = Counter(), Counter()
+    empty_slots = 0
+    window = split['start_time_s'], split['end_time_s']
+    stream = pending.open('xb')
+    try:
+        with stream, Model2Environment.from_project(inputs['root'], seed=seed,
+                observation_window_time_s=window, **inputs['kwargs']) as env:
+            for _ in range(env.num_slots):
+                slot = env.step()
+                empty_slots += not slot.tasks
+                if len(slot.tasks) != len(slot.active_vehicle_ids) or slot.coordinate_anomalies:
+                    raise ConfigurationError(f'Invalid calibration vehicle/task observations at slot {slot.slot}')
+                service_slots.update({task.service_type for task in slot.tasks})
+                for task in sorted(slot.tasks, key=lambda task: task.vehicle_id):
+                    row = (split['id'], slot.source_time_s, task.task_id, task.vehicle_id,
+                           task.service_type, task.data_bits, task.cpu_cycles)
+                    line = (json.dumps(row, ensure_ascii=False, separators=(',', ':'), allow_nan=False)+'\n').encode('utf-8')
+                    stream.write(line)
+                    digest.update(line)
+                    counts[task.service_type] += 1
+        if set(counts) != set(TASK_TYPES):
+            raise ConfigurationError('Replacement calibration batch needs observed requests for every service')
+        verify_sources(inputs)
+        batch_hash = digest.hexdigest()
+        manifest = dict(status='frozen', batch_origin='replacement',
+            batch_id=f'{split["id"]}:replacement:{seed}:{batch_hash[:12]}',
+            dataset_id=inputs['manifest']['dataset_id'], task_seed=seed,
+            windows=[dict(split_id=split['id'],start_s=window[0],end_s=window[1],
+                active_slots=env.num_slots-empty_slots,empty_slots=empty_slots,generated_tasks=sum(counts.values()))],
+            actual_task_count=sum(counts.values()), tasks_by_service=dict(sorted(counts.items())),
+            service_slots=dict(sorted(service_slots.items())),
+            task_columns=['split_id','source_time_s','task_id','vehicle_id','service_id','data_bits','cpu_cycles'],
+            task_generation=dict(entry_point='task_generation.py:TaskGenerator.generate_slot_tasks',
+                zipf_exponent=ZIPF_EXPONENT, slot_duration_s=env.step_length_s,
+                requests_per_active_vehicle_per_slot=1, vehicle_order='vehicle_id lexical'),
+            vehicle_trajectory_path=inputs['trajectory'].relative_to(root).as_posix(),
+            vehicle_trajectory_sha256=inputs['fingerprints'][inputs['trajectory']],
+            task_generator_sha256=inputs['fingerprints'][root/'task_generation.py'],
+            split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']],
+            configuration_basis_sha256=calibration_basis_sha256(project),
+            canonical_task_batch_sha256=batch_hash)
+        pending.replace(records)
+        try:
+            with manifest_path.open('x', encoding='utf-8', newline='\n') as output:
+                output.write(json.dumps(manifest, ensure_ascii=False, allow_nan=False, indent=2)+'\n')
+        except BaseException:
+            records.unlink()
+            raise
+    finally:
+        pending.unlink(missing_ok=True)
+    return manifest
+
+
 class FrozenCalibrationTaskSource:
     """读取既有规范任务流；校准环境不调用任务生成器。"""
     def __init__(self, path, split_id):
-        self.stream = path.open(encoding='utf-8')
+        self.stream = path.open('rb')
         self.split_id = split_id
         self.next_slot = 1
         self.sequence = 0
+        self.digest = hashlib.sha256()
 
     def read_slot(self, slot, source_time_s, vehicles):
         if slot != self.next_slot:
@@ -218,6 +292,7 @@ class FrozenCalibrationTaskSource:
             line = self.stream.readline()
             if not line:
                 raise ConfigurationError(f'Frozen calibration task stream ended at slot {slot}')
+            self.digest.update(line)
             record = json.loads(line)
             task_id = f'{slot}:{self.sequence}'
             if (not isinstance(record, list) or len(record) != 7
@@ -251,10 +326,7 @@ def frozen_calibration_inputs(inputs, task_seed, splits):
     if not records.is_file():
         raise ConfigurationError(f'Original frozen calibration task records are missing: {records}. '
                                  'The manifest stores a hash and counts, not replayable task records.')
-    digest = file_hash(records)
-    if digest != frozen['canonical_task_batch_sha256']:
-        raise ConfigurationError('Frozen calibration record bytes do not match the original canonical task hash')
-    inputs['fingerprints'].update({path: file_hash(path), records: digest})
+    inputs['fingerprints'][path] = file_hash(path)
     return path, records, frozen
 
 
@@ -279,7 +351,6 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
     size = len(TASK_TYPES)
     numerators = np.zeros((len(methods),size,size),dtype=np.float64)
     denominators = np.zeros((len(methods),size),dtype=np.float64)
-    task_digest = hashlib.sha256()
     observed_windows = []
     hit_observations, imbalance_observations = [], []
     for split in splits:
@@ -309,12 +380,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
                     equal_slot = np.divide(1.,counts,out=np.zeros(size),where=observed)
                     numerators += np.stack((terms,terms*equal_slot[:,None],terms/vehicles))
                     denominators += np.stack((counts,observed,counts/vehicles))
-                    for task in sorted(slot.tasks,key=lambda t:t.vehicle_id):
-                        record=(split['id'],slot.source_time_s,task.task_id,task.vehicle_id,task.service_type,
-                                task.data_bits,task.cpu_cycles)
-                        task_digest.update((json.dumps(record,ensure_ascii=False,separators=(',', ':'),
-                                                       allow_nan=False)+chr(10)).encode('utf-8'))
-                        seen += 1
+                    seen += len(slot.tasks)
                 if source.stream.read(1):
                     raise ConfigurationError('Frozen calibration task stream has trailing records')
                 observed_windows.append(dict(split_id=split['id'],start_s=window[0],end_s=window[1],
@@ -322,11 +388,12 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
                                              generated_tasks=seen))
         finally:
             source.close()
-    if (task_digest.hexdigest() != frozen['canonical_task_batch_sha256']
+    batch_hash = source.digest.hexdigest()
+    if (batch_hash != frozen['canonical_task_batch_sha256']
             or observed_windows != frozen['windows']
             or dict(zip(map(str,TASK_TYPES),denominators[0].astype(int).tolist())) != frozen['tasks_by_service']
             or dict(zip(map(str,TASK_TYPES),denominators[1].astype(int).tolist())) != frozen['service_slots']):
-        raise ConfigurationError('Replayed calibration tasks differ from the original frozen manifest')
+        raise ConfigurationError('Replayed calibration records differ from their active batch manifest')
     if (denominators<=0).any():
         raise ConfigurationError('Every service must have positive calibration sample support')
     candidates = {}
@@ -344,7 +411,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
     return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
         topology_id=topology.topology_id,protocol='nearest_legal_static_c0_orthogonal_kkt_self_consistent_abc_v2',
         calibration_task_manifest=dict(task_seed_candidate=task_seed,windows=observed_windows,
-            canonical_task_batch_sha256=task_digest.hexdigest(),actual_task_count=int(denominators[0].sum()),
+            canonical_task_batch_sha256=batch_hash,actual_task_count=int(denominators[0].sum()),
             tasks_by_service=dict(zip(TASK_TYPES,denominators[0].astype(int).tolist())),
             service_slots=dict(zip(TASK_TYPES,denominators[1].astype(int).tolist()))),
         input_fingerprints={str(path):digest for path,digest in inputs['fingerprints'].items()},
@@ -378,11 +445,10 @@ def publish_reference_calibration(inputs, config_path):
         return (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + '\n').encode('utf-8')
 
     basis_sha256 = calibration_basis_sha256(project)
-    historical_tasks = resolved_path(root, settings['frozen_task_manifest_path'])
-    historical_calibration = historical_tasks.with_name('calibration_manifest.json')
+    task_path = resolved_path(root, settings['frozen_task_manifest_path'])
+    task_records = resolved_path(root, settings['frozen_task_records_path'])
+    historical_calibration = resolved_path(root, settings['event_threshold_manifest_path'])
     historical = json.loads(historical_calibration.read_text(encoding='utf-8-sig'))
-    if historical['file_sha256'][historical_tasks.name] != file_hash(historical_tasks):
-        raise ConfigurationError('Original calibration task manifest fingerprint mismatch')
     thresholds = historical['event_thresholds']
     if (trigger['ema_delta'] != thresholds['ema_delta']
             or trigger['hit_threshold'] != thresholds['hit_threshold']['value']
@@ -390,14 +456,14 @@ def publish_reference_calibration(inputs, config_path):
         raise ConfigurationError('Approved event thresholds must retain their original calibration values')
     history_digest = file_hash(historical_calibration)
     inputs['fingerprints'][historical_calibration] = history_digest
+    task_bytes = task_path.read_bytes()
+    task_manifest = json.loads(task_bytes)
+    if task_manifest['configuration_basis_sha256'] != basis_sha256:
+        raise ConfigurationError('The active frozen batch uses a different calibration input configuration')
     result = calibration_candidates(inputs, settings['task_seed'])
-    task_manifest = result['calibration_task_manifest']
-    task_manifest['task_seed'] = task_manifest.pop('task_seed_candidate')
-    task_manifest.update(status='frozen', protocol=result['protocol'],
-        dataset_id=inputs['manifest']['dataset_id'],
-        split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']],
-        frozen_source_manifest_sha256=inputs['fingerprints'][historical_tasks],
-        configuration_basis_sha256=basis_sha256)
+    task_manifest_digest = inputs['fingerprints'][task_path]
+    if hashlib.sha256(task_bytes).hexdigest() != task_manifest_digest:
+        raise ConfigurationError('The active task manifest changed during calibration')
     reference['by_service_s'] = result['candidates'][method]['seconds']
     config_bytes = encoded(project)
     if b'\r\n' in path.read_bytes():
@@ -406,17 +472,17 @@ def publish_reference_calibration(inputs, config_path):
     fingerprints = dict(sorted((p.relative_to(root).as_posix(), digest)
                                for p, digest in inputs['fingerprints'].items()))
     fingerprints[path.relative_to(root).as_posix()] = configuration_sha256
-    task_bytes = encoded(task_manifest)
+    fingerprints[task_records.relative_to(root).as_posix()] = task_manifest['canonical_task_batch_sha256']
     reference_bytes = encoded(dict(status='frozen', mode='by_service', unit='second',
         aggregation=method, by_service_s=reference['by_service_s'],
-        task_manifest_sha256=hashlib.sha256(task_bytes).hexdigest(),
+        task_manifest_sha256=task_manifest_digest,
         configuration_basis_sha256=basis_sha256))
-    artifacts = {'calibration_task_manifest.json': task_bytes, 'service_reference_delays.json': reference_bytes}
+    artifacts = {'service_reference_delays.json': reference_bytes}
     artifacts['calibration_manifest.json'] = encoded(dict(
         status='frozen', protocol=result['protocol'], topology_id=result['topology_id'],
         aggregation=method, configuration_basis_sha256=basis_sha256, configuration_sha256=configuration_sha256,
-        input_fingerprints=fingerprints, file_sha256={name: hashlib.sha256(body).hexdigest()
-            for name, body in artifacts.items()},
+        input_fingerprints=fingerprints, file_sha256={task_path.name: task_manifest_digest,
+            'service_reference_delays.json': hashlib.sha256(reference_bytes).hexdigest()},
         aggregation_results=result['candidates'], event_thresholds=thresholds,
         event_threshold_provenance=dict(status='retained', historical_manifest_sha256=history_digest)))
     directory = resolved_path(root, settings['output_directory'])
@@ -508,7 +574,7 @@ def prepare_cache_statistics(inputs):
 def main(argv=None):
     """显式选择样本核对、参考候选或训练统计；均不执行策略训练。"""
     parser = argparse.ArgumentParser(description='Model 2 offline run input preparation')
-    parser.add_argument('operation', choices=('calibration-support', 'reference-candidate',
+    parser.add_argument('operation', choices=('calibration-support', 'freeze-calibration-tasks', 'reference-candidate',
                                               'reference-calibration', 'cache-statistics'))
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
     parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
@@ -523,6 +589,8 @@ def main(argv=None):
         inputs = load_inputs(args.project_root, args.config)
         if args.operation == 'calibration-support':
             result = calibration_support(inputs)
+        elif args.operation == 'freeze-calibration-tasks':
+            result = freeze_calibration_tasks(inputs, args.config)
         elif args.operation == 'reference-candidate':
             result = calibration_candidates(inputs, args.task_seed)
         elif args.operation == 'reference-calibration':
