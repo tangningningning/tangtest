@@ -903,6 +903,12 @@ class CommunicationModel:
         check_cloud_allocation(slot, allocation, allocation.task_ids)
         if not allocation.ready:
             raise MissingCommunicationParametersError(allocation.issues)
+        tasks = {task.task_id: task for task in slot.tasks}
+        if set(allocation.by_task) != set(allocation.task_ids) or any(
+                task_id not in tasks or (row.vehicle_id, row.data_bits, row.cpu_cycles) !=
+                    (tasks[task_id].vehicle_id, tasks[task_id].data_bits, tasks[task_id].cpu_cycles)
+                for task_id, row in allocation.by_task.items()):
+            raise InvalidAssignmentError('Cloud allocation differs from the frozen task inputs')
         return MappingProxyType({row.vehicle_id: self.cloud_upload_delay(slot, row)
                                  for row in allocation.by_task.values()})
 
