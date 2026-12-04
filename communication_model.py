@@ -1,10 +1,11 @@
 """模型2式(22)—(31)通信模型，与任务调度独立。
 
-不猜测传播、无线或云速率参数。信道增益仅在本时隙有效；每个完整候选分配均重算干扰与速率。
+不猜测传播、无线或云速率参数。信道增益仅在本时隙有效；每个候选分配按接收节点重新等分带宽。
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 import math
@@ -146,7 +147,7 @@ class CommunicationParameters:
     """可选固定模型参数；None明确表示未配置，不代表默认值。
     
     各beta系数对应以米输入的距离，包含d**(-alpha)所需的单位因子。eta_2与角度制theta配合，遵循式(24)。
-    带宽和噪声可为全链路标量、链路映射或接收节点映射；节点映射与旧入口互斥。车辆功率仍为标量或vehicle_id映射，缺项不回退。
+    带宽指接收节点总带宽。全带宽噪声用于配置一致性检查，实际噪声由功率谱密度与所分带宽计算。
     """
 
     beta_g: float | None = None
@@ -164,6 +165,7 @@ class CommunicationParameters:
     # 接收节点参数覆盖该节点所有当前链路，不需要枚举未来车辆。
     edge_bandwidth_hz_by_node: Mapping[str, float | None] | None = None
     noise_power_w_by_node: Mapping[str, float | None] | None = None
+    noise_power_spectral_density_w_per_hz: float | None = None
 
     def __post_init__(self) -> None:
         for field, legacy in (("edge_bandwidth_hz_by_node", "edge_bandwidth_hz"),
@@ -210,6 +212,16 @@ class CommunicationParameters:
             "noise_power_w",
             _positive_scalar_or_mapping(self.noise_power_w, "noise_power_w", key_kind="link"),
         )
+        density = self.noise_power_spectral_density_w_per_hz
+        if density is not None:
+            object.__setattr__(self, "noise_power_spectral_density_w_per_hz",
+                               _positive_number(density, "noise_power_spectral_density_w_per_hz"))
+            if self.edge_bandwidth_hz_by_node is not None and self.noise_power_w_by_node is not None:
+                for node, bandwidth in self.edge_bandwidth_hz_by_node.items():
+                    total_noise = self.noise_power_w_by_node.get(node)
+                    if bandwidth is not None and total_noise is not None and not math.isclose(
+                            total_noise, density * bandwidth, rel_tol=1e-12):
+                        raise ParameterValidationError(f"Full-band noise differs from N0 * B_m for {node}")
 
     @property
     def globally_unconfigured_parameters(self) -> tuple[str, ...]:
@@ -226,7 +238,7 @@ class CommunicationParameters:
             "eta_2",
             "edge_bandwidth_hz",
             "vehicle_transmit_power_w",
-            "noise_power_w",
+            "noise_power_spectral_density_w_per_hz",
         )
         missing: list[str] = []
         for field in fields:
@@ -272,7 +284,7 @@ class CommunicationParameters:
         for field, key in (
             ("edge_bandwidth_hz", link),
             ("vehicle_transmit_power_w", vehicle_id),
-            ("noise_power_w", link),
+            ("noise_power_spectral_density_w_per_hz", link),
         ):
             _, absent = self._lookup(field, key)
             if absent is not None:
@@ -325,6 +337,8 @@ class LinkRateResult:
     noise_power_w: float | None = None
     bandwidth_hz: float | None = None
     data_bits: int | None = None
+    node_total_bandwidth_hz: float | None = None
+    node_vehicle_count: int | None = None
 
 
 class CommunicationModel:
@@ -808,49 +822,21 @@ class CommunicationModel:
             self._raise_for_gain(table[key])
         return table
 
-    def _received_power_terms(
-        self,
-        slot: EnvironmentSlot,
-        assignments: Mapping[str, str],
-        channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
-    ) -> tuple[dict[str, float], dict[LinkKey, float], dict[str, tuple[str, ...]]]:
-        self._task_map(slot)
-        normalised = self._normalise_assignment(slot, assignments)
-        table = self._gain_table(slot, normalised, channel_gains)
-        members: dict[str, list[str]] = {node.node_id: [] for node in (*slot.rsus, *slot.uavs)}
-        for vehicle_id, node_id in normalised.items():
-            if node_id != slot.cloud.node_id:
-                members[node_id].append(vehicle_id)
-        terms: dict[LinkKey, float] = {}
-        node_totals: dict[str, float] = {}
-        for node_id, vehicle_ids in members.items():
-            received: list[float] = []
-            for vehicle_id in vehicle_ids:
-                gain = self._raise_for_gain(table[(vehicle_id, node_id)])
-                power = self._resolve_parameter(
-                    "vehicle_transmit_power_w", vehicle_id
-                )
-                term = power * gain
-                if not math.isfinite(term) or term < 0.0:
-                    raise LinkCalculationError(
-                        f"Invalid received power for {vehicle_id}->{node_id}: {term}"
-                    )
-                terms[(vehicle_id, node_id)] = term
-                received.append(term)
-            node_totals[node_id] = math.fsum(received)
-        frozen_members = {node_id: tuple(values) for node_id, values in members.items()}
-        return node_totals, terms, frozen_members
-
     def received_power_by_node_w(
         self,
         slot: EnvironmentSlot,
         assignments: Mapping[str, str],
         channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
     ) -> Mapping[str, float]:
-        """对分配至同一边缘接收端的车辆求和P_v h_v,m。"""
-
-        totals, _, _ = self._received_power_terms(slot, assignments, channel_gains)
-        return MappingProxyType(totals)
+        """汇总各子带接收功率，仅供节点统计。"""
+        self._task_map(slot)
+        normalised = self._normalise_assignment(slot, assignments)
+        table = self._gain_table(slot, normalised, channel_gains)
+        powers = {node.node_id: [] for node in (*slot.rsus, *slot.uavs)}
+        for vehicle, node in normalised.items():
+            if node in powers:
+                powers[node].append(self.received_link_power_w(vehicle, node, table))
+        return MappingProxyType({node: math.fsum(values) for node, values in powers.items()})
 
     def received_link_power_w(self, vehicle_id, node_id, channel_gains):
         """从已验证的当前时隙增益表取得P_v h_v,m。"""
@@ -863,18 +849,11 @@ class CommunicationModel:
         assignments: Mapping[str, str],
         channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
     ) -> Mapping[LinkKey, float]:
-        """式(29)，干扰车辆仅按其选定接收端分组。"""
-
-        _, terms, members = self._received_power_terms(slot, assignments, channel_gains)
-        interference: dict[LinkKey, float] = {}
-        for node_id, vehicle_ids in members.items():
-            for vehicle_id in vehicle_ids:
-                interference[(vehicle_id, node_id)] = math.fsum(
-                    terms[(other_id, node_id)]
-                    for other_id in vehicle_ids
-                    if other_id != vehicle_id
-                )
-        return MappingProxyType(interference)
+        """正交边缘上行没有节点内干扰；保留现有诊断查询接口。"""
+        self._task_map(slot)
+        normalised = self._normalise_assignment(slot, assignments)
+        return MappingProxyType({(vehicle, node): 0.0 for vehicle, node in normalised.items()
+                                 if node != slot.cloud.node_id})
 
     def _task_map(self, slot: EnvironmentSlot) -> dict[str, Task]:
         tasks: dict[str, Task] = {}
@@ -938,7 +917,7 @@ class CommunicationModel:
     ) -> Mapping[str, LinkRateResult]:
         """为给定完整候选分配计算上传速率与时延。
         
-        本方法不选择执行节点。外部增益表仅能在同一时隙复用；每次调用均按当前候选重建干扰。
+        本方法不选择执行节点。外部增益表可在同槽复用，每次按当前候选指派独立分带宽。
         """
 
         normalised = self._normalise_assignment(slot, assignments)
@@ -947,10 +926,8 @@ class CommunicationModel:
         if set(cloud_links) != {v for v,n in normalised.items() if n == slot.cloud.node_id}:
             raise InvalidAssignmentError('Cloud links must match the complete fixed Cloud task group')
         table = self._gain_table(slot, normalised, channel_gains)
-        # 与公共查询复用式（29）的排除自身稳定求和。
-        interference_by_link = self.interference_by_link_w(
-            slot, normalised, table
-        )
+        node_counts = Counter(node for node in normalised.values() if node != slot.cloud.node_id)
+        node_totals = {}
         result: dict[str, LinkRateResult] = {}
         for vehicle_id, node_id in normalised.items():
             task = tasks[vehicle_id]
@@ -967,11 +944,17 @@ class CommunicationModel:
             transmit_power = self._resolve_parameter(
                 "vehicle_transmit_power_w", vehicle_id
             )
-            bandwidth = self._resolve_parameter("edge_bandwidth_hz", link)
-            noise = self._resolve_parameter("noise_power_w", link)
-            interference = interference_by_link[link]
+            total_bandwidth = self._resolve_parameter("edge_bandwidth_hz", link)
+            if node_totals.setdefault(node_id, total_bandwidth) != total_bandwidth:
+                raise ParameterValidationError(f"Edge links disagree on node bandwidth for {node_id}")
+            count = node_counts[node_id]
+            bandwidth = total_bandwidth / count
+            if bandwidth * count > total_bandwidth:
+                bandwidth = math.nextafter(bandwidth, 0.0)
+            density = self._resolve_parameter("noise_power_spectral_density_w_per_hz", link)
+            noise = _positive_number(density * bandwidth, "allocated_band_noise_w")
             signal = transmit_power * gain
-            sinr = signal / (noise + interference)
+            sinr = signal / noise
             rate = bandwidth * (math.log1p(sinr) / math.log(2.0))
             if not math.isfinite(sinr) or sinr < 0.0:
                 raise LinkCalculationError(
@@ -992,7 +975,7 @@ class CommunicationModel:
                 node_id=node_id,
                 distance_m=gain_result.distance_m,
                 channel_gain=gain,
-                interference_w=interference,
+                interference_w=0.0,
                 sinr=sinr,
                 rate_bps=rate,
                 upload_delay_s=delay,
@@ -1006,6 +989,8 @@ class CommunicationModel:
                 noise_power_w=noise,
                 bandwidth_hz=bandwidth,
                 data_bits=task.data_bits,
+                node_total_bandwidth_hz=total_bandwidth,
+                node_vehicle_count=count,
             )
         return MappingProxyType(result)
 

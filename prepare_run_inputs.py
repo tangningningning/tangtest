@@ -16,7 +16,7 @@ from project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha2
 from simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
 from system_configuration import (ConfigurationError, cache_statistics_windows, feature_statistics_provenance,
                                   file_hash, load_configuration, resolved_path)
-from task_generation import TASK_TYPES, ZIPF_PROBABILITIES, task_parameters
+from task_generation import TASK_TYPES, ZIPF_PROBABILITIES, Task, task_parameters
 from uav_mobility_controller import load_imbalance
 
 
@@ -202,6 +202,62 @@ def _calibration_coefficients(slot, model):
     return counts, terms, assignments
 
 
+class FrozenCalibrationTaskSource:
+    """读取既有规范任务流；校准环境不调用任务生成器。"""
+    def __init__(self, path, split_id):
+        self.stream = path.open(encoding='utf-8')
+        self.split_id = split_id
+        self.next_slot = 1
+        self.sequence = 0
+
+    def read_slot(self, slot, source_time_s, vehicles):
+        if slot != self.next_slot:
+            raise ConfigurationError('Frozen calibration slots must start at one and be sequential')
+        tasks = []
+        for vehicle in sorted(vehicles):
+            line = self.stream.readline()
+            if not line:
+                raise ConfigurationError(f'Frozen calibration task stream ended at slot {slot}')
+            record = json.loads(line)
+            task_id = f'{slot}:{self.sequence}'
+            if (not isinstance(record, list) or len(record) != 7
+                    or record[:4] != [self.split_id, float(source_time_s), task_id, vehicle]):
+                raise ConfigurationError(f'Frozen calibration task identity differs at slot {slot}/{vehicle}')
+            service, bits, cycles = record[4:]
+            if type(bits) is not int or type(cycles) is not int or (bits, cycles) != task_parameters(service):
+                raise ConfigurationError(f'Frozen calibration task demand differs for {task_id}')
+            tasks.append(Task(task_id, vehicle, service, bits, cycles, slot))
+            self.sequence += 1
+        self.next_slot += 1
+        return tuple(tasks)
+
+    def close(self):
+        self.stream.close()
+
+
+def frozen_calibration_inputs(inputs, task_seed, splits):
+    """在读轨迹之前核验既有任务文件的摘要和冻结窗口。"""
+    settings = inputs['docs']['system']['reference_calibration']
+    root = inputs['root']
+    path = resolved_path(root, settings['frozen_task_manifest_path'])
+    records = resolved_path(root, settings['frozen_task_records_path'])
+    frozen = json.loads(path.read_text(encoding='utf-8-sig'))
+    windows = [(s['id'],s['start_time_s'],s['end_time_s']) for s in splits]
+    if (len(windows) != 1 or frozen['status'] != 'frozen' or frozen['task_seed'] != task_seed
+            or frozen['dataset_id'] != inputs['manifest']['dataset_id']
+            or frozen['split_manifest_sha256'] != inputs['fingerprints'][inputs['manifest_path']]
+            or windows != [(w['split_id'],w['start_s'],w['end_s']) for w in frozen['windows']]):
+        raise ConfigurationError('Frozen calibration manifest differs from the active dataset, window or seed')
+    if not records.is_file():
+        raise ConfigurationError(f'Original frozen calibration task records are missing: {records}. '
+                                 'The manifest stores a hash and counts, not replayable task records.')
+    digest = file_hash(records)
+    if digest != frozen['canonical_task_batch_sha256']:
+        raise ConfigurationError('Frozen calibration record bytes do not match the original canonical task hash')
+    inputs['fingerprints'].update({path: file_hash(path), records: digest})
+    return path, records, frozen
+
+
 def calibration_candidates(inputs, task_seed, *, ema_delta=None):
     """独立任务批次的三种自洽参考时延和同场景触发统计。"""
     if type(task_seed) is not int or task_seed < 0:
@@ -218,6 +274,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
     if missing:
         raise ConfigurationError('Calibration physical inputs unavailable: ' + ', '.join(dict.fromkeys(missing)))
     splits = selected_splits(inputs, 'reference_time_calibration_split_ids', 'calibration')
+    _, records, frozen = frozen_calibration_inputs(inputs, task_seed, splits)
     methods = ('task_pooled_s','equal_nonempty_slot_s','system_vehicle_weighted_s')
     size = len(TASK_TYPES)
     numerators = np.zeros((len(methods),size,size),dtype=np.float64)
@@ -229,36 +286,47 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
         window = (split['start_time_s'],split['end_time_s'])
         seen = empty_slots = 0
         ema = None
-        with Model2Environment.from_project(inputs['root'],seed=task_seed,
-                observation_window_time_s=window,**kwargs) as env:
-            for _ in range(env.num_slots):
-                slot = env.step()
-                if not slot.tasks:
-                    empty_slots += 1
-                    continue
-                counts, terms, assignments = _calibration_coefficients(slot,model)
-                vehicles = len(slot.active_vehicle_ids)
-                if sum(counts) != vehicles:
-                    raise ConfigurationError(f'Calibration task/vehicle mismatch at slot {slot.slot}')
-                if ema_delta is not None:
-                    _, actual_hit = hit_rates(slot)
-                    ema = actual_hit if ema is None else ema_delta*ema + (1-ema_delta)*actual_hit
-                    hit_observations.append(ema)
-                    loads = node_demand_loads(slot, assignments, env.step_length_s)
-                    imbalance_observations.append(load_imbalance(loads, loads))
-                observed = counts>0
-                equal_slot = np.divide(1.,counts,out=np.zeros(size),where=observed)
-                numerators += np.stack((terms,terms*equal_slot[:,None],terms/vehicles))
-                denominators += np.stack((counts,observed,counts/vehicles))
-                for task in sorted(slot.tasks,key=lambda t:t.vehicle_id):
-                    record=(split['id'],slot.source_time_s,task.task_id,task.vehicle_id,task.service_type,
-                            task.data_bits,task.cpu_cycles)
-                    task_digest.update((json.dumps(record,ensure_ascii=False,separators=(',', ':'),
-                                                   allow_nan=False)+chr(10)).encode('utf-8'))
-                    seen += 1
-            observed_windows.append(dict(split_id=split['id'],start_s=window[0],end_s=window[1],
-                                         active_slots=env.num_slots-empty_slots,empty_slots=empty_slots,
-                                         generated_tasks=seen))
+        source = FrozenCalibrationTaskSource(records, split['id'])
+        try:
+            with Model2Environment.from_project(inputs['root'], observation_window_time_s=window,
+                    frozen_task_source=source, **kwargs) as env:
+                for _ in range(env.num_slots):
+                    slot = env.step()
+                    if not slot.tasks:
+                        empty_slots += 1
+                        continue
+                    counts, terms, assignments = _calibration_coefficients(slot,model)
+                    vehicles = len(slot.active_vehicle_ids)
+                    if sum(counts) != vehicles:
+                        raise ConfigurationError(f'Calibration task/vehicle mismatch at slot {slot.slot}')
+                    if ema_delta is not None:
+                        _, actual_hit = hit_rates(slot)
+                        ema = actual_hit if ema is None else ema_delta*ema + (1-ema_delta)*actual_hit
+                        hit_observations.append(ema)
+                        loads = node_demand_loads(slot, assignments, env.step_length_s)
+                        imbalance_observations.append(load_imbalance(loads, loads))
+                    observed = counts>0
+                    equal_slot = np.divide(1.,counts,out=np.zeros(size),where=observed)
+                    numerators += np.stack((terms,terms*equal_slot[:,None],terms/vehicles))
+                    denominators += np.stack((counts,observed,counts/vehicles))
+                    for task in sorted(slot.tasks,key=lambda t:t.vehicle_id):
+                        record=(split['id'],slot.source_time_s,task.task_id,task.vehicle_id,task.service_type,
+                                task.data_bits,task.cpu_cycles)
+                        task_digest.update((json.dumps(record,ensure_ascii=False,separators=(',', ':'),
+                                                       allow_nan=False)+chr(10)).encode('utf-8'))
+                        seen += 1
+                if source.stream.read(1):
+                    raise ConfigurationError('Frozen calibration task stream has trailing records')
+                observed_windows.append(dict(split_id=split['id'],start_s=window[0],end_s=window[1],
+                                             active_slots=env.num_slots-empty_slots,empty_slots=empty_slots,
+                                             generated_tasks=seen))
+        finally:
+            source.close()
+    if (task_digest.hexdigest() != frozen['canonical_task_batch_sha256']
+            or observed_windows != frozen['windows']
+            or dict(zip(map(str,TASK_TYPES),denominators[0].astype(int).tolist())) != frozen['tasks_by_service']
+            or dict(zip(map(str,TASK_TYPES),denominators[1].astype(int).tolist())) != frozen['service_slots']):
+        raise ConfigurationError('Replayed calibration tasks differ from the original frozen manifest')
     if (denominators<=0).any():
         raise ConfigurationError('Every service must have positive calibration sample support')
     candidates = {}
@@ -274,7 +342,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
             load_imbalance_threshold=calibration_quantile(imbalance_observations, 0.75))
     verify_sources(inputs)
     return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
-        topology_id=topology.topology_id,protocol='nearest_legal_static_c0_kkt_self_consistent_abc_v1',
+        topology_id=topology.topology_id,protocol='nearest_legal_static_c0_orthogonal_kkt_self_consistent_abc_v2',
         calibration_task_manifest=dict(task_seed_candidate=task_seed,windows=observed_windows,
             canonical_task_batch_sha256=task_digest.hexdigest(),actual_task_count=int(denominators[0].sum()),
             tasks_by_service=dict(zip(TASK_TYPES,denominators[0].astype(int).tolist())),
@@ -294,16 +362,13 @@ def calibration_quantile(values, probability):
 
 
 def publish_reference_calibration(inputs, config_path):
-    """只用正式配置指定的数据、口径和种子，发布参考值及触发阈值。"""
+    """用原冻结任务发布新通信模型的参考值，保留已批准的事件阈值。"""
     root, project, path = read_project_config(inputs['root'], config_path)
     settings = project['runtime']['reference_calibration']
     method = settings['aggregation']
     if method != 'system_vehicle_weighted_s':
         raise ConfigurationError('Formal calibration requires the Model 2 vehicle-weighted method C')
     trigger = project['cache_mappo']['trigger']
-    delta = trigger['ema_delta']
-    if isinstance(delta, bool) or not isinstance(delta, (int, float)) or not 0 <= delta < 1:
-        raise ConfigurationError('Formal calibration requires EMA delta in [0,1)')
     control = project['uav_control']['control']
     reference = project['uav_control']['forward_evaluation']['task_reference']
     if reference['mode'] != 'by_service':
@@ -313,17 +378,27 @@ def publish_reference_calibration(inputs, config_path):
         return (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + '\n').encode('utf-8')
 
     basis_sha256 = calibration_basis_sha256(project)
-    result = calibration_candidates(inputs, settings['task_seed'], ema_delta=delta)
+    historical_tasks = resolved_path(root, settings['frozen_task_manifest_path'])
+    historical_calibration = historical_tasks.with_name('calibration_manifest.json')
+    historical = json.loads(historical_calibration.read_text(encoding='utf-8-sig'))
+    if historical['file_sha256'][historical_tasks.name] != file_hash(historical_tasks):
+        raise ConfigurationError('Original calibration task manifest fingerprint mismatch')
+    thresholds = historical['event_thresholds']
+    if (trigger['ema_delta'] != thresholds['ema_delta']
+            or trigger['hit_threshold'] != thresholds['hit_threshold']['value']
+            or control['load_imbalance_threshold'] != thresholds['load_imbalance_threshold']['value']):
+        raise ConfigurationError('Approved event thresholds must retain their original calibration values')
+    history_digest = file_hash(historical_calibration)
+    inputs['fingerprints'][historical_calibration] = history_digest
+    result = calibration_candidates(inputs, settings['task_seed'])
     task_manifest = result['calibration_task_manifest']
     task_manifest['task_seed'] = task_manifest.pop('task_seed_candidate')
     task_manifest.update(status='frozen', protocol=result['protocol'],
         dataset_id=inputs['manifest']['dataset_id'],
         split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']],
+        frozen_source_manifest_sha256=inputs['fingerprints'][historical_tasks],
         configuration_basis_sha256=basis_sha256)
-    thresholds = result['event_thresholds']
     reference['by_service_s'] = result['candidates'][method]['seconds']
-    trigger['hit_threshold'] = thresholds['hit_threshold']['value']
-    control['load_imbalance_threshold'] = thresholds['load_imbalance_threshold']['value']
     config_bytes = encoded(project)
     if b'\r\n' in path.read_bytes():
         config_bytes = config_bytes.replace(b'\n', b'\r\n')
@@ -342,7 +417,8 @@ def publish_reference_calibration(inputs, config_path):
         aggregation=method, configuration_basis_sha256=basis_sha256, configuration_sha256=configuration_sha256,
         input_fingerprints=fingerprints, file_sha256={name: hashlib.sha256(body).hexdigest()
             for name, body in artifacts.items()},
-        aggregation_results=result['candidates'], event_thresholds=thresholds))
+        aggregation_results=result['candidates'], event_thresholds=thresholds,
+        event_threshold_provenance=dict(status='retained', historical_manifest_sha256=history_digest)))
     directory = resolved_path(root, settings['output_directory'])
     if not directory.is_relative_to(root/'results'):
         raise ConfigurationError('Calibration artifacts must be published under project results')

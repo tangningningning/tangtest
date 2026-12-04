@@ -32,7 +32,8 @@ def calibration_basis_sha256(project):
     runtime = project['runtime']
     basis = dict(baseline=project['model2_baseline'], network=project['network'],
         communication=runtime['communication'], calibration={
-            key: runtime['reference_calibration'][key] for key in ('task_seed', 'aggregation')},
+            key: runtime['reference_calibration'][key] for key in
+            ('task_seed', 'aggregation', 'frozen_task_manifest_path', 'frozen_task_records_path')},
         data={key: runtime['data'][key] for key in
               ('dataset_id', 'split_manifest_path', 'reference_time_calibration_split_ids')},
         ema_delta=project['cache_mappo']['trigger']['ema_delta'],

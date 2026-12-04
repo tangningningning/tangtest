@@ -133,8 +133,9 @@ def _candidate_links(slot, model, legal):
             links[key] = MappingProxyType({
                 'gain': gain, 'readiness': readiness,
                 'transmit_power_w': parameters._lookup('vehicle_transmit_power_w', vehicle)[0],
-                'bandwidth_hz': parameters._lookup('edge_bandwidth_hz', key)[0],
-                'noise_power_w': parameters._lookup('noise_power_w', key)[0],
+                'node_total_bandwidth_hz': parameters._lookup('edge_bandwidth_hz', key)[0],
+                'node_full_band_noise_w': parameters._lookup('noise_power_w', key)[0],
+                'noise_power_spectral_density_w_per_hz': parameters.noise_power_spectral_density_w_per_hz,
             })
             if not readiness.rate_ready:
                 issues.extend(readiness.missing_parameters or (f'{task.task_id}->{node}: {readiness.status}',))
@@ -144,7 +145,8 @@ def _candidate_links(slot, model, legal):
             node = slot.cloud.node_id
             readiness = model.check_parameters(slot, vehicle, node)
             links[(vehicle, node)] = MappingProxyType({'gain': None, 'readiness': readiness,
-                'transmit_power_w': None, 'bandwidth_hz': None, 'noise_power_w': None})
+                'transmit_power_w': None, 'node_total_bandwidth_hz': None,
+                'node_full_band_noise_w': None, 'noise_power_spectral_density_w_per_hz': None})
             issues.extend(readiness.missing_parameters)
     return MappingProxyType(links), issues
 
@@ -304,7 +306,7 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
         'reference_table_sha256': content_hash(service_table),
     })
     return SolveSnapshot(
-        schema_version=2, environment=slot, mode=mode, ga_identity=identity,
+        schema_version=3, environment=slot, mode=mode, ga_identity=identity,
         previous_labels_by_vehicle=_freeze(previous_by_vehicle or {}),
         ga_parameters=ga_parameters, ga_randomness=ga_randomness, provenance=source,
         position_validation=positions, cache_before=_freeze(original_cache),

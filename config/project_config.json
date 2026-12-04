@@ -96,8 +96,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -123,8 +123,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -150,8 +150,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -177,8 +177,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -204,8 +204,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -231,8 +231,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -258,8 +258,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -285,8 +285,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -312,8 +312,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -348,8 +348,8 @@
               "service_cache_capacity_bit": 68800000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 8000000,
-              "uplink_noise_power_w": 4e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "max_3d_distance_m": 190.5255888325765
             },
@@ -383,8 +383,8 @@
               "service_cache_capacity_bit": 68800000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 8000000,
-              "uplink_noise_power_w": 4e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "max_3d_distance_m": 190.5255888325765
             },
@@ -418,8 +418,8 @@
               "service_cache_capacity_bit": 68800000000
             },
             "communication": {
-              "uplink_bandwidth_hz": 8000000,
-              "uplink_noise_power_w": 4e-14,
+              "uplink_bandwidth_hz": 20000000,
+              "uplink_noise_power_w": 1e-13,
               "node_transmit_power_w": null,
               "max_3d_distance_m": 190.5255888325765
             },
@@ -478,7 +478,8 @@
         "carrier_frequency_hz": 2400000000,
         "los_excess_loss_db": 1,
         "nlos_excess_loss_db": 20
-      }
+      },
+      "noise_power_spectral_density_w_per_hz": 5e-21
     },
     "data": {
       "dataset_id": "A1_10h_development_candidate_82002f2542ad",
@@ -511,7 +512,9 @@
     "reference_calibration": {
       "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
-      "output_directory": "results/model2/A1_10h/calibration"
+      "output_directory": "results/model2/A1_10h/calibration/orthogonal_equal",
+      "frozen_task_manifest_path": "results/model2/A1_10h/calibration/calibration_task_manifest.json",
+      "frozen_task_records_path": "results/model2/A1_10h/calibration/task_records.jsonl"
     }
   },
   "cache_mappo": {
@@ -630,16 +633,16 @@
       "task_reference": {
         "mode": "by_service",
         "by_service_s": {
-          "1": 65849.3815073013,
-          "2": 60813.05450674505,
-          "3": 53199.557531976236,
-          "4": 46434.05645878087,
-          "5": 39825.31205855553,
-          "6": 42778.581914959424,
-          "7": 5.68662085918746,
-          "8": 4.196275746678602,
-          "9": 2.794514297275819,
-          "10": 1.351147843571413
+          "1": null,
+          "2": null,
+          "3": null,
+          "4": null,
+          "5": null,
+          "6": null,
+          "7": null,
+          "8": null,
+          "9": null,
+          "10": null
         }
       },
       "ga_reference_policy": {

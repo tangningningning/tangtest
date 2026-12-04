@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, replace
+from collections import Counter
 from collections.abc import Mapping
 from types import MappingProxyType
 import math
@@ -462,8 +463,8 @@ class FitnessEvaluator:
         if not tasks:
             return self._empty_node(node_id), {}, {}, {}
         assignments = {task.task_id: node_id for task in tasks}
-        cpu = solve_snapshot_kkt(self.snapshot, assignments, task_ids=task_ids, edge_node_id=node_id)
         rates = self.communication.evaluate_edge_node(self.slot, node_id, tasks, self.gains)
+        cpu = solve_snapshot_kkt(self.snapshot, assignments, task_ids=task_ids, edge_node_id=node_id)
         summary = self._node_summary(node_id, task_ids, rates, cpu.node_results, cpu.task_results)
         links = {task.task_id: rates[task.vehicle_id] for task in tasks}
         return summary, self._assemble(task_ids, rates, cpu.task_results), cpu.task_results, links
@@ -645,6 +646,8 @@ def _best_link_records(snapshot, state):
     if set(state.links_by_task) != set(state.assignments):
         raise OffloadingInputError('Best link records do not cover the selected assignments')
     best_id = content_hash((snapshot.snapshot_content_hash, state.assignments))
+    node_counts = Counter(state.assignments.values())
+    density = snapshot.communication_parameters.noise_power_spectral_density_w_per_hz
     rows = {}
     for task in snapshot.environment.tasks:
         task_id = task.task_id
@@ -662,12 +665,18 @@ def _best_link_records(snapshot, state):
             raise OffloadingInputError(f'Best link does not match completion delay of {task_id}')
         if node == snapshot.environment.cloud.node_id:
             if any(value is not None for value in (link.sinr, link.interference_w, link.channel_gain,
-                    link.distance_m, link.transmit_power_w, link.signal_power_w, link.noise_power_w, link.bandwidth_hz)):
+                    link.distance_m, link.transmit_power_w, link.signal_power_w, link.noise_power_w,
+                    link.bandwidth_hz, link.node_total_bandwidth_hz, link.node_vehicle_count)):
                 raise OffloadingInputError(f'Cloud result has wireless link values for {task_id}')
-        elif (not math.isclose(link.signal_power_w, link.transmit_power_w * link.channel_gain, rel_tol=1e-9)
-                or not math.isclose(link.sinr, link.signal_power_w / (link.noise_power_w + link.interference_w),
-                                    rel_tol=1e-9)):
-            raise OffloadingInputError(f'Best link signal or SINR is inconsistent for {task_id}')
+        else:
+            total = snapshot.candidate_links[(link.vehicle_id, node)]['node_total_bandwidth_hz']
+            if (link.node_vehicle_count != node_counts[node] or link.node_total_bandwidth_hz != total
+                    or not math.isclose(link.bandwidth_hz, total / node_counts[node], rel_tol=1e-12)
+                    or link.bandwidth_hz * node_counts[node] > total or link.interference_w != 0.0
+                    or not math.isclose(link.noise_power_w, density * link.bandwidth_hz, rel_tol=1e-12)
+                    or not math.isclose(link.signal_power_w, link.transmit_power_w * link.channel_gain, rel_tol=1e-9)
+                    or not math.isclose(link.sinr, link.signal_power_w / link.noise_power_w, rel_tol=1e-9)):
+                raise OffloadingInputError(f'Best orthogonal link does not match the selected assignment of {task_id}')
         rows[task_id] = frozen({'slot': link.slot, 'task_id': task_id, 'vehicle_id': task.vehicle_id,
                                 'transmitter_id': task.vehicle_id, 'receiver_id': node,
                                 'snapshot_content_hash': snapshot.snapshot_content_hash,

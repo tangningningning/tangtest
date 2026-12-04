@@ -80,7 +80,8 @@ class NetworkTopology:
                     raise ValueError('carrier_frequency_hz must be finite and positive')
             except (KeyError, TypeError, ValueError, ArithmeticError) as error:
                 raise TopologyConfigurationError(f'system.communication.air_to_ground_reference: {error}') from error
-        allowed = ('beta_g', 'alpha_g', 'beta_L', 'alpha_L', 'beta_N', 'alpha_N', 'eta_1', 'eta_2')
+        allowed = ('beta_g', 'alpha_g', 'beta_L', 'alpha_L', 'beta_N', 'alpha_N', 'eta_1', 'eta_2',
+                   'noise_power_spectral_density_w_per_hz')
         if set(propagation)-set(allowed):
             raise TopologyConfigurationError('system.communication: node/vehicle values must be configured only in the project network section')
         return CommunicationParameters(**propagation,
