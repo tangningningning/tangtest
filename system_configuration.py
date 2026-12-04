@@ -15,7 +15,6 @@ from simulation_environment import Model2Environment
 from communication_model import CommunicationModel
 from offloading_ga import GAParameters, GARandomness
 from cpu_kkt import ReferenceTimePolicy
-from solve_snapshot import CLOUD_CONTRACT_ISSUE
 from cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
 from cache_mappo_training import TriggerParameters, PPOParameters
 from informer_predictor import InformerParameters, InformerPredictor, FORMAL_INFORMER_CHECKPOINT
@@ -411,14 +410,11 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
         if popularity_settings is not None:
             kwargs.update(popularity_settings)
         topology = kwargs['topology']
-        issues.append(CLOUD_CONTRACT_ISSUE)
         joint_only = ('.minimum_horizontal_separation_m:', '.cache_update.reference_time_s:',
                       '.maximum_horizontal_speed_m_per_s:', '.energy.movement_j_per_meter:',
                       '.energy.reference_energy_j:')
-        cloud_legacy_fields = ('upload_rate_bit_per_s:', 'single_task_effective_cpu_cycle_per_s:')
         issues.extend('topology.' + item for item in topology.missing_parameters
-                      if not (item.startswith('node_groups.cloud.') and any(field in item for field in cloud_legacy_fields))
-                      and (not standalone or not any(field in item for field in joint_only)))
+                      if not standalone or not any(field in item for field in joint_only))
         node_ids = tuple(n.node_id for n in topology.edge_nodes)
         uav_ids = tuple(n.node_id for n in topology.uavs)
         try:

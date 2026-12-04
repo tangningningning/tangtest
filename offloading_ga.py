@@ -363,6 +363,12 @@ class FitnessEvaluator:
         self.policy = self.snapshot.reference_policy
         self.references = self.snapshot.reference_times_s
         self.edge_frequency = self.snapshot.edge_cpu_cycle_per_s
+        allocation = self.snapshot.cloud_allocation
+        self.cloud_links = (self.communication.cloud_link_results(self.slot, allocation)
+                            if allocation is not None and allocation.ready else frozen({}))
+        rows = () if allocation is None else tuple(allocation.by_task.values())
+        self.cloud_cost = math.fsum((r.upload_delay_s + r.compute_delay_s)/r.reference_s for r in rows)
+        self.cloud_raw_cost_s = math.fsum(r.upload_delay_s + r.compute_delay_s for r in rows)
         self.gains = frozen({key: link['gain'] for key, link in self.snapshot.candidate_links.items()
                              if link['gain'] is not None and link['gain'].status == 'computed'})
         self.full_evaluations = 0
@@ -439,16 +445,13 @@ class FitnessEvaluator:
         self.prepare()
         self._validate(assignments)
         vehicle_assignment = {task.vehicle_id: assignments[t] for t, task in self.tasks.items()}
-        rates = self.communication.evaluate_assignment(self.slot, vehicle_assignment, self.gains)
+        rates = self.communication.evaluate_assignment(self.slot, vehicle_assignment, self.gains, cloud_links=self.cloud_links)
         cpu = solve_snapshot_kkt(self.snapshot, assignments)
         delays = self._assemble(self.tasks, rates, cpu.task_results)
         nodes = {node: self._node_summary(node, ids, rates, cpu.node_results, cpu.task_results)
                  for node, ids in cpu.edge_task_ids_by_node.items()}
-        cloud_values = [delays[t]['normalized_completion_delay'] for t in cpu.cloud_task_ids]
-        cloud_cost = math.fsum(cloud_values) if all(v is not None for v in cloud_values) else None
-        cloud_raw = math.fsum(delays[t]['completion_delay_s'] for t in cpu.cloud_task_ids)
         links = {t: rates[task.vehicle_id] for t, task in self.tasks.items()}
-        state = _fitness_state(assignments, delays, nodes, cloud_cost, cpu.task_results, cloud_raw,
+        state = _fitness_state(assignments, delays, nodes, self.cloud_cost, cpu.task_results, self.cloud_raw_cost_s,
             'mean_completion_delay_s' if self.policy.raw else 'normalized_mean_completion_delay',
             links, self.snapshot.snapshot_content_hash)
         self.full_evaluations += 1

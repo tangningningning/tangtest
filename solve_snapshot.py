@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from communication_model import CommunicationModel, CommunicationParameters
+from cloud_kkt import CloudAllocation, allocate_cloud
 from cpu_kkt import CPUParameterValidationError, ReferenceTimePolicy, check_cpu_parameters, reference_context
 from simulation_environment import EnvironmentSlot, calculate_vehicle_reachability
 from task_generation import TASK_TYPES
@@ -18,8 +19,6 @@ if TYPE_CHECKING:
     from offloading_ga import LegalNodeSets
 
 
-CLOUD_CONTRACT_ISSUE = ('Cloud shared-pool contract is not implemented: requires one 20 Mbps upload pool, '
-                        'one 20 GHz compute pool, and separate backhaul delay')
 FORMAL_MODES = ('static_initial', 'dynamic_joint', 'lookahead')
 
 
@@ -78,6 +77,7 @@ class SolveSnapshot:
     edge_cpu_cycle_per_s: Mapping
     cloud_cpu_cycle_per_s: float | None
     cloud_resources: Mapping
+    cloud_allocation: CloudAllocation | None
     legal: LegalNodeSets
     reference_service_s: Mapping
     reference_provider_id: str | None
@@ -149,30 +149,6 @@ def _candidate_links(slot, model, legal):
     return MappingProxyType(links), issues
 
 
-def _cloud_state(slot, task_ids, frequency):
-    """保留已批准合同与当前实现状态，合同值不参与旧公式。"""
-    return _freeze({
-        'node_id': slot.cloud.node_id,
-        'contract_status': 'implementation_mismatch',
-        'approved_contract': {
-            'allocation_scope': 'global_shared_finite_pool',
-            'upload_capacity_bit_per_s': 20_000_000,
-            'cpu_capacity_cycle_per_s': 20_000_000_000,
-            'backhaul_delay': 'separate_model_required',
-            'source': '研究者批准的 Cloud 共享池合同',
-        },
-        'active_shared_pool': {'upload_capacity_bit_per_s': None, 'cpu_capacity_cycle_per_s': None,
-                               'backhaul_delay_s': None},
-        'existing_implementation': {
-            'upload_mode': 'fixed_effective_upload_per_task',
-            'upload_rate_bit_per_s': slot.cloud.upload_rate_bit_per_s,
-            'compute_mode': 'fixed_effective_cpu_per_task',
-            'cpu_cycle_per_s': frequency,
-        },
-        'applicable_task_ids': tuple(task_ids),
-    })
-
-
 def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='evaluation',
                          reference_policy=None, reference_provider=None, provenance=None, identity=None,
                          previous_by_vehicle=None, cache_before=None, cache_event_triggered=False,
@@ -235,13 +211,16 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
         policy, references = ReferenceTimePolicy(), {}
     edge_cpu = _freeze(edge_cpu_frequency_hz if edge_cpu_frequency_hz is not None else
                        {node.node_id: node.compute_capacity_cycle_per_s for node in nodes})
-    cloud_cpu = (slot.cloud.effective_compute_frequency_cycle_per_s if cloud_cpu_frequency_hz is None
-                 else cloud_cpu_frequency_hz)
-    if legal.fixed_cloud_tasks:
-        issues.append(CLOUD_CONTRACT_ISSUE)
+    cloud_cpu = slot.cloud.shared_cpu_capacity_cycle_per_s
+    if cloud_cpu_frequency_hz is not None and cloud_cpu_frequency_hz != cloud_cpu:
+        raise OffloadingInputError('Cloud pool capacity must come from the current topology')
+    cloud_allocation = None
     if legal.complete:
         sample = {task_id: choices[0] for task_id, choices in legal.nodes_by_task.items()}
         cpu = check_cpu_parameters(slot, sample, references, edge_cpu, cloud_cpu, reference_policy=policy)
+        cloud_allocation = allocate_cloud(slot,
+            (task for task in slot.tasks if task.task_id in legal.fixed_cloud_tasks), references)
+        issues.extend(cloud_allocation.issues)
         if policy.raw:
             issues.extend(cpu.allocation_missing_parameters + cpu.compute_delay_missing_parameters)
         else:
@@ -293,7 +272,13 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
                         issues.append(str(error))
         references = {task_id: references.get(task_id) for task_id in legal.task_ids}
 
-    cloud = _cloud_state(slot, legal.fixed_cloud_tasks, cloud_cpu)
+    cloud = _freeze({
+        'node_id': slot.cloud.node_id, 'allocation_scope': 'global_shared_v2c_and_cpu',
+        'upload_capacity_bit_per_s': slot.cloud.shared_upload_capacity_bit_per_s,
+        'cpu_capacity_cycle_per_s': cloud_cpu, 'task_ids': tuple(legal.fixed_cloud_tasks),
+        'status': ('pending_legal_domain' if cloud_allocation is None else
+                   'allocated' if cloud_allocation.ready else 'pending_inputs'),
+    })
     motion = _freeze({
         'velocities_m_per_s': None, 'next_positions_xy_m': None, 'previous_velocities_m_per_s': None,
         **(uav_motion or {}),
@@ -315,18 +300,18 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
         'cache_content_sha256': content_hash({node: state.service_instances for node, state in slot.cache_state.items()}),
         'uav_position_sha256': content_hash((motion['current_positions_xy_m'], motion['altitude_m'])),
         'communication_parameters_sha256': content_hash(
-            (parameters, cloud['approved_contract'], cloud['active_shared_pool'], slot.cloud.upload_rate_bit_per_s)),
+            (parameters, slot.cloud.shared_upload_capacity_bit_per_s)),
         'reference_table_sha256': content_hash(service_table),
     })
     return SolveSnapshot(
-        schema_version=1, environment=slot, mode=mode, ga_identity=identity,
+        schema_version=2, environment=slot, mode=mode, ga_identity=identity,
         previous_labels_by_vehicle=_freeze(previous_by_vehicle or {}),
         ga_parameters=ga_parameters, ga_randomness=ga_randomness, provenance=source,
         position_validation=positions, cache_before=_freeze(original_cache),
         cache_event_triggered=cache_event_triggered, cache_update_cost=cache_update_cost, uav_motion=motion,
         communication_parameters=parameters, candidate_links=candidate_links, edge_cpu_cycle_per_s=edge_cpu,
-        cloud_cpu_cycle_per_s=cloud['active_shared_pool']['cpu_capacity_cycle_per_s'],
-        cloud_resources=cloud, legal=legal, reference_service_s=service_table,
+        cloud_cpu_cycle_per_s=cloud_cpu,
+        cloud_resources=cloud, cloud_allocation=cloud_allocation, legal=legal, reference_service_s=service_table,
         reference_provider_id=f'TaskReferenceProvider:{provider_mode}' if provider_mode else None,
         reference_source=reference_source, reference_policy=policy, reference_times_s=_freeze(references),
         fingerprints=fingerprints, readiness_issues=tuple(dict.fromkeys(issues)))

@@ -18,6 +18,7 @@ from simulation_environment import (
     VehicleState,
 )
 from task_generation import Task
+from cloud_kkt import check_cloud_allocation
 
 
 LinkKey: TypeAlias = tuple[str, str]
@@ -345,12 +346,12 @@ class CommunicationModel:
         if vehicle_id not in slot.vehicles:
             raise KeyError(f"Vehicle {vehicle_id!r} is not active in slot {slot.slot}")
         if node_id == slot.cloud.node_id:
-            rate = slot.cloud.upload_rate_bit_per_s
+            rate = slot.cloud.shared_upload_capacity_bit_per_s
             if rate is None:
                 return ParameterReadiness(
-                    vehicle_id, node_id, "missing_parameters", False, False, ("R_c",)
+                    vehicle_id, node_id, "missing_parameters", False, False, ("cloud.shared_upload_capacity_bit_per_s",)
                 )
-            _positive_number(rate, "CloudState.upload_rate_bit_per_s")
+            _positive_number(rate, "CloudState.shared_upload_capacity_bit_per_s")
             return ParameterReadiness(vehicle_id, node_id, "ready", False, True, ())
 
         node = self._edge_node(slot, node_id)
@@ -897,33 +898,29 @@ class CommunicationModel:
             )
         return tasks
 
-    def cloud_upload_delay(self, slot: EnvironmentSlot, task: Task) -> LinkRateResult:
-        """式(31)，使用CloudState.R_c，不计入边缘干扰。"""
+    def cloud_link_results(self, slot, allocation):
+        """把已求出的全局 V2C 组分配转换为本槽链路记录。"""
+        check_cloud_allocation(slot, allocation, allocation.task_ids)
+        if not allocation.ready:
+            raise MissingCommunicationParametersError(allocation.issues)
+        return MappingProxyType({row.vehicle_id: self.cloud_upload_delay(slot, row)
+                                 for row in allocation.by_task.values()})
 
-        if task.slot != slot.slot or task.vehicle_id not in slot.active_vehicle_ids:
-            raise InvalidAssignmentError("Cloud upload task is not part of the current slot")
-        if not any(candidate.task_id == task.task_id for candidate in slot.tasks):
-            raise InvalidAssignmentError(f"Unknown task ID {task.task_id!r} for slot {slot.slot}")
-        rate = slot.cloud.upload_rate_bit_per_s
-        if rate is None:
-            raise MissingCommunicationParametersError(("R_c (CloudState.upload_rate_bit_per_s)",))
-        rate = _positive_number(rate, "CloudState.upload_rate_bit_per_s")
-        delay = float(task.data_bits) / rate
-        if not math.isfinite(delay) or delay < 0.0:
-            raise LinkCalculationError("Equation (31) produced an invalid cloud upload delay")
+    def cloud_upload_delay(self, slot, row):
+        """修订式（31），复用共享分配产生的实际速率和上传秒数。"""
         return LinkRateResult(
             slot=slot.slot,
-            vehicle_id=str(task.vehicle_id),
+            vehicle_id=row.vehicle_id,
             node_id=slot.cloud.node_id,
             distance_m=None,
             channel_gain=None,
             interference_w=None,
             sinr=None,
-            rate_bps=rate,
-            upload_delay_s=delay,
+            rate_bps=row.upload_rate_bit_per_s,
+            upload_delay_s=row.upload_delay_s,
             status="computed_cloud",
-            link_type="cloud_fixed_effective_upload",
-            data_bits=task.data_bits,
+            link_type="cloud_shared_v2c_upload",
+            data_bits=row.data_bits,
         )
 
     def evaluate_assignment(
@@ -931,6 +928,7 @@ class CommunicationModel:
         slot: EnvironmentSlot,
         assignments: Mapping[str, str],
         channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
+        *, cloud_links: Mapping[str, LinkRateResult] | None = None,
     ) -> Mapping[str, LinkRateResult]:
         """为给定完整候选分配计算上传速率与时延。
         
@@ -939,6 +937,9 @@ class CommunicationModel:
 
         normalised = self._normalise_assignment(slot, assignments)
         tasks = self._task_map(slot)
+        cloud_links = {} if cloud_links is None else cloud_links
+        if set(cloud_links) != {v for v,n in normalised.items() if n == slot.cloud.node_id}:
+            raise InvalidAssignmentError('Cloud links must match the complete fixed Cloud task group')
         table = self._gain_table(slot, normalised, channel_gains)
         # 与公共查询复用式（29）的排除自身稳定求和。
         interference_by_link = self.interference_by_link_w(
@@ -948,7 +949,11 @@ class CommunicationModel:
         for vehicle_id, node_id in normalised.items():
             task = tasks[vehicle_id]
             if node_id == slot.cloud.node_id:
-                result[vehicle_id] = self.cloud_upload_delay(slot, task)
+                cloud = cloud_links[vehicle_id]
+                if (cloud.slot, cloud.vehicle_id, cloud.node_id, cloud.data_bits) != (
+                        slot.slot, vehicle_id, node_id, task.data_bits):
+                    raise InvalidAssignmentError('Cloud link differs from current assigned task')
+                result[vehicle_id] = cloud
                 continue
             link = (vehicle_id, node_id)
             gain_result = table[link]

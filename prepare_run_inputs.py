@@ -15,7 +15,6 @@ from offloading_ga import FitnessEvaluator
 from parameter_initialization import build_baseline_environment_kwargs
 from project_configuration import DEFAULT_PROJECT_CONFIG
 from simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
-from solve_snapshot import CLOUD_CONTRACT_ISSUE
 from system_configuration import (ConfigurationError, cache_statistics_windows, feature_statistics_provenance,
                                   file_hash, load_configuration, resolved_path)
 from task_generation import TASK_TYPES, ZIPF_PROBABILITIES, task_parameters
@@ -155,8 +154,7 @@ def calibration_candidates(inputs, task_seed):
     communication = CommunicationModel(topology.communication_parameters(inputs['docs']['system']['communication']))
     missing.extend(f'communication.{field}' for n in topology.edge_nodes
                    for field in communication.parameters.missing_gain_parameters(n))
-    # 初始缓存不能承接所有服务，现行 PDF 的旧云模型不可用于这批基准。
-    blockers = [CLOUD_CONTRACT_ISSUE, *dict.fromkeys(missing)]
+    blockers = list(dict.fromkeys(missing))
     if blockers:
         raise ConfigurationError('Calibration inputs are not approved/ready: ' + ', '.join(blockers))
     splits = selected_splits(inputs, 'reference_time_calibration_split_ids', 'calibration')

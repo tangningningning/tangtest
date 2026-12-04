@@ -12,6 +12,7 @@ from types import MappingProxyType
 from typing import Hashable
 
 from simulation_environment import EnvironmentSlot
+from cloud_kkt import allocate_cloud, check_cloud_allocation
 from task_generation import Task
 
 
@@ -600,7 +601,7 @@ def evaluate_compute_delays(
     cloud_node_id: str,
     cloud_cpu_frequency_hz: object | None,
     reference_times_s: Mapping[str, object] | None = None,
-    *, reference_policy: ReferenceTimePolicy | None = None,
+    *, reference_policy: ReferenceTimePolicy | None = None, cloud_allocation=None,
 ) -> ComputeDelayEvaluation:
     """按固定分配计算式(17)/(21)的纯CPU时延。"""
 
@@ -626,9 +627,13 @@ def evaluate_compute_delays(
     edge_frequency_states = _frequency_parameter_states(
         layout.edge_node_ids, edge_cpu_frequency_hz, "edge_cpu_frequency_hz"
     )
-    cloud_frequency_state = _positive_parameter(
-        cloud_cpu_frequency_hz, "cloud_cpu_frequency_hz"
-    )
+    cloud_rows = cloud_allocation.by_task if cloud_allocation is not None else {}
+    if layout.cloud_task_ids and not cloud_rows:
+        if cloud_allocation is None:
+            raise CPUKKTError('Cloud compute delays require an explicit shared allocation')
+        missing_cloud = cloud_allocation.issues
+    else:
+        missing_cloud = ()
     task_results: dict[str, TaskCPUResult] = {}
     missing: list[str] = []
     invalid: list[str] = []
@@ -646,34 +651,19 @@ def evaluate_compute_delays(
             invalid.append(f"reference_times_s[{task_id}]")
 
         if node_id == cloud_node_id:
-            if cloud_frequency_state.missing:
-                missing.append("cloud_cpu_frequency_hz")
-            if cloud_frequency_state.invalid:
-                invalid.append("cloud_cpu_frequency_hz")
-            if cloud_frequency_state.value is None:
-                delays_ready = False
-                normalized_ready = False
-                status = (
-                    "invalid_cloud_cpu_frequency"
-                    if cloud_frequency_state.invalid
-                    else "missing_cloud_cpu_frequency"
-                )
-                delay = None
-                allocated_frequency = None
+            row = cloud_rows.get(task_id)
+            if row is None:
+                missing.extend(missing_cloud)
+                delays_ready = normalized_ready = False
+                status = "cloud_allocation_unavailable"
+                delay = allocated_frequency = None
             else:
-                allocated_frequency = cloud_frequency_state.value
-                delay = record.cpu_cycles / allocated_frequency
-                if not math.isfinite(delay) or delay <= 0.0:
-                    raise CPUKKTError(f"compute delay for task {task_id} is not finite and positive")
-                if reference_time is None:
-                    normalized_ready = False
-                    status = (
-                        "compute_delay_ready_invalid_reference_time"
-                        if reference_state.invalid
-                        else "compute_delay_ready_missing_reference_time"
-                    )
-                else:
-                    status = "complete"
+                if (row.vehicle_id != record.vehicle_id or row.cpu_cycles != record.cpu_cycles
+                        or row.reference_s != reference_time):
+                    raise CPUKKTError(f'Cloud allocation inputs differ for task {task_id}')
+                allocated_frequency = row.cpu_cycle_per_s
+                delay = row.compute_delay_s
+                status = "complete"
             normalized = (
                 delay / reference_time
                 if delay is not None and reference_time is not None
@@ -683,7 +673,7 @@ def evaluate_compute_delays(
                 task_id=task_id,
                 vehicle_id=record.vehicle_id,
                 node_id=node_id,
-                cpu_share=None,
+                cpu_share=(allocated_frequency / cloud_cpu_frequency_hz if row is not None else None),
                 allocated_cpu_frequency_hz=allocated_frequency,
                 compute_delay_s=delay,
                 reference_time_s=reference_time,
@@ -773,7 +763,7 @@ def _slot_node_ids_and_frequencies(
     cloud_node_id = slot.cloud.node_id
     cloud_frequency = cloud_cpu_frequency_hz
     if cloud_frequency is None:
-        cloud_frequency = slot.cloud.effective_compute_frequency_cycle_per_s
+        cloud_frequency = slot.cloud.shared_cpu_capacity_cycle_per_s
     return edge_ids, edge_frequencies, cloud_node_id, cloud_frequency
 
 
@@ -819,17 +809,17 @@ def check_cpu_parameters(
         if reference.invalid:
             all_invalid.append(ref_name)
             normalized_invalid.append(ref_name)
-        if layout.assignments[record.task_id] != cloud_id:
-            if reference.missing:
-                lagrange_missing.append(ref_name)
-                if not policy.raw:
-                    allocation_missing.append(ref_name)
-                    delay_missing.append(ref_name)
-            if reference.invalid:
-                lagrange_invalid.append(ref_name)
-                if not policy.raw:
-                    allocation_invalid.append(ref_name)
-                    delay_invalid.append(ref_name)
+        cloud_task = layout.assignments[record.task_id] == cloud_id
+        if reference.missing:
+            lagrange_missing.append(ref_name)
+            if cloud_task or not policy.raw:
+                allocation_missing.append(ref_name)
+                delay_missing.append(ref_name)
+        if reference.invalid:
+            lagrange_invalid.append(ref_name)
+            if cloud_task or not policy.raw:
+                allocation_invalid.append(ref_name)
+                delay_invalid.append(ref_name)
 
     for node_id, task_ids in layout.edge_task_ids_by_node.items():
         if not task_ids:
@@ -897,13 +887,9 @@ def solve_snapshot_kkt(snapshot, assignments, *, task_ids=None, edge_node_id=Non
                        uavs=tuple(n for n in slot.uavs if n.node_id == edge_node_id))
         references = {task_id: references[task_id] for task_id in ids if task_id in references}
         frequencies = {edge_node_id: frequencies[edge_node_id]}
-    cloud_frequency = snapshot.cloud_cpu_cycle_per_s
-    if slot.cloud.node_id in assignments.values() and snapshot.cloud_resources['contract_status'] == 'implementation_mismatch':
-        # 保留明确合法的云任务，避免旧单任务频率被当成已生效的共享池。
-        slot = replace(slot, cloud=replace(slot.cloud, effective_compute_frequency_cycle_per_s=None))
-        cloud_frequency = None
-    return solve_kkt_cpu_allocation(slot, assignments, references, frequencies, cloud_frequency,
-                                    reference_policy=snapshot.reference_policy)
+    return solve_kkt_cpu_allocation(slot, assignments, references, frequencies,
+        reference_policy=snapshot.reference_policy,
+        cloud_allocation=snapshot.cloud_allocation if edge_node_id is None else None)
 
 
 def solve_kkt_cpu_allocation(
@@ -912,7 +898,7 @@ def solve_kkt_cpu_allocation(
     reference_times_s: Mapping[str, object] | None,
     edge_cpu_frequency_hz: Mapping[str, object] | None = None,
     cloud_cpu_frequency_hz: object | None = None,
-    *, reference_policy: ReferenceTimePolicy | None = None,
+    *, reference_policy: ReferenceTimePolicy | None = None, cloud_allocation=None,
 ) -> KKTCPUResult:
     """对当前``EnvironmentSlot``快照求解KKT CPU分配。
     
@@ -926,6 +912,12 @@ def solve_kkt_cpu_allocation(
     layout = _assignment_layout(slot.tasks, assignments, edge_ids, cloud_id)
     policy, references = reference_context((r.task_id for r in layout.records),
         reference_times_s, reference_policy)
+    if cloud_cpu_frequency_hz is not None and cloud_cpu_frequency_hz != slot.cloud.shared_cpu_capacity_cycle_per_s:
+        raise CPUParameterValidationError('Cloud capacity must come from the current topology')
+    if layout.cloud_task_ids:
+        if cloud_allocation is None:
+            cloud_allocation = allocate_cloud(slot, (t for t in slot.tasks if assignments[t.task_id] == cloud_id), references)
+        check_cloud_allocation(slot, cloud_allocation, layout.cloud_task_ids)
     parameter_check = check_cpu_parameters(
         slot,
         assignments,
@@ -951,7 +943,7 @@ def solve_kkt_cpu_allocation(
         cloud_id,
         cloud_frequency,
         reference_times_s=references,
-        reference_policy=policy,
+        reference_policy=policy, cloud_allocation=cloud_allocation,
     )
 
     # 就绪结果覆盖所有返回字段使用的参数，

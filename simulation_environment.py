@@ -154,8 +154,8 @@ class UAVState:
 class CloudState:
     node_id: str
     stored_service_ids: tuple[int, ...]
-    upload_rate_bit_per_s: float | None
-    effective_compute_frequency_cycle_per_s: float | None
+    shared_upload_capacity_bit_per_s: float | None
+    shared_cpu_capacity_cycle_per_s: float | None
     kind: str = "cloud"
 
 

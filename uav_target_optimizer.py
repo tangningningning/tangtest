@@ -12,7 +12,7 @@ from offloading_ga import (solve_task_offloading_ga, normalized_fitness_for_syst
                           validate_ga_identity_context,
                           EvaluationUnavailable as OffloadingEvaluationUnavailable)
 from cpu_kkt import ReferenceTimePolicy
-from solve_snapshot import build_solve_snapshot, CLOUD_CONTRACT_ISSUE
+from solve_snapshot import build_solve_snapshot
 from cache_lstm_mappo import hit_rates,UtilityWeights
 from uav_mobility_controller import joint_trajectory,inside,movement_cost,positive,MotionUnavailable
 
@@ -161,7 +161,8 @@ class ForwardEvaluator:
                             if c is not None:guaranteed.update(f for f in TASK_TYPES if c[f])
                     if set(TASK_TYPES)-guaranteed:cloud_possible=True
             if cloud_possible:
-                issues.append(CLOUD_CONTRACT_ISSUE)
+                positive(self.slot.cloud.shared_upload_capacity_bit_per_s,'cloud.shared_upload_capacity_bit_per_s')
+                positive(self.slot.cloud.shared_cpu_capacity_cycle_per_s,'cloud.shared_cpu_capacity_cycle_per_s')
         except (ValueError,TypeError,AttributeError) as error:issues.append(str(error))
         if issues:raise EvaluationUnavailable(tuple(dict.fromkeys(issues)))
         # 随机流由控制时刻、场景及预测时隙标识固定。

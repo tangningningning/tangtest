@@ -446,14 +446,14 @@
             "id": "CLOUD:C0",
             "enabled": true,
             "compute": {
-              "single_task_effective_cpu_cycle_per_s": null
+              "shared_cpu_capacity_cycle_per_s": 20000000000
             },
             "storage": {
               "total_capacity_bit": null,
               "service_ids": "all"
             },
             "communication": {
-              "upload_rate_bit_per_s": null
+              "shared_upload_capacity_bit_per_s": 20000000
             }
           }
         ]

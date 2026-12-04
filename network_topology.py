@@ -168,7 +168,7 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
     if not active['rsu']:
         fail('node_groups.rsu', 'at least one active RSU is required by Model 2 statistical regions')
     if groups['cloud'].get('count') != 1 or len(active['cloud']) != 1:
-        fail('node_groups.cloud', 'Model 2 has one enabled logical cloud, not a replicated or shared CPU pool')
+        fail('node_groups.cloud', 'Model 2 has one enabled logical cloud resource pool')
     separation = number(groups['uav'].get('constraints', {}).get('minimum_horizontal_separation_m'),
                         'node_groups.uav.constraints.minimum_horizontal_separation_m', zero=True, required=bool(active['uav']))
     rsus, uavs, capacities, initial, bandwidth, noise = [], [], {}, {}, {}, {}
@@ -235,13 +235,13 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
     for label, node in active['cloud']:
         if node.get('storage', {}).get('service_ids') != 'all':
             fail(label+'.storage.service_ids', 'the logical cloud must store all services')
-        if set(node.get('compute', {}))-{'single_task_effective_cpu_cycle_per_s'}:
-            fail(label+'.compute', 'use per-task effective CPU; a shared aggregate CPU pool is not defined')
-        if set(node.get('communication', {}))-{'upload_rate_bit_per_s'}:
-            fail(label+'.communication', 'only end-to-end upload rate is defined; no independent fixed backhaul delay')
+        if set(node.get('compute', {}))-{'shared_cpu_capacity_cycle_per_s'}:
+            fail(label+'.compute', 'only the shared cloud CPU capacity is defined')
+        if set(node.get('communication', {}))-{'shared_upload_capacity_bit_per_s'}:
+            fail(label+'.communication', 'only the shared V2C upload capacity is defined')
         cloud = CloudState(node['id'], TASK_TYPES,
-            number(node.get('communication', {}).get('upload_rate_bit_per_s'), label+'.communication.upload_rate_bit_per_s'),
-            number(node.get('compute', {}).get('single_task_effective_cpu_cycle_per_s'), label+'.compute.single_task_effective_cpu_cycle_per_s'))
+            number(node.get('communication', {}).get('shared_upload_capacity_bit_per_s'), label+'.communication.shared_upload_capacity_bit_per_s'),
+            number(node.get('compute', {}).get('shared_cpu_capacity_cycle_per_s'), label+'.compute.shared_cpu_capacity_cycle_per_s'))
         number(node.get('storage', {}).get('total_capacity_bit'), label+'.storage.total_capacity_bit', zero=True, integer=True, required=False)
     uplink = document.get('vehicle_uplink', {})
     if not isinstance(uplink, dict):
