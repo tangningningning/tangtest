@@ -1,0 +1,639 @@
+{
+  "experiment": {
+    "schema_version": 1,
+    "experiment_type": "ga_baseline",
+    "ga_selection": {
+      "scheme": "B",
+      "status": "user_selected_baseline",
+      "selection_date": "2026-12-03",
+      "source_path": "reports/GA-KKT正式参数建议_v2.json",
+      "source_sha256": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813",
+      "performance_optimality_verified": false,
+      "allowed_for_first_round": true,
+      "parameters": {
+        "population_size": 50,
+        "max_generations": 50,
+        "crossover_probability": 0.8,
+        "random_mutation_probability": 0.02,
+        "directed_mutation_probability": 0.5,
+        "elite_count": 4,
+        "directed_candidate_budget": 3,
+        "directed_gene_budget": 2,
+        "no_improvement_generations": 10,
+        "random_seed": 2792577498
+      }
+    },
+    "task_arrivals": {
+      "dataset_id": "model2_a1_gaB_20261203_v1",
+      "split_id": "development_1h",
+      "task_seed": 20261203,
+      "ga_snapshot_stride_s": 60
+    }
+  },
+  "model2_baseline": {
+    "schema_version": 1,
+    "parameter_nature": "baseline_assumption",
+    "traffic_name": "A1_10h",
+    "service_count": 10,
+    "service_ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "service_sizes_bit": {
+      "1": 13760000000,
+      "2": 13760000000,
+      "3": 13760000000,
+      "4": 13760000000,
+      "5": 13760000000,
+      "6": 13760000000,
+      "7": 13760000000,
+      "8": 13760000000,
+      "9": 13760000000,
+      "10": 13760000000
+    },
+    "units": {
+      "GB_convention": "decimal",
+      "bytes_per_GB": 1000000000,
+      "bits_per_byte": 8,
+      "storage_field_unit": "bit"
+    }
+  },
+  "network": {
+    "schema_version": "1.0",
+    "topology_name": "model2_baseline",
+    "scenario_name": "scenario_A_3x3",
+    "coordinate_system": {
+      "unit": "m",
+      "frame": "model2_xy_m"
+    },
+    "vehicle_uplink": {
+      "transmit_power_w": 0.2
+    },
+    "node_groups": {
+      "rsu": {
+        "count": 9,
+        "nodes": [
+          {
+            "id": "RSU:R00",
+            "enabled": true,
+            "position": {
+              "x_m": 9,
+              "y_m": 9
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R01",
+            "enabled": true,
+            "position": {
+              "x_m": 269,
+              "y_m": 9
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R02",
+            "enabled": true,
+            "position": {
+              "x_m": 518,
+              "y_m": 9
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R10",
+            "enabled": true,
+            "position": {
+              "x_m": 9,
+              "y_m": 269
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R11",
+            "enabled": true,
+            "position": {
+              "x_m": 269,
+              "y_m": 269
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R12",
+            "enabled": true,
+            "position": {
+              "x_m": 518,
+              "y_m": 269
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R20",
+            "enabled": true,
+            "position": {
+              "x_m": 9,
+              "y_m": 518
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R21",
+            "enabled": true,
+            "position": {
+              "x_m": 269,
+              "y_m": 518
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "RSU:R22",
+            "enabled": true,
+            "position": {
+              "x_m": 518,
+              "y_m": 518
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 12000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 82560000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "coverage_radius_m": 300
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          }
+        ]
+      },
+      "uav": {
+        "count": 3,
+        "constraints": {
+          "minimum_horizontal_separation_m": null
+        },
+        "nodes": [
+          {
+            "id": "UAV:U0",
+            "enabled": true,
+            "position": {
+              "x_m": 133.5,
+              "y_m": 133.5,
+              "z_m": null
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 6000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 68800000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "max_3d_distance_m": null
+            },
+            "mobility": {
+              "maximum_horizontal_speed_m_per_s": 15
+            },
+            "energy": {
+              "movement_j_per_meter": null,
+              "reference_energy_j": null
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "UAV:U1",
+            "enabled": true,
+            "position": {
+              "x_m": 393.5,
+              "y_m": 133.5,
+              "z_m": null
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 6000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 68800000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "max_3d_distance_m": null
+            },
+            "mobility": {
+              "maximum_horizontal_speed_m_per_s": 15
+            },
+            "energy": {
+              "movement_j_per_meter": null,
+              "reference_energy_j": null
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          },
+          {
+            "id": "UAV:U2",
+            "enabled": true,
+            "position": {
+              "x_m": 263.5,
+              "y_m": 393.5,
+              "z_m": null
+            },
+            "compute": {
+              "cpu_capacity_cycle_per_s": 6000000000
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_cache_capacity_bit": 68800000000
+            },
+            "communication": {
+              "uplink_bandwidth_hz": null,
+              "uplink_noise_power_w": null,
+              "node_transmit_power_w": null,
+              "max_3d_distance_m": null
+            },
+            "mobility": {
+              "maximum_horizontal_speed_m_per_s": 15
+            },
+            "energy": {
+              "movement_j_per_meter": null,
+              "reference_energy_j": null
+            },
+            "initial_cache": {
+              "strategy": "zipf_knapsack"
+            },
+            "cache_update": {
+              "reference_time_s": null
+            }
+          }
+        ]
+      },
+      "cloud": {
+        "count": 1,
+        "nodes": [
+          {
+            "id": "CLOUD:C0",
+            "enabled": true,
+            "compute": {
+              "single_task_effective_cpu_cycle_per_s": null
+            },
+            "storage": {
+              "total_capacity_bit": null,
+              "service_ids": "all"
+            },
+            "communication": {
+              "upload_rate_bit_per_s": null
+            }
+          }
+        ]
+      }
+    }
+  },
+  "runtime": {
+    "schema_version": 1,
+    "default_mode": "validate",
+    "popularity_window_slots": 120,
+    "rsu_request_association_strategy": "nearest_covered_rsu",
+    "communication": {
+      "beta_g": 0.0001,
+      "alpha_g": 4,
+      "beta_L": null,
+      "alpha_L": null,
+      "beta_N": null,
+      "alpha_N": null,
+      "eta_1": null,
+      "eta_2": null
+    },
+    "data": {
+      "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+      "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
+      "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
+      "feature_statistics_id": null,
+      "feature_statistics_frozen": null,
+      "feature_statistics_training_split_ids": [
+        "train_6h"
+      ],
+      "informer_training_split_ids": [
+        "train_6h"
+      ],
+      "reference_time_calibration_split_ids": [
+        "calibration_1h"
+      ]
+    },
+    "policy": {
+      "checkpoint_path": null
+    },
+    "execution": {
+      "episodes_by_mode": {
+        "run": null,
+        "train": null,
+        "evaluate": null
+      },
+      "output_directory": "results/model2/A1_10h"
+    }
+  },
+  "cache_mappo": {
+    "status": "partially_configured_no_production_training",
+    "network": {
+      "lstm_hidden_size": null,
+      "critic_hidden_size": null,
+      "max_vehicles": 59
+    },
+    "trigger": {
+      "ema_delta": null,
+      "hit_threshold": null
+    },
+    "utility": {
+      "alpha_hit": null,
+      "alpha_delay": null,
+      "beta_cache": null,
+      "beta_movement": null
+    },
+    "cache_cost": {
+      "backhaul_rate_bps": null
+    },
+    "ppo": {
+      "clip_epsilon": null,
+      "actor_learning_rate": null,
+      "critic_learning_rate": null,
+      "epochs": null,
+      "lambda_gae": null
+    },
+    "training_feature_statistics_by_node": null,
+    "training_feature_statistics_provenance": null,
+    "training_feature_statistics_path": null,
+    "training_feature_collection": null,
+    "torch_random_seed": null,
+    "complete_episodes_per_batch": null,
+    "training_semantics": "event_gae_no_discount_v1"
+  },
+  "uav_control": {
+    "status": "partially_configured_no_trained_informer_not_accepted_for_real_A1_joint_execution",
+    "informer": {
+      "history_length": 32,
+      "decoder_label_length": 16,
+      "prediction_length": 8,
+      "sample_interval_s": 1,
+      "variables": [
+        "x",
+        "y"
+      ],
+      "coordinate_frame": "model2_xy_m",
+      "weights_path": null,
+      "training_statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
+      "offline_training_arrays_path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
+      "architecture": {
+        "d_model": 512,
+        "heads": 8,
+        "encoder_layers": 2,
+        "decoder_layers": 1,
+        "feedforward_size": 2048,
+        "sparse_factor": 5,
+        "dropout": 0.05,
+        "sampling_seed": 20261201
+      },
+      "training": {
+        "learning_rate": 0.0001,
+        "batch_size": 32,
+        "max_epochs": 6,
+        "patience": 3,
+        "parameter_nature": "user_authorized_initial_scheme_not_validated_optimum",
+        "output_directory": "results/model2/A1_10h/informer_v1",
+        "sample_selection_review": {
+          "decision": "accept_current_complete_future_labels",
+          "decision_reference": "研究者 2026-12-03 附件《GA-B基准配置、逐服务参考时延、新任务数据集及Informer样本策略落实》第1节，方案A",
+          "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+          "training_arrays_sha256": "ebd69604805061e892e97756b7d32efa7d0dde5792a9b18407751c8f04b8c3cc",
+          "development_arrays_sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
+          "training_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
+          "exit_sample_policy": "complete_future_labels_only",
+          "train_dataset_id": "A1_10h_development_candidate_82002f2542ad:train_6h",
+          "development_dataset_id": "A1_10h_development_candidate_82002f2542ad:development_1h",
+          "xy_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
+          "known_exit_sample_bias": {
+            "train": {
+              "history_eligible_anchors": 382648,
+              "retained": 329386,
+              "excluded": 53262,
+              "confirmed_early_exit": 53142,
+              "exclusion_fraction": 0.13919320106207272
+            },
+            "development": {
+              "history_eligible_anchors": 60305,
+              "retained": 51515,
+              "excluded": 8790,
+              "confirmed_early_exit": 8637,
+              "exclusion_fraction": 0.14575905812121714
+            }
+          },
+          "training_label_policy": "同一车辆在同一划分内提供连续32个历史点和完整8个未来位置标签，采样1秒。未来位置仅用于监督损失。在线仍按当前历史资格预测。临近退出样本覆盖不足，退出预测精度未验证。"
+        }
+      }
+    },
+    "control": {
+      "load_imbalance_threshold": null,
+      "coordination_rounds": null
+    },
+    "forward_evaluation": {
+      "scenario_count": null,
+      "random_seed": null,
+      "reference_time_s": null,
+      "task_reference": {
+        "mode": "by_service",
+        "by_service_s": {
+          "1": null,
+          "2": null,
+          "3": null,
+          "4": null,
+          "5": null,
+          "6": null,
+          "7": null,
+          "8": null,
+          "9": null,
+          "10": null
+        }
+      },
+      "ga_reference_policy": {
+        "mode": "normalized_reference",
+        "uniform_reference_confirmed": false,
+        "uniform_reference_evidence": null,
+        "raw_aggregate_check": null
+      },
+      "ga_randomness": {
+        "protocol": "snapshot_sha256_v2",
+        "namespace": "model2.ga.actual"
+      }
+    }
+  }
+}

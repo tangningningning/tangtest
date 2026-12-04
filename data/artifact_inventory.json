@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": "模型2.pdf",
+      "size_bytes": 1062298,
+      "sha256": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66",
+      "version": "2026-12-02"
+    },
+    {
+      "path": "data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv",
+      "size_bytes": 130545737,
+      "sha256": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+      "version": "A1_10h"
+    },
+    {
+      "path": "data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_second.csv",
+      "size_bytes": 2133102,
+      "sha256": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac",
+      "version": "A1_10h"
+    },
+    {
+      "path": "data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_events.csv",
+      "size_bytes": 2633532,
+      "sha256": "a6850c8750c39baee2b0569c3eb6b901031ba5f3ccabfdfb1a3f543c8ddcb6db",
+      "version": "A1_10h"
+    },
+    {
+      "path": "data/sumo/scenario_A_3x3/traffic/A1_10h/routes/vehicle_routes_10h.rou.xml",
+      "size_bytes": 2199359,
+      "sha256": "e564e161408c74f8f63af3a1fb8d3afd161e207d7c9f87523e23860989ae93a3",
+      "version": "A1_10h"
+    },
+    {
+      "path": "data/sumo/scenario_A_3x3/network/scenario_A.net.xml",
+      "size_bytes": 33236,
+      "sha256": "cd1de8768bab170b1187321f9466ebfb98387982b0956c6c05a2888769ad63ed",
+      "version": "scenario_A_3x3"
+    },
+    {
+      "path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
+      "size_bytes": 5694739,
+      "sha256": "ebd69604805061e892e97756b7d32efa7d0dde5792a9b18407751c8f04b8c3cc",
+      "version": "方案 A"
+    },
+    {
+      "path": "data/model2_preparation/A1_10h_stage6/informer/development.npz",
+      "size_bytes": 903132,
+      "sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
+      "version": "方案 A"
+    },
+    {
+      "path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
+      "size_bytes": 974,
+      "sha256": "f02a3a8e7969c7bb24a2eb1deb92f7770a349a7cd44fb85d7c24209436fae285",
+      "version": "方案 A"
+    },
+    {
+      "path": "data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/dataset_manifest.json",
+      "size_bytes": 18263,
+      "sha256": "847b378d85a7f166fc53913b38282cbd390c13589261ff0e8da23fbd5b631d72",
+      "version": "model2_a1_gaB_20261203_v1"
+    },
+    {
+      "path": "data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/task_records.jsonl",
+      "size_bytes": 11153712,
+      "sha256": "62b440b9e4de3203cc649e889e664e8fd7eed9261c82ab6977832c78680d9e15",
+      "version": "model2_a1_gaB_20261203_v1"
+    },
+    {
+      "path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
+      "size_bytes": 4652,
+      "sha256": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+      "version": "A1_10h_stage6"
+    },
+    {
+      "path": "results/model2/A1_10h/informer_v1/informer_best.pt",
+      "size_bytes": 45250204,
+      "sha256": "54d1c2c242a3a06bc14234a7a6cf90b46cbb04b7e9c31a362f1cf6f1e8c7b467",
+      "version": "informer_xy_v1 epoch 6"
+    }
+  ]
+}

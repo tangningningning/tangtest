@@ -1,0 +1,689 @@
+"""模型2系统配置、独立数据窗口及正式启动前检查。"""
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+import hashlib
+import json
+import math
+
+import torch
+
+from parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
+from project_configuration import DEFAULT_PROJECT_CONFIG, read_project_config
+from rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
+                                    validate_rsu_request_association_strategy)
+from simulation_environment import Model2Environment
+from communication_model import CommunicationModel
+from offloading_ga import GAParameters, GARandomness
+from cpu_kkt import ReferenceTimePolicy
+from solve_snapshot import CLOUD_CONTRACT_ISSUE
+from cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
+from cache_mappo_training import TriggerParameters, PPOParameters
+from informer_predictor import InformerParameters, InformerPredictor, FORMAL_INFORMER_CHECKPOINT
+from uav_mobility_controller import MotionParameters, joint_trajectory
+
+
+class ConfigurationError(ValueError):
+    """配置未通过检查时拒绝启动。"""
+
+
+def file_hash(path):
+    """以流式SHA256标识配置、源码或模型制品。"""
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024*1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def resolved_path(root, value):
+    """相对路径统一相对于项目根目录。"""
+    if value is None or not isinstance(value, str) or not value.strip():
+        raise ConfigurationError('Missing explicit file/directory path')
+    path = Path(value)
+    return path if path.is_absolute() else root / path
+
+
+@dataclass
+class ValidationResult:
+    """汇总所有可识别缺项；prepared只供通过检查后的系统构造使用。"""
+    mode: str
+    issues: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    prepared: dict | None = None
+    rsu_popularity_metadata: dict | None = None
+
+    @property
+    def ready(self):
+        return not self.issues and self.prepared is not None
+
+    def as_dict(self):
+        return {'mode': self.mode, 'ready': self.ready,
+                'issues': self.issues, 'warnings': self.warnings,
+                'rsu_service_popularity': self.rsu_popularity_metadata}
+
+    def require_ready(self):
+        if not self.ready:
+            raise ConfigurationError('\n'.join(self.issues))
+        return self.prepared
+
+
+def load_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, *, include_cache=True):
+    """读取统一文档，保留各模块现有的内部配置分区。"""
+    root, project, path = read_project_config(root, config_path)
+    system, baseline, topology, uav = (project[k] for k in ('runtime', 'model2_baseline', 'network', 'uav_control'))
+    experiment = project['experiment']
+    if (set(experiment) != {'schema_version', 'experiment_type', 'ga_selection', 'task_arrivals'}
+        or experiment['schema_version'] != 1 or experiment['experiment_type'] != 'ga_baseline'):
+        raise ConfigurationError('Invalid GA baseline experiment schema')
+    if {'configuration_files', 'ga_baseline_experiment_path'} & system.keys():
+        raise ConfigurationError('Runtime cannot point to separate configuration files')
+    if {'scenario_name', 'topology_file'} & baseline.keys() or 'scene_id' in uav['informer']:
+        raise ConfigurationError('Scenario belongs to network; Informer scene is derived from the scenario and traffic')
+    if {'ga_parameters', 'utility_weights'} & uav['forward_evaluation'].keys():
+        raise ConfigurationError('GA parameters and utility weights have one authority: experiment and cache_mappo')
+    selection = experiment['ga_selection']
+    if (selection['scheme'] != 'B' or selection['status'] != 'user_selected_baseline'
+        or selection.get('allowed_for_first_round') is not True):
+        raise ConfigurationError('GA baseline selection is missing or unapproved')
+    source = resolved_path(root, selection['source_path'])
+    if file_hash(source) != selection['source_sha256']:
+        raise ConfigurationError('GA candidate source fingerprint changed')
+    with source.open(encoding='utf-8-sig') as stream:
+        scheme = json.load(stream)['schemes'][selection['scheme']]['ga_parameters']
+    if selection['parameters'] != scheme:
+        raise ConfigurationError('Selected GA parameters differ from the approved scheme')
+    baseline = dict(baseline, scenario_name=topology['scenario_name'])
+    uav['informer']['scene_id'] = f"{baseline['scenario_name']}/{baseline['traffic_name']}"
+    documents = dict(system=system, baseline=baseline, topology=topology, uav=uav, experiment=experiment)
+    if include_cache:
+        documents['cache'] = project['cache_mappo']
+    return root, documents, {'project': path, 'ga_candidate_source': source}
+
+
+def load_policy(networks, path, statistics_id, splits, dataset_id):
+    """严格核对策略制品的节点、网络、统计来源和训练样本标识。"""
+    checkpoint = torch.load(path, map_location='cpu', weights_only=True)
+    meta = checkpoint.get('metadata', {})
+    if not networks.topology_id:
+        raise ConfigurationError('Policy loading requires an explicit topology identity')
+    expected = {'topology_id': networks.topology_id, 'model_family': 'model2_cache_lstm_mappo_gae_v2', 'training_semantics': CACHE_TRAINING_SEMANTICS,
+                'node_ids': list(networks.node_ids), 'uav_ids': list(networks.uav_ids),
+                'network': vars(networks.parameters_config), 'feature_statistics_id': statistics_id,
+                'trained': True, 'dataset_id': dataset_id}
+    if any(meta.get(k) != v for k, v in expected.items()):
+        raise ConfigurationError('Policy checkpoint metadata mismatch')
+    from cache_mappo_training import validate_lambda_gae
+    validate_lambda_gae(meta.get('lambda_gae'))
+    training = meta.get('training_split_ids')
+    if not training or any(i not in splits or splits[i]['role'] != 'train' for i in training):
+        raise ConfigurationError('Policy training split provenance is missing or incompatible')
+    networks.load_state_dict(checkpoint['state_dict'], strict=True)
+    if meta.get('policy_fingerprint') != networks.fingerprint():
+        raise ConfigurationError('Policy fingerprint does not match stored weights')
+    return meta
+
+
+def load_ga_reference_policy(forward):
+    """读取显式模式字段，拒绝按T0是否缺失推断模式。"""
+    values = forward.get('ga_reference_policy')
+    if not isinstance(values, dict) or 'mode' not in values:
+        raise ConfigurationError('uav.forward_evaluation.ga_reference_policy.mode: explicit value required')
+    try:
+        policy = ReferenceTimePolicy(**values)
+    except TypeError as error:
+        raise ConfigurationError(f'Invalid GA reference policy: {error}') from error
+    if policy.issues():
+        raise ConfigurationError('; '.join(policy.issues()))
+    return policy
+
+
+def load_ga_randomness(forward):
+    """读取版本化GA随机协议，不从候选报告加载主种子。"""
+    values = forward.get('ga_randomness')
+    if not isinstance(values, dict) or set(values) != {'protocol', 'namespace'}:
+        raise ConfigurationError('uav.forward_evaluation.ga_randomness: protocol and namespace required')
+    try:
+        randomness = GARandomness(**values)
+    except TypeError as error:
+        raise ConfigurationError(f'Invalid GA randomness: {error}') from error
+    if randomness.issues():
+        raise ConfigurationError('; '.join(randomness.issues()))
+    return randomness
+
+
+def episode_identity(job):
+    """任务编号只在回合内唯一；复用现有实际快照身份规则。"""
+    identity = f"{job['split_id']}:{job['task_seed']}:{job['torch_seed']}"
+    window = job.get('window_time_s')
+    return identity if window is None else f'{identity}:{window[0]}-{window[1]}'
+
+
+def episode_window(job, split):
+    """完整回合可使用父分区或其中显式声明的闭区间，禁止运行中途截断。"""
+    start, end = split['start_time_s'], split['end_time_s']
+    values = job.get('window_time_s', [start, end])
+    if (not isinstance(values, list) or len(values) != 2 or any(type(v) is not int for v in values)
+        or not start <= values[0] < values[1] <= end):
+        raise ConfigurationError('Episode must contain at least two complete slots inside its split')
+    return tuple(values)
+
+
+def cache_statistics_windows(system, splits):
+    """从声明的训练回合提取可复核的统计窗口和任务种子。"""
+    jobs = system['execution']['episodes_by_mode'].get('train')
+    if not isinstance(jobs, list) or not jobs:
+        raise ConfigurationError('MAPPO statistics require declared training windows and task seeds')
+    windows = []
+    for job in jobs:
+        if not isinstance(job, dict) or not isinstance(job.get('split_id'), str) or job['split_id'] not in splits:
+            raise ConfigurationError('MAPPO statistics may consume only the declared training splits')
+        seed = job.get('task_seed')
+        if type(seed) is not int or seed < 0:
+            raise ConfigurationError('MAPPO statistics require an explicit nonnegative training task seed')
+        start, end = episode_window(job, splits[job['split_id']])
+        windows.append((job['split_id'], start, end, seed))
+    if {item[0] for item in windows} != set(splits):
+        raise ConfigurationError('MAPPO statistics require sampling windows spanning the declared training splits')
+    # 相同窗口和任务种子的上报相同，不因 Actor 种子不同而重复计样。
+    return list(dict.fromkeys(windows))
+
+
+def load_task_reference_provider(forward, policy, *, require_lookahead=False):
+    """正式配置必须显式选择参考策略；旧标量仅在声明统一模式时可复用。"""
+    values = forward.get('task_reference')
+    legacy = forward.get('reference_time_s')
+    if isinstance(values, dict) and legacy is not None:
+        if values != {'mode': 'uniform'}:
+            raise ConfigurationError('task_reference and reference_time_s conflict')
+        values = {'mode': 'uniform', 'uniform_s': legacy}
+    provider = TaskReferenceProvider(values, require_lookahead=require_lookahead)
+    if policy is not None and policy.raw and provider.mode != 'uniform':
+        raise ConfigurationError('Raw GA mode requires the explicitly declared uniform task reference')
+    return provider
+
+
+def verify_configuration_fingerprints(prepared):
+    """执行入口拒绝使用自预检查后已变化的配置和制品。"""
+    for path, expected in prepared['input_fingerprints'].items():
+        if file_hash(path) != expected:
+            raise ConfigurationError(f'Validated input fingerprint changed: {path}')
+
+
+def feature_statistics_provenance(statistics, *, topology_id, dataset_id, split_ids,
+                                  source_hashes, collection=None):
+    """构造线上校验和离线生成共用的训练统计指纹。"""
+    identity = {'dataset_id': dataset_id, 'topology_id': topology_id,
+                'training_split_ids': split_ids, 'source_files_sha256': source_hashes,
+                'statistics_by_node': statistics}
+    if collection is not None:
+        identity['collection'] = collection
+    encoded = json.dumps(identity, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+                         allow_nan=False).encode('utf-8')
+    result = {key: value for key, value in identity.items() if key != 'statistics_by_node'}
+    result.update(format='cache_local_feature_statistics_v2' if collection is not None else 'cache_local_feature_statistics_v1',
+                  sha256=hashlib.sha256(encoded).hexdigest())
+    return result
+
+
+def validate_feature_statistics(statistics, provenance, *, node_ids, topology_id,
+                                dataset_id, split_ids, source_hashes, statistics_id):
+    """锁定训练来源、节点集合、列形状及统计内容，训练和推理共用该映射。"""
+    prefix = 'cache.training_feature_statistics_by_node'
+    if not isinstance(statistics, dict) or set(statistics) != set(node_ids):
+        return [f'{prefix}: exact node IDs required']
+    issues = []
+    for node, values in statistics.items():
+        keys = ('data_mean', 'data_scale', 'cycles_mean', 'cycles_scale')
+        if not isinstance(values, dict) or set(values) != set(keys):
+            issues.append(f'{prefix}.{node}: exact statistics keys required')
+            continue
+        for key in keys:
+            data = values[key]
+            if (not isinstance(data, list) or len(data) != 10
+                or any(isinstance(x, bool) or not isinstance(x, (int, float))
+                       or not math.isfinite(x) or x < 0 for x in data)):
+                issues.append(f'{prefix}.{node}.{key}: invalid')
+    if issues:
+        return issues
+    collection = provenance.get('collection') if isinstance(provenance, dict) else None
+    expected = feature_statistics_provenance(statistics, topology_id=topology_id, dataset_id=dataset_id,
+        split_ids=split_ids, source_hashes=source_hashes, collection=collection)
+    if provenance != expected or statistics_id != expected['sha256']:
+        issues.append('cache.training_feature_statistics_provenance: training identity/content fingerprint mismatch')
+    return issues
+
+
+def load_rsu_popularity_settings(system):
+    """读取正式统计配置，运行及只读验收共用。"""
+    return {
+        'popularity_window_slots': validate_popularity_window_slots(system.get('popularity_window_slots')),
+        'rsu_request_association_strategy': validate_rsu_request_association_strategy(
+            system.get('rsu_request_association_strategy', VERIFIED_ASSOCIATION_ONLY)),
+    }
+
+
+def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run'):
+    """只检查文件、参数和几何，不推进环境，不执行GA或训练。"""
+    result = ValidationResult(mode)
+    standalone = mode == 'ga'
+    if mode not in ('ga', 'run', 'train', 'evaluate'):
+        result.issues.append('Validation target must be ga, run, train or evaluate')
+        return result
+    try:
+        root, docs, paths = load_configuration(root, config_path)
+        config_hashes = {path: file_hash(path) for path in paths.values()}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        result.issues.append(f'configuration_files: {error}')
+        return result
+    system, cache, uav = docs['system'], docs.get('cache', {}), docs['uav']
+    experiment = docs.get('experiment')
+    issues = result.issues
+    popularity_settings = None
+    try:
+        popularity_settings = load_rsu_popularity_settings(system)
+        if not standalone and popularity_settings['popularity_window_slots'] is None:
+            result.warnings.append('system.popularity_window_slots: only current request counts are available')
+    except ValueError as error:
+        issues.append(f'system.rsu_service_popularity: {error}')
+
+    def require(value, name):
+        if value is None:
+            issues.append(f'{name}: missing/null')
+        return value
+
+    def positive(value, name, zero=False):
+        require(value, name)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                  or not math.isfinite(value) or (value < 0 if zero else value <= 0)):
+            issues.append(f'{name}: invalid numeric value')
+
+    def construct(cls, values, prefix):
+        values = values if isinstance(values, dict) else {}
+        before = len(issues)
+        for item in fields(cls):
+            require(values.get(item.name), f'{prefix}.{item.name}')
+        if len(issues) != before:
+            return None
+        try:
+            return cls(**values)
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            issues.append(f'{prefix}: {error}')
+            return None
+
+    if system.get('schema_version') != 1 or system.get('default_mode') != 'validate':
+        issues.append('system schema_version/default_mode must be 1/validate')
+    forbidden = {'edge_compute_capacity_cycle_per_s_by_node', 'cloud'} & set(system)
+    if forbidden:
+        issues.append(f'system: obsolete duplicate node fields {sorted(forbidden)}; use the project network section')
+    geometry_values = uav.get('geometry_and_motion', {})
+    if set(geometry_values) - {'physical_source', 'flight_bounds_source', 'slot_duration_s_source'}:
+        issues.append('uav.geometry_and_motion: node attributes belong only in the project network section')
+    if not standalone and 'reference_times_s_by_node' in cache.get('cache_cost', {}):
+        issues.append('cache.cache_cost.reference_times_s_by_node: use topology node.cache_update.reference_time_s')
+    try:
+        has_uavs = any(n.get('enabled') is True for n in docs['topology']['node_groups']['uav']['nodes'])
+    except (KeyError, TypeError, AttributeError):
+        issues.append('topology.node_groups.uav.nodes: expected an array of node objects')
+        return result
+    if not standalone and cache.get('training_semantics') != CACHE_TRAINING_SEMANTICS:
+        issues.append('cache.training_semantics: event-GAE schema required')
+    network = None if standalone else construct(NetworkParameters, cache.get('network'), 'cache.network')
+    trigger = None if standalone else construct(TriggerParameters, cache.get('trigger'), 'cache.trigger')
+    utility = cache.get('utility')
+    if standalone:
+        # 静态基准两项成本恒为零，只有命中率和时延的权重参与验收。
+        utility = utility if isinstance(utility, dict) else {}
+        utility = {'alpha_hit': utility.get('alpha_hit'), 'alpha_delay': utility.get('alpha_delay'),
+                   'beta_cache': 0., 'beta_movement': 0.}
+    weights = construct(UtilityWeights, utility, 'cache.utility')
+    seed = cache.get('torch_random_seed')
+    fresh_training = mode == 'train' and system.get('policy', {}).get('checkpoint_path') is None
+    if (fresh_training or (not standalone and seed is not None)) and (
+            type(seed) is not int or not -(2**63) <= seed < 2**64):
+        issues.append('cache.torch_random_seed: explicit valid Torch integer required for fresh training')
+    ppo = construct(PPOParameters, cache.get('ppo'), 'cache.ppo') if mode == 'train' else None
+    batch_size = cache.get('complete_episodes_per_batch')
+    if mode == 'train' and (isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1):
+        issues.append('cache.complete_episodes_per_batch: positive integer required')
+    forward = uav.get('forward_evaluation', {})
+    try:
+        ga_reference_policy = load_ga_reference_policy(forward)
+    except (ConfigurationError, TypeError, ValueError) as error:
+        ga_reference_policy = None
+        issues.append(str(error))
+    try:
+        ga_randomness = load_ga_randomness(forward)
+    except (ConfigurationError, TypeError, ValueError) as error:
+        ga_randomness = None
+        issues.append(str(error))
+    ga = construct(GAParameters, experiment['ga_selection']['parameters'], 'experiment.ga_selection.parameters')
+    if ga is not None:
+        issues.extend('experiment.ga_selection.parameters: ' + issue for issue in ga.issues())
+    reference_provider = None
+    try:
+        if experiment is not None and (forward.get('task_reference') or {}).get('mode') != 'by_service':
+            raise ConfigurationError('The GA-B experiment requires the selected by_service reference mode')
+        reference_provider = load_task_reference_provider(forward, ga_reference_policy,
+            require_lookahead=has_uavs and not standalone)
+    except (ValueError, TypeError) as error:
+        issues.append(f'uav.forward_evaluation.task_reference: {error}')
+    if has_uavs and not standalone:
+        for name in ('scenario_count', 'random_seed'):
+            v = forward.get(name)
+            if isinstance(v, bool) or not isinstance(v, int) or (name == 'scenario_count' and v < 1):
+                issues.append(f'uav.forward_evaluation.{name}: explicit valid integer required')
+        positive(uav.get('control', {}).get('load_imbalance_threshold'), 'uav.control.load_imbalance_threshold', True)
+        rounds = uav.get('control', {}).get('coordination_rounds')
+        if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
+            issues.append('uav.control.coordination_rounds: positive integer required')
+    communication = None
+
+    data = system.get('data', {})
+    data_fields = ('dataset_id', 'usage_declaration') if standalone else ('dataset_id', 'usage_declaration', 'feature_statistics_id')
+    for name in data_fields:
+        if not isinstance(data.get(name), str) or not data[name].strip():
+            issues.append(f'system.data.{name}: explicit nonempty string required')
+    require(data.get('split_manifest_path'), 'system.data.split_manifest_path')
+    if not standalone and data.get('feature_statistics_frozen') is not True:
+        issues.append('system.data.feature_statistics_frozen: must be true')
+    execution = system.get('execution', {})
+    output_directory = None
+    try:
+        if not standalone:
+            output_directory = resolved_path(root, execution.get('output_directory'))
+        # 结果只能写入独立输出目录，不能成为输入配置或数据目录。
+        protected = [root / p for p in ('data', 'config', 'cankao', 'reports')]
+        if output_directory is not None and (output_directory.resolve() == root or any(output_directory.resolve().is_relative_to(p) for p in protected)):
+            raise ConfigurationError('Output directory must be separate from project input directories')
+    except (ValueError, TypeError) as error:
+        output_directory = None
+        issues.append(f'system.execution.output_directory: {error}')
+
+    env = None
+    prepared = {'root': root, 'documents': docs, 'paths': paths, 'network': network,
+                'trigger': trigger, 'weights': weights, 'ppo': ppo, 'ga': ga,
+                'ga_reference_policy': ga_reference_policy,
+                'reference_provider': reference_provider,
+                'ga_randomness': ga_randomness,
+                'communication': communication, 'output_directory': output_directory}
+    try:
+        kwargs = build_baseline_environment_kwargs(root, baseline=docs['baseline'], network=docs['topology'])
+        if popularity_settings is not None:
+            kwargs.update(popularity_settings)
+        topology = kwargs['topology']
+        issues.append(CLOUD_CONTRACT_ISSUE)
+        joint_only = ('.minimum_horizontal_separation_m:', '.cache_update.reference_time_s:',
+                      '.maximum_horizontal_speed_m_per_s:', '.energy.movement_j_per_meter:',
+                      '.energy.reference_energy_j:')
+        cloud_legacy_fields = ('upload_rate_bit_per_s:', 'single_task_effective_cpu_cycle_per_s:')
+        issues.extend('topology.' + item for item in topology.missing_parameters
+                      if not (item.startswith('node_groups.cloud.') and any(field in item for field in cloud_legacy_fields))
+                      and (not standalone or not any(field in item for field in joint_only)))
+        node_ids = tuple(n.node_id for n in topology.edge_nodes)
+        uav_ids = tuple(n.node_id for n in topology.uavs)
+        try:
+            communication = CommunicationModel(topology.communication_parameters(system.get('communication', {})))
+            for n in topology.edge_nodes:
+                issues.extend(f'system.communication.{field}' for field in communication.parameters.missing_gain_parameters(n))
+        except (ValueError, TypeError, KeyError) as error:
+            issues.append(f'system.communication: {error}')
+        prepared.update(topology=topology, topology_id=topology.topology_id,
+                        communication=communication, node_ids=node_ids, uav_ids=uav_ids)
+        env = Model2Environment.from_project(root, seed=0, **kwargs)
+        if popularity_settings is not None:
+            result.rsu_popularity_metadata = env.rsu_popularity_metadata
+            prepared['rsu_popularity_metadata'] = result.rsu_popularity_metadata
+        if env.source_dataset_status != 'formal_ready':
+            result.warnings.append(f'Source dataset remains {env.source_dataset_status}; usage declaration does not constitute formal traffic acceptance')
+        for n, c in env._cache_manager.snapshot(1).items():
+            if c.capacity_feasible is not True or set(c.service_instances or {}) != set(range(1, 11)):
+                issues.append(f'initial_cache[{n}]: binary/capacity validation failed')
+        motion = MotionParameters(env.step_length_s, env.region_bounds_xy_m, topology.minimum_separation_m,
+            {n.node_id: n.max_horizontal_speed_m_per_s for n in env.uavs},
+            dict(topology.energy_j_per_meter_by_node), dict(topology.energy_reference_j_by_node))
+        if not standalone and topology.minimum_separation_m is not None:
+            try:
+                pos = {n.node_id: n.position_xy_m for n in env.uavs}
+                if all(motion.max_speed_by_node.values()) and not joint_trajectory(pos, pos, 2, 1, motion, None, 1)[0]:
+                    issues.append('initial UAV joint geometry is infeasible')
+            except (ValueError, TypeError) as error:
+                issues.append(f'uav.motion: {error}')
+        cost = cache.get('cache_cost', {})
+        if not standalone:
+            positive(cost.get('backhaul_rate_bps'), 'cache.cache_cost.backhaul_rate_bps')
+        traffic = root / 'data' / 'sumo' / kwargs['scenario_name'] / 'traffic' / kwargs['traffic_name']
+        metadata_path = traffic / 'run_metadata.json'
+        with metadata_path.open(encoding='utf-8-sig') as stream:
+            metadata = json.load(stream)
+        manifest_path = resolved_path(root, data.get('split_manifest_path'))
+        with manifest_path.open(encoding='utf-8-sig') as stream:
+            manifest = json.load(stream)
+        if manifest.get('dataset_id') != data.get('dataset_id') or manifest.get('source_metadata_sha256') != file_hash(metadata_path):
+            issues.append('split manifest dataset/metadata identity mismatch')
+        source_hashes = manifest.get('source_files_sha256', {})
+        trajectory_inputs = {}
+        for name, relative in (('trajectory', 'trajectories/vehicle_trajectories_10h.csv'),
+                               ('vehicle_count', 'statistics/vehicle_count_per_second.csv')):
+            expected_hash = source_hashes.get(name)
+            if not isinstance(expected_hash, str) or len(expected_hash) != 64:
+                issues.append(f'data.split_manifest.source_files_sha256.{name}: required')
+            elif file_hash(traffic/relative) != expected_hash:
+                issues.append(f'data source fingerprint changed: {name}')
+            else:
+                trajectory_inputs[traffic/relative] = expected_hash
+        splits = {}
+        for split in manifest.get('splits', []):
+            name = split['id']; a, b = split['start_time_s'], split['end_time_s']
+            if (name in splits or split['role'] not in ('train', 'evaluate', 'calibration', 'initialization', 'development')
+                or isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, int) or not isinstance(b, int)
+                or not metadata['observation_time_start_s'] <= a < b <= metadata['observation_time_end_s']):
+                issues.append(f'data.split_manifest.{name}: invalid bounds/role/ID')
+            splits[name] = split
+        for i, a in enumerate(splits.values()):
+            for b in list(splits.values())[i+1:]:
+                if max(a['start_time_s'], b['start_time_s']) <= min(a['end_time_s'], b['end_time_s']):
+                    issues.append(f'data split overlap: {a["id"]}/{b["id"]}')
+        split_requirements = () if standalone else (
+            ('feature_statistics_training_split_ids', 'train'), ('informer_training_split_ids', 'train'),
+            ('reference_time_calibration_split_ids', 'calibration'))
+        for key, role in split_requirements:
+            ids = data.get(key)
+            if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids) or any(i not in splits or splits[i]['role'] != role for i in ids):
+                issues.append(f'system.data.{key}: explicit compatible split IDs required')
+        if not standalone:
+            statistics_file = cache.get('training_feature_statistics_path')
+            if statistics_file is not None:
+                try:
+                    if any(cache.get(k) is not None for k in ('training_feature_statistics_by_node', 'training_feature_statistics_provenance')):
+                        raise ConfigurationError('Choose exactly one MAPPO training statistics source')
+                    statistics_path = resolved_path(root, statistics_file)
+                    statistics_bytes = statistics_path.read_bytes()
+                    artifact = json.loads(statistics_bytes.decode('utf-8-sig'))
+                    if set(artifact) != {'statistics_by_node', 'provenance'}:
+                        raise ConfigurationError('Invalid MAPPO training statistics artifact schema')
+                    provenance = artifact['provenance']
+                    collection = provenance.get('collection') if isinstance(provenance, dict) else None
+                    protocol = cache.get('training_feature_collection')
+                    if (not isinstance(collection, dict) or not isinstance(protocol, dict)
+                        or protocol.get('geometry') != 'fixed_initial_topology'
+                        or not isinstance(protocol.get('approval_reference'), str) or not protocol['approval_reference'].strip()
+                        or collection.get('protocol') != protocol):
+                        raise ConfigurationError('MAPPO statistics do not match the declared collection protocol')
+                    declared_splits = {i: splits[i] for i in data['feature_statistics_training_split_ids']}
+                    windows = cache_statistics_windows(system, declared_splits)
+                    if (any(split['role'] != 'train' for split in declared_splits.values())
+                        or collection.get('split_manifest_sha256') != file_hash(manifest_path)
+                        or collection.get('windows') != [list(w) for w in windows]
+                        or collection.get('base_slots') != sum(end - start + 1 for _, start, end, _ in windows)):
+                        raise ConfigurationError('MAPPO statistics differ from the declared training windows')
+                    cache['training_feature_statistics_by_node'] = artifact['statistics_by_node']
+                    cache['training_feature_statistics_provenance'] = provenance
+                    trajectory_inputs[statistics_path] = hashlib.sha256(statistics_bytes).hexdigest()
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    issues.append(f'cache.training_feature_statistics_path: {error}')
+            issues.extend(validate_feature_statistics(cache.get('training_feature_statistics_by_node'),
+                cache.get('training_feature_statistics_provenance'), node_ids=node_ids,
+                topology_id=topology.topology_id, dataset_id=data.get('dataset_id'),
+                split_ids=data.get('feature_statistics_training_split_ids'),
+                source_hashes=source_hashes, statistics_id=data.get('feature_statistics_id')))
+        jobs = execution.get('episodes_by_mode', {}).get(mode)
+        if standalone:
+            jobs = []
+        elif not isinstance(jobs, list) or not jobs:
+            issues.append(f'system.execution.episodes_by_mode.{mode}: nonempty episode list required')
+            jobs = []
+        else:
+            jobs = [dict(job) if isinstance(job, dict) else job for job in jobs]
+        role = {'train': 'train', 'evaluate': 'evaluate', 'run': 'development'}.get(mode)
+        identities = []
+        for index, job in enumerate(jobs):
+            prefix = f'execution.episodes_by_mode.{mode}[{index}]'
+            split = splits.get(job.get('split_id')) if isinstance(job, dict) and isinstance(job.get('split_id'), str) else None
+            if split is None or split['role'] != role:
+                issues.append(f'{prefix}.split_id: incompatible role')
+                continue
+            try:
+                window = episode_window(job, split)
+            except ConfigurationError as error:
+                issues.append(f'{prefix}.window_time_s: {error}')
+                continue
+            invalid_task_seed = type(job.get('task_seed')) is not int or job['task_seed'] < 0
+            invalid_torch_seed = (type(job.get('torch_seed')) is not int
+                                  or not -(2**63) <= job['torch_seed'] < 2**64)
+            if invalid_task_seed:
+                issues.append(f'{prefix}.task_seed: explicit nonnegative integer required')
+            if invalid_torch_seed:
+                issues.append(f'{prefix}.torch_seed: explicit valid Torch integer required')
+            if invalid_task_seed or invalid_torch_seed:
+                continue
+            if mode == 'run' and experiment is not None:
+                arrival = experiment['task_arrivals']
+                if job['split_id'] != arrival['split_id'] or job['task_seed'] != arrival['task_seed']:
+                    issues.append(f'{prefix}: development run must use the registered frozen split and task seed')
+                elif window[0] != split['start_time_s']:
+                    issues.append(f'{prefix}.window_time_s: frozen replay must start at the registered first slot')
+            # 同一个完整区间的省略写法与显式写法使用同一身份。
+            if list(window) == [split['start_time_s'], split['end_time_s']]:
+                job.pop('window_time_s', None)
+            identities.append(episode_identity(job))
+        if len(set(identities)) != len(identities):
+            issues.append('Duplicate episode split/task/torch seed combination')
+        if reference_provider is not None:
+            for identity in identities:
+                try:
+                    reference_provider.require_episode(identity)
+                except ValueError as error:
+                    issues.append(f'uav.forward_evaluation.task_reference: {error}')
+        if mode == 'train' and isinstance(batch_size, int) and batch_size > 0 and len(jobs) % batch_size:
+            issues.append('train episode list must consist of complete collection batches')
+        prepared.update(environment_kwargs=kwargs, motion=motion, metadata=metadata,
+                        metadata_path=metadata_path, manifest=manifest, manifest_path=manifest_path,
+                        splits=splits, jobs=jobs, node_ids=node_ids, uav_ids=uav_ids,
+                        trajectory_inputs=trajectory_inputs,
+                        sizes=dict(env.cache_service_sizes_bit), capacities={n.node_id: n.cache_capacity_bit for n in env.edge_nodes})
+        if experiment is not None and mode in ('ga', 'run'):
+            from prepare_task_arrivals import validate_arrival_archive
+            try:
+                archive, fingerprints = validate_arrival_archive(
+                    root, experiment['task_arrivals'], manifest, manifest_path, docs['baseline'], topology)
+                if archive['manifest']['ga_randomness'] != forward.get('ga_randomness'):
+                    raise ConfigurationError('GA randomness protocol differs from the frozen arrival experiment')
+                prepared['task_arrival_archive'] = archive
+                prepared['trajectory_inputs'].update(fingerprints)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                issues.append(f'experiment.task_arrivals: {error}')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        issues.append(f'environment/data: {error}')
+    finally:
+        if env is not None:
+            env.close()
+
+    artifact_paths, predictor = {}, None
+    if has_uavs and not standalone:
+        informer = uav.get('informer', {})
+        fixed = {'history_length': 32, 'decoder_label_length': 16, 'prediction_length': 8,
+                 'sample_interval_s': 1, 'variables': ['x', 'y'], 'coordinate_frame': 'model2_xy_m'}
+        if any(informer.get(k) != v for k, v in fixed.items()):
+            issues.append('informer fixed 32/16/8/1s/XY interface mismatch')
+        architecture = construct(InformerParameters, informer.get('architecture'), 'uav.informer.architecture')
+        for key in ('weights_path', 'training_statistics_path'):
+            try:
+                value = informer.get(key)
+                if key == 'weights_path' and value is None and informer.get('training', {}).get('output_directory') is not None:
+                    artifact_paths[key] = resolved_path(root, informer['training']['output_directory']) / FORMAL_INFORMER_CHECKPOINT
+                else:
+                    artifact_paths[key] = resolved_path(root, value)
+                if not artifact_paths[key].is_file():
+                    issues.append(f'uav.informer.{key}: file not found relative to project or configured absolute path ({artifact_paths[key]})')
+            except (ValueError, TypeError) as error:
+                issues.append(f'uav.informer.{key}: {error}')
+        if architecture is not None and len(artifact_paths) == 2 and all(p.is_file() for p in artifact_paths.values()):
+            try:
+                expected_scene = f'{docs["baseline"]["scenario_name"]}/{docs["baseline"]["traffic_name"]}'
+                if informer.get('scene_id') != expected_scene:
+                    raise ConfigurationError('Informer scene_id differs from current dataset')
+                predictor = InformerPredictor(architecture, artifact_paths['weights_path'], artifact_paths['training_statistics_path'], expected_scene)
+                predictor.load()
+                artifact_paths['weights_checksum'] = Path(str(artifact_paths['weights_path'])+'.sha256.json')
+                with artifact_paths['training_statistics_path'].open(encoding='utf-8-sig') as stream:
+                    stats = json.load(stream)
+                preparation = prepared.get('manifest', {}).get('informer_preparation', {})
+                arrays = {item['role']: item['sha256'] for item in preparation.get('arrays', [])
+                          if item['role'] in ('train', 'development')}
+                trained_arrays = predictor.metadata.get('dataset_artifacts', {})
+                review = informer.get('training', {}).get('sample_selection_review')
+                if review is not None and predictor.metadata.get('sample_selection_review') != review:
+                    issues.append('Informer checkpoint does not match the approved sample selection review')
+                declared_development = [item['split_id'] for item in preparation.get('arrays', [])
+                                        if item['role'] == 'development']
+                if (stats.get('training_split_ids') != data.get('informer_training_split_ids')
+                    or stats.get('dataset_id') != data.get('dataset_id')
+                    or stats.get('source_files_sha256') != prepared['manifest']['source_files_sha256']
+                    or file_hash(artifact_paths['training_statistics_path']) != preparation.get('statistics_sha256')
+                    or set(arrays) != {'train', 'development'}
+                    or predictor.metadata.get('development_split_ids') != declared_development
+                    or {role: item['sha256'] for role, item in trained_arrays.items()} != arrays):
+                    issues.append('Informer artifacts differ from frozen data and split manifest')
+                if mode == 'evaluate':
+                    evaluated = {j['split_id'] for j in prepared.get('jobs', []) if isinstance(j, dict) and 'split_id' in j}
+                    informer_used = set(stats['training_split_ids']) | set(declared_development)
+                    if evaluated & informer_used:
+                        issues.append('Informer fitting/model-selection and evaluation splits overlap')
+            except Exception as error:
+                issues.append(f'Informer artifacts: {error}')
+    policy_meta = None
+    policy_path = None if standalone else system.get('policy', {}).get('checkpoint_path')
+    if mode in ('run', 'evaluate') or policy_path is not None:
+        try:
+            policy_path = resolved_path(root, policy_path)
+            if network is None or 'node_ids' not in prepared or 'splits' not in prepared:
+                raise ConfigurationError('Policy checking requires valid network/node/split definitions')
+            with torch.random.fork_rng():
+                nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'])
+                policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'], data.get('dataset_id'))
+            if mode == 'train' and ppo is not None and policy_meta.get('lambda_gae') != ppo.lambda_gae:
+                raise ConfigurationError('Training checkpoint lambda_gae differs from current configuration')
+            selected = {j['split_id'] for j in prepared.get('jobs', []) if isinstance(j, dict) and 'split_id' in j}
+            if mode != 'train' and selected & set(policy_meta['training_split_ids']):
+                issues.append('Policy training and execution splits overlap')
+        except Exception as error:
+            issues.append(f'system.policy.checkpoint_path: {error}')
+    prepared.update(predictor=predictor, policy_path=policy_path, policy_metadata=policy_meta,
+                    informer_artifact_paths=artifact_paths)
+    result.issues = list(dict.fromkeys(issues))
+    if not result.issues:
+        scenario_network = (root/'data'/'sumo'/prepared['environment_kwargs']['scenario_name']
+                            /'config'/'network_config.json')
+        input_paths = {*paths.values(), *artifact_paths.values(), prepared['manifest_path'],
+                       prepared['metadata_path'], scenario_network, root/'模型2.pdf'}
+        if policy_path is not None:
+            input_paths.add(policy_path)
+        try:
+            prepared['input_fingerprints'] = {path: file_hash(path) for path in input_paths}
+            prepared['input_fingerprints'].update(prepared['trajectory_inputs'])
+            if any(prepared['input_fingerprints'][path] != value for path, value in config_hashes.items()):
+                raise ConfigurationError('Configuration changed during validation')
+            result.prepared = prepared
+        except (OSError, ConfigurationError) as error:
+            result.issues.append(f'input_fingerprints: {error}')
+    return result

@@ -1,0 +1,6 @@
+{
+  "checkpoint_file_sha256": "54d1c2c242a3a06bc14234a7a6cf90b46cbb04b7e9c31a362f1cf6f1e8c7b467",
+  "state_dict_sha256": "68f21067d303ea763f2231e72399d27811e587a3c4d8da441507f252c60fce57",
+  "trained": true,
+  "artifact_scope": "formal_complete_epochs"
+}

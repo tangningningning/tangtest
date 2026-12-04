@@ -1,0 +1,506 @@
+{
+  "schema_version": 2,
+  "status": "candidate_not_approved",
+  "runtime_configuration": false,
+  "approval_required": true,
+  "generated_date": "2026-12-03",
+  "timezone": "Asia/Shanghai",
+  "scope": "GA-KKT正式参数建议；仅供确认与预算审阅，不自动加载到正式配置",
+  "recommended_scheme": "B",
+  "recommendation_conditions": [
+    "确认10个GA字段及总预算",
+    "取得可复现任务、缓存和合法域制品；原批次缺失时不得冒充恢复",
+    "确认参考时延策略并补齐正映射",
+    "冻结必要通信、几何和Cloud参数",
+    "小规模验证后另行授权正式搜索"
+  ],
+  "model_basis": {
+    "path": "模型2.pdf",
+    "pages": 37,
+    "sha256": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66",
+    "locations": [
+      "p9 (35)-(37)",
+      "p25 (93)-(95)",
+      "p26 (99)-(100)",
+      "p28 Algorithm 2"
+    ]
+  },
+  "constraints": {
+    "population_size_minimum": 2,
+    "max_generations_minimum": 1,
+    "elite_count_minimum": 1,
+    "elite_count_less_than_population": true,
+    "probability_interval": [
+      0,
+      1
+    ],
+    "positive_integer_fields": [
+      "directed_candidate_budget",
+      "directed_gene_budget",
+      "no_improvement_generations"
+    ],
+    "random_seed": "explicit integer; bool rejected"
+  },
+  "evidence_categories": {
+    "A": "文献原文直接报告；仅描述来源，不等于本项目批准",
+    "B": "依据文献量级或数值选取的本项目候选，不保证算法语义相同",
+    "C": "本项目代码/预算/可复现性工程假设，未经最优性验证",
+    "B/C": "不同方案分别有文献量级与工程折中依据；详见逐参数说明"
+  },
+  "schemes": {
+    "A": {
+      "role": "低计算预算",
+      "status": "candidate_not_approved",
+      "ga_parameters": {
+        "population_size": 30,
+        "max_generations": 20,
+        "crossover_probability": 0.8,
+        "random_mutation_probability": 0.02,
+        "directed_mutation_probability": 0.25,
+        "elite_count": 2,
+        "directed_candidate_budget": 2,
+        "directed_gene_budget": 1,
+        "no_improvement_generations": 5,
+        "random_seed": 2792577498
+      },
+      "provenance_by_parameter": {
+        "population_size": "parameter_basis_catalog.population_size",
+        "max_generations": "parameter_basis_catalog.max_generations",
+        "crossover_probability": "parameter_basis_catalog.crossover_probability",
+        "random_mutation_probability": "parameter_basis_catalog.random_mutation_probability",
+        "directed_mutation_probability": "parameter_basis_catalog.directed_mutation_probability",
+        "elite_count": "parameter_basis_catalog.elite_count",
+        "directed_candidate_budget": "parameter_basis_catalog.directed_candidate_budget",
+        "directed_gene_budget": "parameter_basis_catalog.directed_gene_budget",
+        "no_improvement_generations": "parameter_basis_catalog.no_improvement_generations",
+        "random_seed": "parameter_basis_catalog.random_seed"
+      },
+      "theoretical_budget": {
+        "per_snapshot": {
+          "full_max": 590,
+          "delta_max": 1120,
+          "delta_node_calls_max": 2240,
+          "delta_expected_upper": 280,
+          "full_if_no_improvement_from_start": 170
+        },
+        "batch_360_upper": {
+          "full_max": 212400,
+          "delta_max": 403200,
+          "delta_node_calls_max": 806400,
+          "delta_expected_upper": 100800
+        },
+        "measured_runtime_s": null
+      }
+    },
+    "B": {
+      "role": "推荐主实验候选",
+      "status": "candidate_not_approved",
+      "ga_parameters": {
+        "population_size": 50,
+        "max_generations": 50,
+        "crossover_probability": 0.8,
+        "random_mutation_probability": 0.02,
+        "directed_mutation_probability": 0.5,
+        "elite_count": 4,
+        "directed_candidate_budget": 3,
+        "directed_gene_budget": 2,
+        "no_improvement_generations": 10,
+        "random_seed": 2792577498
+      },
+      "provenance_by_parameter": {
+        "population_size": "parameter_basis_catalog.population_size",
+        "max_generations": "parameter_basis_catalog.max_generations",
+        "crossover_probability": "parameter_basis_catalog.crossover_probability",
+        "random_mutation_probability": "parameter_basis_catalog.random_mutation_probability",
+        "directed_mutation_probability": "parameter_basis_catalog.directed_mutation_probability",
+        "elite_count": "parameter_basis_catalog.elite_count",
+        "directed_candidate_budget": "parameter_basis_catalog.directed_candidate_budget",
+        "directed_gene_budget": "parameter_basis_catalog.directed_gene_budget",
+        "no_improvement_generations": "parameter_basis_catalog.no_improvement_generations",
+        "random_seed": "parameter_basis_catalog.random_seed"
+      },
+      "theoretical_budget": {
+        "per_snapshot": {
+          "full_max": 2350,
+          "delta_max": 13800,
+          "delta_node_calls_max": 27600,
+          "delta_expected_upper": 6900,
+          "full_if_no_improvement_from_start": 510
+        },
+        "batch_360_upper": {
+          "full_max": 846000,
+          "delta_max": 4968000,
+          "delta_node_calls_max": 9936000,
+          "delta_expected_upper": 2484000
+        },
+        "measured_runtime_s": null
+      }
+    },
+    "C": {
+      "role": "高计算预算",
+      "status": "candidate_not_approved",
+      "ga_parameters": {
+        "population_size": 80,
+        "max_generations": 100,
+        "crossover_probability": 0.8,
+        "random_mutation_probability": 0.02,
+        "directed_mutation_probability": 0.5,
+        "elite_count": 6,
+        "directed_candidate_budget": 4,
+        "directed_gene_budget": 3,
+        "no_improvement_generations": 20,
+        "random_seed": 2792577498
+      },
+      "provenance_by_parameter": {
+        "population_size": "parameter_basis_catalog.population_size",
+        "max_generations": "parameter_basis_catalog.max_generations",
+        "crossover_probability": "parameter_basis_catalog.crossover_probability",
+        "random_mutation_probability": "parameter_basis_catalog.random_mutation_probability",
+        "directed_mutation_probability": "parameter_basis_catalog.directed_mutation_probability",
+        "elite_count": "parameter_basis_catalog.elite_count",
+        "directed_candidate_budget": "parameter_basis_catalog.directed_candidate_budget",
+        "directed_gene_budget": "parameter_basis_catalog.directed_gene_budget",
+        "no_improvement_generations": "parameter_basis_catalog.no_improvement_generations",
+        "random_seed": "parameter_basis_catalog.random_seed"
+      },
+      "theoretical_budget": {
+        "per_snapshot": {
+          "full_max": 7480,
+          "delta_max": 88800,
+          "delta_node_calls_max": 177600,
+          "delta_expected_upper": 44400,
+          "full_if_no_improvement_from_start": 1560
+        },
+        "batch_360_upper": {
+          "full_max": 2692800,
+          "delta_max": 31968000,
+          "delta_node_calls_max": 63936000,
+          "delta_expected_upper": 15984000
+        },
+        "measured_runtime_s": null
+      }
+    }
+  },
+  "source_catalog": {
+    "S1": {
+      "title": "Joint Service Caching, Communication and Computing Resource Allocation in Collaborative MEC Systems: A DRL-Based Two-Timescale Approach",
+      "path": "C:\\Users\\tangning\\Desktop\\文献\\研究内容一_优先阅读文献\\Joint Service Caching, Communication and Computing Resource Allocation in Collaborative MEC Systems： A DRL-Based Two-Timescale Approach.pdf",
+      "sha256": "03a6f0df826bc15d22b70f36e11b9c0fce6bf0744a98151af9ea2029640c5453",
+      "locations": [
+        "PDF p9 Algorithm 2, equations (35)-(36)",
+        "PDF p10 Table I and V-B"
+      ],
+      "reported": {
+        "population_size": 30,
+        "crossover_probability": 0.45,
+        "mutation_probability": 0.1,
+        "GA_iterations_in_RL_training": 20,
+        "TD_range": [
+          20,
+          50
+        ],
+        "ES_range": [
+          2,
+          5
+        ]
+      },
+      "limitations": "3N混合卸载/带宽/CPU编码、QoS目标，非模型2离散卸载+KKT；无本项目定向预算或独立GA种子"
+    },
+    "S2": {
+      "title": "Computation offloading in MEC-assisted vehicular networks with task migration and result feedback",
+      "path": "C:\\Users\\tangning\\Desktop\\文献\\论文文献库\\Computation offloading in MEC-assisted vehicular networks with task migration and result feedback.pdf",
+      "sha256": "e1c0bb81ff55a2ded79312fdf1886480c0b12d5d367032e405128ca27888e4d9",
+      "locations": [
+        "PDF p9 section 5, LGDS baseline",
+        "PDF p10 Table 5 and Figure 4"
+      ],
+      "reported": {
+        "population_size": 80,
+        "crossover_probability": 0.8,
+        "mutation_probability": 0.02,
+        "iterations_in_runtime_comparison": 150,
+        "RSU_count": 70,
+        "vehicle_range": [
+          600,
+          1500
+        ]
+      },
+      "limitations": "LGDS是该论文对照算法；含Lyapunov队列、迁移和结果回传。变异粒度、精英数、独立种子未在已核验设置中报告"
+    },
+    "S3": {
+      "title": "Joint computation offloading and service caching in Vehicular Edge Computing via a dynamic coevolutionary multiobjective optimization algorithm",
+      "path": "C:\\Users\\tangning\\Desktop\\文献\\论文文献库\\Joint computation offloading and service caching in Vehicular Edge Computing via a dynamic coevolutionary multiobjective optimization algorithm.pdf",
+      "sha256": "b7edd76ffcfbba56c267b79400d55caaaa5559f8283924aacc62c04c6e32a80b",
+      "locations": [
+        "PDF p8 Algorithm 3 and 4",
+        "PDF p9 Table 3, section 5.2.3"
+      ],
+      "reported": {
+        "subpopulation_size": 20,
+        "subpopulation_count": 4,
+        "single_population_baseline_size": 80,
+        "iterations_vehicle_less_than_80": 100,
+        "iterations_otherwise": 200,
+        "vehicle_range": [
+          20,
+          100
+        ],
+        "ES_count": 50
+      },
+      "limitations": "多目标、协同演化和缓存决策，不是本项目单目标合法标签GA；仅作为规模和迭代量级参考"
+    },
+    "R1": {
+      "nature": "reference_source_static_analysis_only",
+      "paths": [
+        "cankao/Two-timescale-DGL-DDPG-main/main_3edge.py:49-54",
+        "cankao/Two-timescale-DGL-DDPG-main/main_4edge.py:49-54",
+        "cankao/Two-timescale-DGL-DDPG-main/main_5edge.py:49-54",
+        "cankao/Two-timescale-DGL-DDPG-main/mian_lstm_ddpg.py:48-53",
+        "cankao/Two-timescale-DGL-DDPG-main/GA_co3.py:289-320",
+        "cankao/Two-timescale-DGL-DDPG-main/GA_improve_obf.py:108-127"
+      ],
+      "reported": {
+        "population_size": 30,
+        "crossover_probability": 0.45,
+        "mutation_probability": 0.1,
+        "iterations_script_variants": [
+          20,
+          100
+        ]
+      },
+      "limitations": "仅静态阅读；源码不同脚本参数不一致，轮盘赌/混合资源编码不能迁移；GA_improve_obf初始化存在单样本重复组装，不借鉴该实现"
+    }
+  },
+  "parameter_basis_catalog": {
+    "population_size": {
+      "category": "B",
+      "sources": [
+        "S1",
+        "S2",
+        "S3"
+      ],
+      "reason": "A采用30量级，B取30—80之间的50，C取80；当前均值约22可变基因且合法域3—8，按评价预算分档，非最优性结论"
+    },
+    "max_generations": {
+      "category": "B/C",
+      "sources": [
+        "S1",
+        "S3",
+        "R1"
+      ],
+      "reason": "A20有原文训练阶段量级，B50为工程折中，C100有车联网进化文献量级；不直接移植其他论文的收敛断言"
+    },
+    "crossover_probability": {
+      "category": "B",
+      "sources": [
+        "S2"
+      ],
+      "reason": "采用0.8文献报告值作为候选；当前模型2均匀交叉、域不变，未实测调优"
+    },
+    "random_mutation_probability": {
+      "category": "B",
+      "sources": [
+        "S2"
+      ],
+      "reason": "0.02作为数值量级候选；本项目明确按每基因采样，原文LGDS变异粒度未核明，不宣称语义完全相同"
+    },
+    "directed_mutation_probability": {
+      "category": "C",
+      "sources": [
+        "model2 algorithm 2",
+        "offloading_ga.directed_mutation"
+      ],
+      "reason": "0.25/0.5控制每子代启动定向搜索概率；无文献直接数值，依据增量评价预算"
+    },
+    "elite_count": {
+      "category": "C",
+      "sources": [
+        "最新模型2算法2及当前代码：1<=Ne<P；锦标赛从整个种群抽取两个个体",
+        "offloading_ga.solve_task_offloading_ga"
+      ],
+      "reason": "2/4/6仍是未批准的工程候选，分别保留约6.7%/8%/7.5%；当前约束恢复1<=Ne<P，不强制候选改成1；无至少两个精英的算法依赖"
+    },
+    "directed_candidate_budget": {
+      "category": "C",
+      "sources": [
+        "existing legal-domain histogram",
+        "offloading_ga.directed_mutation"
+      ],
+      "reason": "合法域3—8意味着其他候选2—7；2/3/4控制每个选中基因评价的备选节点数"
+    },
+    "directed_gene_budget": {
+      "category": "C",
+      "sources": [
+        "existing mean variable count 7919/360",
+        "offloading_ga.directed_mutation"
+      ],
+      "reason": "每个启动子代选1/2/3个不重复可变基因；约占均值染色体4.5%/9.1%/13.6%，按预算截断"
+    },
+    "no_improvement_generations": {
+      "category": "C",
+      "sources": [
+        "offloading_ga.solve_task_offloading_ga"
+      ],
+      "reason": "5/10/20按严格未改善代数设置；无绝对改善阈值，非文献验证最优值"
+    },
+    "random_seed": {
+      "category": "C",
+      "sources": [
+        "predeclared SHA256 domain-separated protocol"
+      ],
+      "reason": "不筛选性能；全方案同一明确GA专属种子，区别于任务/Informer的20261201；MAPPO/UAV后续种子不得复用此域"
+    }
+  },
+  "budget_definitions": {
+    "assumption": "合法域和评价参数齐备、N_d>0、最多G代；不作运行秒数或收敛保证",
+    "full_evaluations": "P+g*(P-Ne)",
+    "delta_evaluations_upper": "g*(P-Ne)*min(Q,N_d)*K；每基因进一步受min(K,k_v-1)截断",
+    "expected_delta_upper": "p_d乘确定性增量上界；仅触发概率期望上界，非确定性最大值",
+    "node_evaluation_calls_per_delta": 2,
+    "source_target": "旧接收节点移除当前任务，目标节点接收当前任务；两组干扰和KKT重算，无关节点与Cloud复用",
+    "no_variable_genes": {
+      "full_evaluations": 1,
+      "delta_evaluations": 0
+    },
+    "empty_tasks": {
+      "full_evaluations": 0,
+      "delta_evaluations": 0
+    },
+    "not_counted_as_new_full": [
+      "精英直接复制",
+      "最终保留最佳结果直接返回"
+    ],
+    "missing_per_snapshot_Nd": "不以7919/360代替各槽N_d，不恢复逐槽预算"
+  },
+  "random_seed_protocol": {
+    "runtime_protocol": "snapshot_sha256_v2",
+    "runtime_namespace": "model2.ga.actual",
+    "candidate_master_random_seed": 2792577498,
+    "master_seed_status": "candidate_not_approved",
+    "master_seed_origin": {
+      "label": "adaptive_cache_mec/model2/offloading_ga/candidate_protocol_v1",
+      "sha256": "a67359daa822cb8c557d8ac9a50e6bcad89a35931b1cbd29a5ac0d385b1e58f1",
+      "conversion": "SHA256十六进制前8位转整数；此标签为历史主种子产生依据，不是当前运行派生协议"
+    },
+    "effective_seed": "derive_ga_seed：对protocol、namespace、master及规范化snapshot_identity作SHA256；前8字节按big-endian转整数",
+    "snapshot_identity_fields": [
+      "dataset_id",
+      "topology_id",
+      "episode_id",
+      "slot",
+      "source_time_s"
+    ],
+    "lookahead_namespace": "model2.ga.actual.lookahead",
+    "lookahead_identity_extra_fields": [
+      "control_slot",
+      "scenario",
+      "prediction_step"
+    ],
+    "pairing": "同一方案组的相同快照身份使用相同主种子和协议；采样数量不同仍会导致后续随机调用序列不同",
+    "task_seed_unchanged": 20261201,
+    "informer_seed_unchanged": 20261201,
+    "lookahead_demand_seed": null,
+    "MAPPO_seed": null,
+    "performance_screening": false
+  },
+  "reference_time_configuration": {
+    "default_policy": "normalized_reference",
+    "per_task_map": "reference_times_s: task_id -> positive seconds",
+    "uniform_special_case": {
+      "status": "researcher_confirmation_and_calibration_required",
+      "reference_time_s": null,
+      "uniform_reference_confirmed": false,
+      "uniform_reference_evidence": null
+    },
+    "separate_system_T0_normalizer": false,
+    "cache_reference_not_task_reference": true,
+    "raw_mode_auto_enabled": false
+  },
+  "original_batch": {
+    "status": "partial_existing_aggregates_only_no_task_regeneration",
+    "reason": "本轮仅找到历史汇总和轨迹/Informer位置数据，未找到可校验原摘要的完整任务及合法域记录；禁止重生成。",
+    "task_batch_sha256": "d62baab707d6e730247877ff1775cd8ecb4badb5d5ade99ce2acdd04ffdd1333",
+    "snapshot_count": 360,
+    "total_tasks": 9951,
+    "service_type_counts": [
+      2789,
+      1697,
+      1132,
+      853,
+      758,
+      690,
+      612,
+      542,
+      456,
+      422
+    ],
+    "variable_gene_total": 7919,
+    "mean_variable_genes": 21.997222222222224,
+    "variable_gene_summary": {
+      "minimum": null,
+      "p50": null,
+      "p90": null,
+      "p95": null,
+      "maximum": null,
+      "maximum_lower_bound": 25,
+      "maximum_upper_bound": 56
+    },
+    "fixed_edge_tasks_total": 0,
+    "fixed_cloud_tasks_total": 2032,
+    "variable_legal_node_count_histogram": {
+      "3": 891,
+      "4": 1813,
+      "5": 2015,
+      "6": 1149,
+      "7": 1504,
+      "8": 547
+    },
+    "mean_log10_search_space": 15.511632840907598,
+    "geometric_mean_search_space": 3248125798322509,
+    "maximum_search_space_log10": null,
+    "maximum_search_space_log10_bounds": [
+      15.511632840907598,
+      50.573039271548836
+    ],
+    "task_count_summary": {
+      "min": 11,
+      "p50": 27,
+      "p90": 36,
+      "p95": 39,
+      "max": 56,
+      "mean": 27.641666666666666
+    },
+    "restored": false,
+    "sha256_verified": false,
+    "complete_task_artifact": null,
+    "task_seed": 20261201,
+    "snapshot_times_rule": "601+60*k, k=0..359",
+    "per_snapshot_statistics_complete": false
+  },
+  "validation": {
+    "mode": "run",
+    "ready": false,
+    "issue_count": 103,
+    "category_counts": {
+      "A": 59,
+      "B": 0,
+      "C": 44,
+      "D": 0
+    },
+    "warning_count": 1,
+    "diagnostic_ids": "原接口无标识；RUN-001..103是报告按返回顺序分配，原文另存诊断清单",
+    "additional_B_blockers": "原任务制品、原缓存/几何/合法域快照及配对manifest；非103条原生诊断"
+  },
+  "implemented_changes": [
+    "offloading_ga.py：删除无数学必要的elite_count>=2额外约束，恢复1<=Ne<P",
+    "reports/GA参数候选配置.json：同步两处精英约束说明及依据，不变更A/B/C值与审批状态"
+  ],
+  "formal_configuration_values_changed": false,
+  "execution": {
+    "GA_search_started": false,
+    "task_generation_executed": false,
+    "original_batch_regenerated": false,
+    "training_started": false,
+    "temporary_artifacts_created": false
+  }
+}

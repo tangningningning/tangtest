@@ -1,0 +1,332 @@
+"""当前时隙的不可变求解输入和内容指纹。"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, is_dataclass, replace
+import hashlib
+import json
+import math
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+from communication_model import CommunicationModel, CommunicationParameters
+from cpu_kkt import CPUParameterValidationError, ReferenceTimePolicy, check_cpu_parameters, reference_context
+from simulation_environment import EnvironmentSlot, calculate_vehicle_reachability
+from task_generation import TASK_TYPES
+
+if TYPE_CHECKING:
+    from offloading_ga import LegalNodeSets
+
+
+CLOUD_CONTRACT_ISSUE = ('Cloud shared-pool contract is not implemented: requires one 20 Mbps upload pool, '
+                        'one 20 GHz compute pool, and separate backhaul delay')
+FORMAL_MODES = ('static_initial', 'dynamic_joint', 'lookahead')
+
+
+def _freeze(value):
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, (tuple, list)):
+        return tuple(_freeze(item) for item in value)
+    if is_dataclass(value):
+        return replace(value, **{field.name: _freeze(getattr(value, field.name)) for field in fields(value)})
+    return value
+
+
+def _json_value(value):
+    if is_dataclass(value):
+        return {field.name: _json_value(getattr(value, field.name)) for field in fields(value)}
+    if isinstance(value, Mapping):
+        result = {}
+        for key, item in value.items():
+            name = json.dumps(key, ensure_ascii=False, separators=(',', ':')) if isinstance(key, tuple) else str(key)
+            if name in result:
+                raise ValueError(f'Ambiguous snapshot key: {name}')
+            result[name] = _json_value(item)
+        return result
+    if isinstance(value, tuple):
+        return [_json_value(item) for item in value]
+    if type(value) is float and value == 0:
+        return 0.0
+    return value
+
+
+def content_hash(value):
+    """以排序后的紧凑 JSON 和 UTF-8 字节计算 SHA-256。"""
+    payload = json.dumps(_json_value(value), ensure_ascii=False, sort_keys=True,
+                         separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class SolveSnapshot:
+    schema_version: int
+    environment: EnvironmentSlot
+    mode: str
+    ga_identity: Mapping
+    previous_labels_by_vehicle: Mapping
+    ga_parameters: object
+    ga_randomness: object
+    provenance: Mapping
+    position_validation: Mapping
+    cache_before: Mapping
+    cache_event_triggered: bool
+    cache_update_cost: float | None
+    uav_motion: Mapping
+    communication_parameters: CommunicationParameters
+    candidate_links: Mapping
+    edge_cpu_cycle_per_s: Mapping
+    cloud_cpu_cycle_per_s: float | None
+    cloud_resources: Mapping
+    legal: LegalNodeSets
+    reference_service_s: Mapping
+    reference_provider_id: str | None
+    reference_source: Mapping
+    reference_policy: ReferenceTimePolicy
+    reference_times_s: Mapping
+    fingerprints: Mapping
+    readiness_issues: tuple[str, ...]
+    snapshot_content_hash: str = field(init=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, 'snapshot_content_hash', content_hash(self._payload()))
+
+    @property
+    def ready_for_solve(self):
+        return self.mode in FORMAL_MODES and not self.readiness_issues
+
+    def _payload(self):
+        return {field.name: getattr(self, field.name) for field in fields(self)
+                if field.name != 'snapshot_content_hash'}
+
+    def to_record(self):
+        """导出与内容指纹对应的输入及派生的就绪状态。"""
+        return {**_json_value(self._payload()), 'snapshot_content_hash': self.snapshot_content_hash,
+                'ready_for_solve': self.ready_for_solve, 'diagnostic_snapshot': not self.ready_for_solve}
+
+    def validate_assignment(self, assignments, task_ids=None):
+        """核验完整方案，或核验显式限定的局部任务域。"""
+        from offloading_ga import OffloadingInputError
+
+        ids = self.legal.task_ids if task_ids is None else tuple(task_ids)
+        expected = set(ids)
+        if (len(expected) != len(ids) or not expected <= self.legal.nodes_by_task.keys()
+                or not isinstance(assignments, Mapping) or set(assignments) != expected):
+            raise OffloadingInputError('Assignment must cover exactly its current snapshot task domain')
+        for task_id in ids:
+            if task_id in self.legal.unresolved_tasks:
+                raise OffloadingInputError(f'Unresolved legal domain for task {task_id}')
+            if assignments[task_id] not in self.legal.nodes_by_task[task_id]:
+                raise OffloadingInputError(f'Illegal execution node for {task_id}: {assignments[task_id]}')
+        return ids
+
+
+def _candidate_links(slot, model, legal):
+    links, issues = {}, []
+    parameters = model.parameters
+    for task in slot.tasks:
+        vehicle = task.vehicle_id
+        for node in legal.candidate_edges_by_task[task.task_id]:
+            key = (vehicle, node)
+            readiness = model.check_parameters(slot, vehicle, node)
+            gain = model.compute_link_gain(slot, vehicle, node)
+            links[key] = MappingProxyType({
+                'gain': gain, 'readiness': readiness,
+                'transmit_power_w': parameters._lookup('vehicle_transmit_power_w', vehicle)[0],
+                'bandwidth_hz': parameters._lookup('edge_bandwidth_hz', key)[0],
+                'noise_power_w': parameters._lookup('noise_power_w', key)[0],
+            })
+            if not readiness.rate_ready:
+                issues.extend(readiness.missing_parameters or (f'{task.task_id}->{node}: {readiness.status}',))
+            elif gain.status != 'computed':
+                issues.extend(gain.missing_parameters or (f'{task.task_id}->{node}: {gain.status}',))
+        if task.task_id in legal.fixed_cloud_tasks:
+            node = slot.cloud.node_id
+            readiness = model.check_parameters(slot, vehicle, node)
+            links[(vehicle, node)] = MappingProxyType({'gain': None, 'readiness': readiness,
+                'transmit_power_w': None, 'bandwidth_hz': None, 'noise_power_w': None})
+            issues.extend(readiness.missing_parameters)
+    return MappingProxyType(links), issues
+
+
+def _cloud_state(slot, task_ids, frequency):
+    """保留已批准合同与当前实现状态，合同值不参与旧公式。"""
+    return _freeze({
+        'node_id': slot.cloud.node_id,
+        'contract_status': 'implementation_mismatch',
+        'approved_contract': {
+            'allocation_scope': 'global_shared_finite_pool',
+            'upload_capacity_bit_per_s': 20_000_000,
+            'cpu_capacity_cycle_per_s': 20_000_000_000,
+            'backhaul_delay': 'separate_model_required',
+            'source': '研究者批准的 Cloud 共享池合同',
+        },
+        'active_shared_pool': {'upload_capacity_bit_per_s': None, 'cpu_capacity_cycle_per_s': None,
+                               'backhaul_delay_s': None},
+        'existing_implementation': {
+            'upload_mode': 'fixed_effective_upload_per_task',
+            'upload_rate_bit_per_s': slot.cloud.upload_rate_bit_per_s,
+            'compute_mode': 'fixed_effective_cpu_per_task',
+            'cpu_cycle_per_s': frequency,
+        },
+        'applicable_task_ids': tuple(task_ids),
+    })
+
+
+def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='evaluation',
+                         reference_policy=None, reference_provider=None, provenance=None, identity=None,
+                         previous_by_vehicle=None, cache_before=None, cache_event_triggered=False,
+                         cache_update_cost=None, uav_motion=None, edge_cpu_frequency_hz=None,
+                         cloud_cpu_frequency_hz=None, ga_parameters=None, ga_randomness=None):
+    """一次构造合法域、通信输入、KKT 容量和可核对的同槽来源。"""
+    from offloading_ga import (GAParameters, GARandomness, OffloadingInputError,
+                               build_legal_node_sets, derive_ga_seed)
+
+    if mode not in (*FORMAL_MODES, 'evaluation'):
+        raise OffloadingInputError(f'Unknown solve snapshot mode: {mode}')
+    if mode in FORMAL_MODES and (edge_cpu_frequency_hz is not None or cloud_cpu_frequency_hz is not None):
+        raise OffloadingInputError('Formal snapshots use CPU resources from the current environment slot')
+    original_cache = slot.cache_state if cache_before is None else cache_before
+    # 求解期间只使用当槽状态，预测与训练历史仍由环境管理。
+    slot = _freeze(replace(slot, position_history_by_vehicle={}, history_eligible_vehicle_ids=(),
+                           rsu_popularity=None, uav_rsu_demand=None))
+    legal = build_legal_node_sets(slot)
+    issues = []
+    if not slot.tasks:
+        issues.append('no_active_tasks')
+    issues.extend(i for group in legal.unresolved_tasks.values() for i in group)
+    nodes = (*slot.rsus, *slot.uavs)
+    if set(slot.reachability_by_vehicle) != set(slot.active_vehicle_ids) or any(
+            slot.reachability_by_vehicle.get(vehicle) != calculate_vehicle_reachability(state, nodes)
+            for vehicle, state in slot.vehicles.items()):
+        raise OffloadingInputError(f'slot_id={slot.slot}: reachability does not match current actual coordinates')
+    edge_ids = {node.node_id for node in nodes}
+    for label, cache_state in (('current', slot.cache_state), ('before', original_cache)):
+        if set(cache_state) != edge_ids or any(
+                cache.node_id != node or cache.applies_to_slot != slot.slot or cache.capacity_feasible is not True
+                for node, cache in cache_state.items()):
+            issues.append(f'{label}_edge_cache_capacity_or_state_unverified')
+
+    source = _freeze(provenance or {})
+    identity = _freeze(identity or {})
+    configuration = source.get('reference_configuration') or {}
+    service_values = configuration.get('by_service_s') or {}
+    if reference_provider is not None:
+        if reference_times_s is not None:
+            raise OffloadingInputError('Conflicting task reference sources')
+        verified_table = reference_provider.service_reference_times_s
+        if verified_table is not None:
+            if service_values and any(service_values.get(str(f), service_values.get(f)) != verified_table[f]
+                                      for f in TASK_TYPES):
+                raise OffloadingInputError('Service reference provider differs from configured table')
+            service_values = verified_table
+        reference_times_s = reference_provider.resolve(
+            slot.tasks, episode_id=identity.get('episode_id'), lookahead=mode == 'lookahead')
+    service_table = _freeze({f: service_values.get(f, service_values.get(str(f))) for f in TASK_TYPES})
+    provider_mode = getattr(reference_provider, 'mode', None)
+    reference_source = _freeze({'mode': provider_mode or configuration.get('mode'),
+                                'configuration_path': source.get('configuration_path'),
+                                'field': 'uav_control.forward_evaluation.task_reference' if configuration else None})
+    policy = ReferenceTimePolicy() if reference_policy is None else reference_policy
+    try:
+        policy, references = reference_context(legal.task_ids, reference_times_s, policy)
+    except CPUParameterValidationError as error:
+        issues.append(str(error))
+        policy, references = ReferenceTimePolicy(), {}
+    edge_cpu = _freeze(edge_cpu_frequency_hz if edge_cpu_frequency_hz is not None else
+                       {node.node_id: node.compute_capacity_cycle_per_s for node in nodes})
+    cloud_cpu = (slot.cloud.effective_compute_frequency_cycle_per_s if cloud_cpu_frequency_hz is None
+                 else cloud_cpu_frequency_hz)
+    if legal.fixed_cloud_tasks:
+        issues.append(CLOUD_CONTRACT_ISSUE)
+    if legal.complete:
+        sample = {task_id: choices[0] for task_id, choices in legal.nodes_by_task.items()}
+        cpu = check_cpu_parameters(slot, sample, references, edge_cpu, cloud_cpu, reference_policy=policy)
+        if policy.raw:
+            issues.extend(cpu.allocation_missing_parameters + cpu.compute_delay_missing_parameters)
+        else:
+            issues.extend(cpu.missing_parameters + cpu.invalid_parameters)
+    for node_id in dict.fromkeys(n for group in legal.candidate_edges_by_task.values() for n in group):
+        frequency = edge_cpu.get(node_id)
+        if isinstance(frequency, bool) or not isinstance(frequency, (int, float)) or not math.isfinite(frequency) or frequency <= 0:
+            issues.append(f'edge_cpu_cycle_per_s[{node_id}] unavailable')
+    parameters = communication.parameters
+    candidate_links, link_issues = _candidate_links(slot, CommunicationModel(parameters), legal)
+    issues.extend(link_issues)
+
+    if mode in FORMAL_MODES:
+        if any(not source.get(k) for k in ('configuration_sha256', 'dataset_sha256')) or not slot.topology_id:
+            issues.append('formal_snapshot_provenance_missing')
+        if (not identity.get('dataset_id') or not identity.get('episode_id')
+                or identity.get('topology_id') != slot.topology_id
+                or identity.get('slot') != slot.slot or identity.get('source_time_s') != slot.source_time_s):
+            issues.append('formal_snapshot_identity_missing_or_inconsistent')
+        if provider_mode != 'by_service' or any(value is None for value in service_table.values()):
+            issues.append('formal_by_service_reference_provider_unavailable')
+        if mode == 'dynamic_joint':
+            if uav_motion is None or cache_before is None or cache_update_cost is None:
+                issues.append('joint_cache_or_uav_decision_state_missing')
+            if slot.uav_position_version_slot != slot.slot - 1:
+                issues.append('current_uav_position_has_no_preceding_interval_version')
+            if uav_motion is not None:
+                uav_ids = {node.node_id for node in slot.uavs}
+                previous = uav_motion.get('previous_velocities_m_per_s')
+                velocity = uav_motion.get('velocities_m_per_s')
+                endpoint = uav_motion.get('next_positions_xy_m')
+                if (previous is None or set(previous) != uav_ids or (velocity is None) != (endpoint is None)
+                        or (velocity is not None and (set(velocity) != uav_ids or set(endpoint) != uav_ids))):
+                    issues.append('joint_uav_motion_state_incomplete')
+        if mode == 'static_initial' and (slot.uav_position_version_slot != 0 or
+                any(not u.fixed_position for u in slot.uavs) or
+                any(c.version_slot != 0 for c in slot.cache_state.values()) or cache_event_triggered):
+            issues.append('static_initial_snapshot_contains_dynamic_state')
+        if legal.variable_task_ids:
+            if not isinstance(ga_parameters, GAParameters) or not isinstance(ga_randomness, GARandomness):
+                issues.append('formal_ga_parameters_or_randomness_missing')
+            else:
+                issues.extend(ga_parameters.issues())
+                issues.extend(ga_randomness.issues())
+                if not ga_parameters.issues() and not ga_randomness.issues():
+                    try:
+                        derive_ga_seed(ga_parameters.random_seed, identity, ga_randomness)
+                    except OffloadingInputError as error:
+                        issues.append(str(error))
+        references = {task_id: references.get(task_id) for task_id in legal.task_ids}
+
+    cloud = _cloud_state(slot, legal.fixed_cloud_tasks, cloud_cpu)
+    motion = _freeze({
+        'velocities_m_per_s': None, 'next_positions_xy_m': None, 'previous_velocities_m_per_s': None,
+        **(uav_motion or {}),
+        'position_source': {'static_initial': 'configured_initial_position',
+                            'dynamic_joint': 'actual_environment_position',
+                            'lookahead': 'predicted_candidate_trajectory'}.get(mode, 'provided_environment_position'),
+        'position_version_slot': slot.uav_position_version_slot,
+        'current_positions_xy_m': {u.node_id: u.position_xy_m for u in slot.uavs},
+        'altitude_m': {u.node_id: u.fixed_altitude_m for u in slot.uavs},
+    })
+    positions = _freeze({'status': 'complete', 'coordinate_frame': slot.coordinate_frame,
+                         'unit': slot.coordinate_unit,
+                         'source': ('informer_prediction' if mode == 'lookahead' else
+                                    source.get('trajectory_path', 'provided_environment_slot'))})
+    fingerprints = _freeze({
+        'configuration_sha256': source.get('configuration_sha256'),
+        'dataset_sha256': source.get('dataset_sha256'),
+        'topology_id': slot.topology_id,
+        'cache_content_sha256': content_hash({node: state.service_instances for node, state in slot.cache_state.items()}),
+        'uav_position_sha256': content_hash((motion['current_positions_xy_m'], motion['altitude_m'])),
+        'communication_parameters_sha256': content_hash(
+            (parameters, cloud['approved_contract'], cloud['active_shared_pool'], slot.cloud.upload_rate_bit_per_s)),
+        'reference_table_sha256': content_hash(service_table),
+    })
+    return SolveSnapshot(
+        schema_version=1, environment=slot, mode=mode, ga_identity=identity,
+        previous_labels_by_vehicle=_freeze(previous_by_vehicle or {}),
+        ga_parameters=ga_parameters, ga_randomness=ga_randomness, provenance=source,
+        position_validation=positions, cache_before=_freeze(original_cache),
+        cache_event_triggered=cache_event_triggered, cache_update_cost=cache_update_cost, uav_motion=motion,
+        communication_parameters=parameters, candidate_links=candidate_links, edge_cpu_cycle_per_s=edge_cpu,
+        cloud_cpu_cycle_per_s=cloud['active_shared_pool']['cpu_capacity_cycle_per_s'],
+        cloud_resources=cloud, legal=legal, reference_service_s=service_table,
+        reference_provider_id=f'TaskReferenceProvider:{provider_mode}' if provider_mode else None,
+        reference_source=reference_source, reference_policy=policy, reference_times_s=_freeze(references),
+        fingerprints=fingerprints, readiness_issues=tuple(dict.fromkeys(issues)))

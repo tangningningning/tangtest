@@ -1,0 +1,309 @@
+"""只读准备逐服务时延候选和式(60)训练节点统计。"""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+from cache_lstm_mappo import service_report_totals, slot_local_reports
+from communication_model import CommunicationModel
+from cpu_kkt import ReferenceTimePolicy
+from offloading_ga import FitnessEvaluator
+from parameter_initialization import build_baseline_environment_kwargs
+from project_configuration import DEFAULT_PROJECT_CONFIG
+from simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
+from solve_snapshot import CLOUD_CONTRACT_ISSUE
+from system_configuration import (ConfigurationError, cache_statistics_windows, feature_statistics_provenance,
+                                  file_hash, load_configuration, resolved_path)
+from task_generation import TASK_TYPES, ZIPF_PROBABILITIES, task_parameters
+
+
+def load_inputs(project_root, config_path):
+    """同时核对真实轨迹、时序清单、拓扑及两种离线准备的源身份。"""
+    root, docs, paths = load_configuration(project_root, config_path)
+    data = docs['system']['data']
+    manifest_path = resolved_path(root, data['split_manifest_path'])
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
+    kwargs = build_baseline_environment_kwargs(root, baseline=docs['baseline'], network=docs['topology'])
+    scene = f"{kwargs['scenario_name']}/{kwargs['traffic_name']}"
+    if (manifest['dataset_id'] != data['dataset_id'] or manifest['scene_id'] != scene
+        or manifest['sample_interval_s'] != 1):
+        raise ConfigurationError('Preparation split manifest differs from the active A1 scene')
+    source = root/'data'/'sumo'/kwargs['scenario_name']/'traffic'/kwargs['traffic_name']
+    metadata_path = source/'run_metadata.json'
+    metadata = json.loads(metadata_path.read_text(encoding='utf-8-sig'))
+    trajectory = source/'trajectories/vehicle_trajectories_10h.csv'
+    counts = source/'statistics/vehicle_count_per_second.csv'
+    expected = {metadata_path: manifest['source_metadata_sha256'],
+                trajectory: manifest['source_files_sha256']['trajectory'],
+                counts: manifest['source_files_sha256']['vehicle_count']}
+    if any(file_hash(path) != digest for path, digest in expected.items()):
+        raise ConfigurationError('Preparation source fingerprint mismatch')
+    splits = {s['id']: s for s in manifest['splits']}
+    ordered = sorted(splits.values(), key=lambda split: split['start_time_s'])
+    if (len(splits) != len(manifest['splits'])
+        or any(not metadata['observation_time_start_s'] <= s['start_time_s'] < s['end_time_s']
+                   <= metadata['observation_time_end_s'] for s in ordered)
+        or any(a['end_time_s'] >= b['start_time_s'] for a, b in zip(ordered, ordered[1:]))):
+        raise ConfigurationError('Preparation requires non-overlapping split IDs and windows')
+    protocol_files = {*paths.values(), *(root/name for name in (
+        '模型2.pdf', 'task_generation.py', 'prepare_run_inputs.py', 'network_topology.py',
+        'simulation_environment.py', 'communication_model.py', 'cpu_kkt.py', 'offloading_ga.py',
+        'solve_snapshot.py'))}
+    return dict(root=root, docs=docs, kwargs=kwargs, manifest=manifest, splits=splits,
+                metadata=metadata, trajectory=trajectory, vehicle_count=counts,
+                manifest_path=manifest_path,
+                fingerprints={**expected, manifest_path: file_hash(manifest_path),
+                              **{path: file_hash(path) for path in protocol_files}})
+
+
+def selected_splits(inputs, key, role):
+    """将训练或校准数据限制在正式清单声明的角色。"""
+    ids = inputs['docs']['system']['data'][key]
+    splits = inputs['splits']
+    if (not isinstance(ids, list) or not ids or len(set(ids)) != len(ids)
+        or any(i not in splits or splits[i]['role'] != role for i in ids)):
+        raise ConfigurationError(f'{key} must contain unique {role} split IDs')
+    return [splits[i] for i in ids]
+
+
+def verify_sources(inputs):
+    """长时间读取完成后再次检查源文件，避免发布混合版本的制品。"""
+    if any(file_hash(path) != digest for path, digest in inputs['fingerprints'].items()):
+        raise ConfigurationError('Preparation source changed during the read')
+
+
+def calibration_support(inputs):
+    """读取独立校准窗的真实当期组，仅给出时延估计所需的样本支持度。"""
+    h = Counter()
+    splits = selected_splits(inputs, 'reference_time_calibration_split_ids', 'calibration')
+    metadata = inputs['metadata']
+    for split in splits:
+        source = A1TrajectoryReplay(inputs['trajectory'], inputs['vehicle_count'],
+            start_time_s=metadata['observation_time_start_s'], end_time_s=metadata['observation_time_end_s'],
+            step_length_s=1, observation_timestamp_count=metadata['observation_timestamp_count'])
+        try:
+            window = ObservationWindowReplay(source, split['start_time_s'], split['end_time_s'])
+            for slot in range(1, window.num_slots + 1):
+                _, active = window.read_slot(slot)
+                if any(v.position_xy_m is None for v in active):
+                    raise ConfigurationError(f'Invalid current coordinate in calibration slot {slot}')
+                h[len(active)] += 1
+        finally:
+            source.close()
+    slots = sum(h.values())
+    arrivals = sum(count * times for count, times in h.items())
+    if h.get(0):
+        raise ConfigurationError('Calibration window includes slots with zero active vehicles')
+    services = {}
+    for f, probability in zip(TASK_TYPES, ZIPF_PROBABILITIES):
+        bits, cycles = task_parameters(f)
+        services[f] = dict(input_bit=bits, cpu_cycle=cycles, expected_tasks=arrivals * float(probability),
+                           expected_vehicle_weight=slots * float(probability),
+                           expected_slots_with_service=math.fsum(
+                               times * -math.expm1(count * math.log1p(-probability))
+                               for count, times in h.items()))
+    verify_sources(inputs)
+    return dict(status='calibration_sample_support_only', split_ids=[s['id'] for s in splits],
+                slots=slots, task_generation_opportunities=arrivals, generated_tasks=0,
+                active_vehicles_histogram=dict(sorted(h.items())), services=services)
+
+
+def summarize_reference_delays(slots):
+    """对同一组槽内完成秒数汇总 A、B、C 三种口径。"""
+    terms = {f: [] for f in TASK_TYPES}
+    for vehicle_count, delays_by_service in slots:
+        if (vehicle_count <= 0 or delays_by_service.keys() - terms.keys() or
+                sum(map(len, delays_by_service.values())) != vehicle_count):
+            raise ConfigurationError('Calibration delays must cover the entire positive slot task population')
+        for service, delays in delays_by_service.items():
+            if not delays or any(not math.isfinite(delay) or delay <= 0 for delay in delays):
+                raise ConfigurationError(f'Calibration requires positive completion seconds for service {service}')
+            terms[service].append((math.fsum(delays), len(delays), vehicle_count))
+
+    results = {}
+    for service, rows in terms.items():
+        if not rows:
+            raise ConfigurationError(f'Calibration has no samples for service {service}')
+        tasks = sum(n for _, n, _ in rows)
+        total = math.fsum(seconds for seconds, _, _ in rows)
+        slot_sum = math.fsum(seconds / n for seconds, n, _ in rows)
+        weighted_total = math.fsum(seconds / v for seconds, _, v in rows)
+        weighted_count = math.fsum(n / v for _, n, v in rows)
+        results[service] = dict(
+            tasks=tasks, service_slots=len(rows),
+            task_pooled_s=total / tasks,
+            equal_nonempty_slot_s=slot_sum / len(rows),
+            system_vehicle_weighted_s=weighted_total / weighted_count,
+            task_total_s=total, slot_mean_sum_s=slot_sum,
+            system_weighted_delay_s=weighted_total, system_weight=weighted_count)
+    return results
+
+
+def calibration_candidates(inputs, task_seed):
+    """明确候选口径后计算原始秒数，保留正式逐服务参考表的空值。"""
+    if type(task_seed) is not int or task_seed < 0:
+        raise ConfigurationError('Calibration requires an explicit nonnegative task seed')
+    kwargs = inputs['kwargs']
+    topology = kwargs['topology']
+    physics = ('.uplink_bandwidth_hz:', '.uplink_noise_power_w:', '.position.z_m:',
+               '.max_3d_distance_m:', '.cpu_capacity_cycle_per_s:', '.transmit_power_w:')
+    missing = [x for x in topology.missing_parameters if any(field in x for field in physics)]
+    communication = CommunicationModel(topology.communication_parameters(inputs['docs']['system']['communication']))
+    missing.extend(f'communication.{field}' for n in topology.edge_nodes
+                   for field in communication.parameters.missing_gain_parameters(n))
+    # 初始缓存不能承接所有服务，现行 PDF 的旧云模型不可用于这批基准。
+    blockers = [CLOUD_CONTRACT_ISSUE, *dict.fromkeys(missing)]
+    if blockers:
+        raise ConfigurationError('Calibration inputs are not approved/ready: ' + ', '.join(blockers))
+    splits = selected_splits(inputs, 'reference_time_calibration_split_ids', 'calibration')
+    policy = ReferenceTimePolicy(mode='uniform_raw_delay', uniform_reference_confirmed=True,
+        uniform_reference_evidence='Equal pre-normalization weights solely for this offline candidate baseline')
+    task_digest = hashlib.sha256()
+
+    def evaluated_slots():
+        for split in splits:
+            window = (split['start_time_s'], split['end_time_s'])
+            with Model2Environment.from_project(inputs['root'], seed=task_seed,
+                    observation_window_time_s=window, **kwargs) as env:
+                for _ in range(env.num_slots):
+                    slot = env.step()
+                    if not slot.tasks or slot.coordinate_anomalies:
+                        raise ConfigurationError(f'Invalid calibration slot: {split["id"]}/{slot.slot}')
+                    evaluator = FitnessEvaluator(slot, communication, None, reference_policy=policy)
+                    evaluator.prepare()
+                    assignments = {}
+                    for task in slot.tasks:
+                        legal = evaluator.legal.nodes_by_task[task.task_id]
+                        distances = slot.reachability_by_vehicle[task.vehicle_id].distances_m
+                        assignments[task.task_id] = (slot.cloud.node_id if legal == (slot.cloud.node_id,)
+                            else min(legal, key=lambda node: (distances[node], node)))
+                    evaluation = evaluator.evaluate(assignments)
+                    delays = {}
+                    for task in sorted(slot.tasks, key=lambda task: task.vehicle_id):
+                        delay = evaluation.task_delays[task.task_id]['completion_delay_s']
+                        delays.setdefault(task.service_type, []).append(delay)
+                        record = (split['id'], slot.source_time_s, task.task_id, task.vehicle_id,
+                                  task.service_type, task.data_bits, task.cpu_cycles)
+                        task_digest.update((json.dumps(record, ensure_ascii=False, separators=(',', ':'),
+                                                       allow_nan=False)+'\n').encode('utf-8'))
+                    yield len(slot.active_vehicle_ids), delays
+
+    samples = evaluated_slots()
+    try:
+        services = summarize_reference_delays(samples)
+    finally:
+        samples.close()
+    verify_sources(inputs)
+    return dict(status='candidate_only_approval_required', formal_reference_frozen=False, task_seed=task_seed,
+        split_ids=[s['id'] for s in splits], topology_id=topology.topology_id,
+        source_files_sha256=inputs['manifest']['source_files_sha256'],
+        input_fingerprints={str(path): digest for path, digest in inputs['fingerprints'].items()},
+        protocol='nearest_legal_edge_static_c0_unweighted_kkt_abc',
+        canonical_task_batch_sha256=task_digest.hexdigest(),
+        actual_task_count=sum(result['tasks'] for result in services.values()), services=services)
+
+
+def summarize_training_reports(slots, node_ids):
+    """为每节点的每槽服务总量流式计算总体均值和标准差。"""
+    shape = (len(node_ids), 2, len(TASK_TYPES))
+    mean, sum_of_squares = np.zeros(shape), np.zeros(shape)
+    count = 0
+    for slot in slots:
+        if not slot.active_vehicle_ids or slot.coordinate_anomalies:
+            raise ConfigurationError(f'Invalid node statistics slot: {slot.slot}')
+        reports = slot_local_reports(slot)
+        if set(reports) != set(node_ids):
+            raise ConfigurationError('Node statistics encountered a different edge topology')
+        values = np.asarray([service_report_totals(reports[n])[1:] for n in node_ids], dtype=np.float64)
+        count += 1
+        delta = values - mean
+        mean += delta / count
+        sum_of_squares += delta * (values - mean)
+    if not count:
+        raise ConfigurationError('Node statistics require nonempty training snapshots')
+    raw_scale = np.sqrt(sum_of_squares / count)
+    scale = np.where(raw_scale == 0, 1., raw_scale)
+    result = {n: dict(data_mean=mean[i, 0].tolist(), data_scale=scale[i, 0].tolist(),
+                     cycles_mean=mean[i, 1].tolist(), cycles_scale=scale[i, 1].tolist())
+              for i, n in enumerate(node_ids)}
+    return count, result
+
+
+def prepare_cache_statistics(inputs):
+    """在批准的静态初始几何上回放训练任务，沿用生产节点覆盖上报。"""
+    docs, kwargs = inputs['docs'], inputs['kwargs']
+    protocol = docs['cache'].get('training_feature_collection')
+    if (not isinstance(protocol, dict) or protocol.get('geometry') != 'fixed_initial_topology'
+        or not isinstance(protocol.get('approval_reference'), str) or not protocol['approval_reference'].strip()):
+        raise ConfigurationError('MAPPO statistics require an approved fixed_initial_topology collection protocol')
+    topology = kwargs['topology']
+    if any(u.fixed_altitude_m is None or u.max_3d_communication_distance_m is None for u in topology.uavs):
+        raise ConfigurationError('MAPPO statistics require actual UAV altitude and three-dimensional communication range')
+    splits = {s['id']: s for s in selected_splits(inputs, 'feature_statistics_training_split_ids', 'train')}
+    windows = cache_statistics_windows(docs['system'], splits)
+
+    def read_slots():
+        for _, start, end, seed in windows:
+            with Model2Environment.from_project(inputs['root'], seed=seed,
+                    observation_window_time_s=(start, end), **kwargs) as env:
+                for _ in range(env.num_slots):
+                    yield env.step()
+
+    node_ids = tuple(node.node_id for node in topology.edge_nodes)
+    samples = read_slots()
+    try:
+        count, stats = summarize_training_reports(samples, node_ids)
+    finally:
+        samples.close()
+    verify_sources(inputs)
+    provenance = feature_statistics_provenance(stats, dataset_id=inputs['manifest']['dataset_id'],
+        topology_id=topology.topology_id, split_ids=list(splits),
+        source_hashes=inputs['manifest']['source_files_sha256'],
+        collection=dict(protocol=protocol, windows=[list(w) for w in windows], base_slots=count,
+                        split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']]))
+    return dict(statistics_by_node=stats, provenance=provenance)
+
+
+def main(argv=None):
+    """显式选择样本核对、参考候选或训练统计；均不执行策略训练。"""
+    parser = argparse.ArgumentParser(description='Model 2 offline run input preparation')
+    parser.add_argument('operation', choices=('calibration-support', 'reference-candidate', 'cache-statistics'))
+    parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
+    parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
+    parser.add_argument('--task-seed', type=int)
+    parser.add_argument('--output', help='New UTF-8 cache statistics artifact path')
+    args = parser.parse_args(argv)
+    if args.output is not None and args.operation != 'cache-statistics':
+        parser.error('--output is only available with cache-statistics')
+    try:
+        inputs = load_inputs(args.project_root, args.config)
+        if args.operation == 'calibration-support':
+            result = calibration_support(inputs)
+        elif args.operation == 'reference-candidate':
+            result = calibration_candidates(inputs, args.task_seed)
+        else:
+            result = prepare_cache_statistics(inputs)
+        payload = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
+        if args.output is not None:
+            root = inputs['root']
+            path = resolved_path(root, args.output).resolve()
+            if path == root or any(path.is_relative_to(root/name) for name in ('config', 'data', 'reports', 'cankao')):
+                raise ConfigurationError('Statistics output must be separate from project inputs and reports')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open('x', encoding='utf-8', newline='\n') as stream:
+                stream.write(payload + '\n')
+            print(json.dumps(dict(path=str(path), statistics_id=result['provenance']['sha256']), ensure_ascii=False))
+        else:
+            print(payload)
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+        print(json.dumps(dict(status='blocked', reason=str(error)), ensure_ascii=False, indent=2))
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

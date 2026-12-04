@@ -1,0 +1,28 @@
+{
+  "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+  "source_files_sha256": {
+    "trajectory": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+    "vehicle_count": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac"
+  },
+  "training_split_ids": [
+    "train_6h"
+  ],
+  "rule": "Population mean/std over unique finite training vehicle-time XY rows; no window-duplication weighting",
+  "scene_id": "scenario_A_3x3/A1_10h",
+  "coordinate_frame": "model2_xy_m",
+  "history_length": 32,
+  "label_length": 16,
+  "prediction_length": 8,
+  "sample_interval_s": 1,
+  "training_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
+  "mean_xy_m": [
+    263.54220472762086,
+    262.74492359680977
+  ],
+  "scale_xy_m": [
+    154.1884200679704,
+    154.08691460376332
+  ],
+  "finite_training_vehicle_time_count": 592054,
+  "status": "training_statistics_only_no_trained_weights"
+}

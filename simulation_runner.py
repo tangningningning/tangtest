@@ -1,0 +1,652 @@
+"""模型2三时间尺度系统入口；默认只验证配置，不自动运行或训练。"""
+from dataclasses import dataclass, is_dataclass
+from collections.abc import Mapping
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import math
+import uuid
+
+import torch
+
+from system_configuration import (validate_configuration, ConfigurationError,
+                                  load_policy, file_hash, episode_identity, episode_window,
+                                  verify_configuration_fingerprints)
+from project_configuration import DEFAULT_PROJECT_CONFIG
+from simulation_environment import Model2Environment, CacheManager, calculate_vehicle_reachability
+from cache_lstm_mappo import CacheNetworks, hit_rates, system_utility, CACHE_TRAINING_SEMANTICS
+from cache_mappo_training import FrozenCollectionBatch, CachePPOTrainer
+from informer_predictor import extract_histories
+from uav_mobility_controller import UAVMobilityController, run_joint_slot
+from uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
+from offloading_ga import (normalized_fitness_for_system, ga_snapshot_identity, solve_task_offloading_ga,
+                           validate_current_tasks)
+from solve_snapshot import build_solve_snapshot
+
+
+def json_value(value):
+    """将不可变映射、数据类和张量转换为标准JSON值。"""
+    if isinstance(value, Mapping):
+        return {str(k): json_value(v) for k, v in value.items()}
+    if is_dataclass(value):
+        return {k: json_value(getattr(value, k)) for k in value.__dataclass_fields__}
+    if isinstance(value, (tuple, list)):
+        return [json_value(v) for v in value]
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu().tolist()
+    return value
+
+
+def task_record_rows(slot, tasks):
+    """按车辆ID编码可跨制品复核的规范任务记录。"""
+    return [[t.task_id, t.vehicle_id, slot, t.service_type, t.data_bits, t.cpu_cycles]
+            for t in sorted(tasks, key=lambda task: task.vehicle_id)]
+
+
+class ExperimentLog:
+    """标准库JSONL日志；每条记录立即刷新，保留中断诊断。"""
+    def __init__(self, directory, snapshot):
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=False)
+        with (self.directory / 'configuration_snapshot.json').open('x', encoding='utf-8') as stream:
+            json.dump(json_value(snapshot), stream, ensure_ascii=False, indent=2, allow_nan=False)
+        self.streams = {}
+        self.snapshot_ids = set()
+        self.task_digest = hashlib.sha256()
+        self.task_count = 0
+
+    def write(self, kind, record):
+        if kind not in self.streams:
+            self.streams[kind] = (self.directory / (kind+'.jsonl')).open('x', encoding='utf-8')
+        stream = self.streams[kind]
+        stream.write(json.dumps(json_value(record), ensure_ascii=False, allow_nan=False)+'\n')
+        stream.flush()
+
+    def close(self):
+        for stream in self.streams.values():
+            stream.close()
+
+    def capture_snapshot(self, episode_id, snapshot):
+        """记录实际 GA 的原始求解快照，并保留既有任务规范摘要。"""
+        if not snapshot.ready_for_solve or snapshot.mode != 'dynamic_joint':
+            raise ValueError('Actual input log requires a ready dynamic joint snapshot')
+        slot = snapshot.environment
+        key = (episode_id, slot.slot)
+        if key in self.snapshot_ids:
+            raise ValueError(f'Duplicate snapshot: {key}')
+        content = task_record_rows(slot.slot, slot.tasks)
+        self.write('snapshots', {
+            'episode_id': episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
+            'snapshot_content_hash': snapshot.snapshot_content_hash, 'solve_snapshot': snapshot.to_record(),
+            'task_columns': ['task_id', 'vehicle_id', 'slot', 'service_type', 'data_bits', 'cpu_cycles'],
+            'tasks': content})
+        for row in content:
+            self.task_digest.update((json.dumps(row, ensure_ascii=False, separators=(',', ':'))+'\n').encode('utf-8'))
+        self.task_count += len(content)
+        self.snapshot_ids.add(key)
+
+    def write_manifest(self, status):
+        """新运行目录只写一次清单，中断产物明确标记状态。"""
+        path = self.directory/'manifest.json'
+        if path.exists():
+            raise FileExistsError(path)
+        files = [file for file in self.directory.iterdir() if file.is_file()]
+        pending = self.directory/'manifest.pending'
+        with pending.open('x', encoding='utf-8') as stream:
+            json.dump({'schema_version': 1, 'run_id': self.directory.name, 'status': status,
+                       'snapshot_count': len(self.snapshot_ids), 'task_count': self.task_count,
+                       'canonical_task_order': 'capture order; vehicle_id ascending within snapshot',
+                       'canonical_task_encoding': 'UTF-8 compact JSON arrays with LF',
+                       'canonical_task_batch_sha256': self.task_digest.hexdigest(),
+                       'files_sha256': {file.name: file_hash(file) for file in sorted(files)}},
+                      stream, ensure_ascii=False, indent=2, allow_nan=False)
+        pending.rename(path)
+
+
+class RecordedPredictor:
+    """仅记录本次实际调用的预测群体；未调用不虚报预测数量。"""
+    def __init__(self, predictor):
+        self.predictor = predictor
+        self.last_forecast = None
+
+    def predict(self, slot, total_slots):
+        self.last_forecast = self.predictor.predict(slot, total_slots)
+        return self.last_forecast
+
+
+@dataclass
+class EpisodeComponents:
+    """同一完整回合的模块实例，全部共享一个真实环境。"""
+    environment: object
+    collector: object
+    controller: object
+    predictor: object
+    optimizer: object
+    communication: object
+    reference_time_s: float
+    ga_parameters: object
+    reference_policy: object = None
+    ga_randomness: object = None
+    ga_identity_context: object = None
+    reference_provider: object = None
+    snapshot_provenance: object = None
+
+
+class IntegratedSystem:
+    """统一网络与工厂；每个新回合重新创建环境、历史和控制状态。"""
+    def __init__(self, validation):
+        self.settings = validation.require_ready()
+        self.mode = validation.mode
+        if self.mode == 'ga':
+            raise ConfigurationError('Use solve_ga_snapshot for standalone validation')
+        p = self.settings
+        verify_configuration_fingerprints(p)
+        with torch.random.fork_rng():
+            if p['policy_path'] is None:
+                torch.manual_seed(p['documents']['cache']['torch_random_seed'])
+            self.networks = CacheNetworks(p['node_ids'], p['uav_ids'], p['network'], topology_id=p['topology_id'])
+            if p['policy_path'] is not None:
+                load_policy(self.networks, p['policy_path'],
+                            p['documents']['system']['data']['feature_statistics_id'], p['splits'],
+                            p['documents']['system']['data']['dataset_id'])
+
+    def new_episode(self, batch, job):
+        """加载给定完整数据窗口，首槽仍使用原基准c(0)。"""
+        p = self.settings
+        split = p['splits'][job['split_id']]
+        archive = p.get('task_arrival_archive')
+        provenance = snapshot_provenance(p)
+        window = episode_window(job, split)
+        if archive is not None:
+            from prepare_task_arrivals import FrozenTaskSource
+            manifest = archive['manifest']
+            if (job['split_id'] != manifest['source_split']['id'] or job['task_seed'] != manifest['task_seed']
+                or window[0] != manifest['source_split']['start_time_s']):
+                raise ConfigurationError('Development episode does not match the registered frozen task source')
+            task_source = FrozenTaskSource(archive)
+        else:
+            task_source = None
+        env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
+            observation_window_time_s=window, frozen_task_source=task_source,
+            **deepcopy(p['environment_kwargs']))
+        try:
+            cache, uav = p['documents']['cache'], p['documents']['uav']
+            collector = batch.episode(env, p['sizes'], cache['training_feature_statistics_by_node'],
+                p['trigger'], p['weights'], cache['cache_cost']['backhaul_rate_bps'],
+                p['topology'].cache_reference_times_s_by_node)
+            forward = uav['forward_evaluation']
+            dataset_id = archive['manifest']['dataset_id'] if archive else p['documents']['system']['data']['dataset_id']
+            identity_context = {'dataset_id': dataset_id,
+                'topology_id': p['topology_id'],
+                'episode_id': episode_identity(job)}
+            evaluation = ForwardEvaluationParameters(p['communication'], p['ga'], None,
+                p['weights'], forward['scenario_count'], forward['random_seed'], p['ga_reference_policy'],
+                p['ga_randomness'], identity_context, p['reference_provider'], provenance)
+            optimizer = UAVTargetOptimizer(p['motion'], env.num_slots, evaluation, uav['control']['coordination_rounds'])
+            controller = UAVMobilityController(p['motion'], uav['control']['load_imbalance_threshold'], env.num_slots)
+            return EpisodeComponents(env, collector, controller, RecordedPredictor(p['predictor']),
+                                     optimizer, p['communication'], None, p['ga'], p['ga_reference_policy'],
+                                     p['ga_randomness'], identity_context, p['reference_provider'], provenance)
+        except BaseException:
+            env.close()
+            raise
+
+    def make_trainer(self):
+        """仅train调度显式创建原PPO训练器。"""
+        p = self.settings
+        if self.mode != 'train' or p['ppo'] is None:
+            raise ConfigurationError('PPO trainer requires validated train mode')
+        return CachePPOTrainer(self.networks, p['ppo'], p['sizes'], p['capacities'])
+
+
+class SlotTrace:
+    """观察单槽各阶段，不修改算法状态，也不重复计算系统效用。"""
+    def __init__(self, components, log, episode_id):
+        self.components, self.log, self.episode_id = components, log, episode_id
+        self.payloads = {}
+        self.phase = None
+
+    def observe(self, phase, payload):
+        if phase == 'environment':
+            self.payloads = {}
+        self.payloads[phase] = payload
+        self.phase = phase
+        if phase == 'environment':
+            snapshot = payload['snapshot']
+            popularity = snapshot.rsu_popularity
+            if popularity is not None:
+                self.log.write('rsu_service_popularity', {
+                    'episode_id': self.episode_id, 'topology_id': snapshot.topology_id,
+                    'rsu': popularity, 'unassociated_request_count': sum(popularity.unassociated_counts.values()),
+                    'unassociated_task_ids': [event.task_id for event in popularity.unassociated_requests],
+                    'unresolved_request_count': sum(popularity.unresolved_counts.values()),
+                    'unresolved_task_ids': [event.task_id for event in popularity.unresolved_requests],
+                    'uav_rsu_demand': snapshot.uav_rsu_demand})
+        if phase == 'input_ready':
+            snapshot = payload['snapshot']
+            self.log.capture_snapshot(self.episode_id, snapshot)
+            self.log.write('solve_stages', {
+                'episode_id': self.episode_id, 'stage': phase, 'slot': snapshot.environment.slot,
+                'snapshot_content_hash': snapshot.snapshot_content_hash})
+        elif phase in ('ga_started', 'ga_completed', 'slot_settled', 'failed'):
+            self.log.write('solve_stages', {'episode_id': self.episode_id, 'stage': phase, **{
+                key: payload[key] for key in ('slot', 'snapshot_content_hash', 'reason', 'last_phase')
+                if key in payload}})
+            if phase == 'ga_completed':
+                result = payload['result']
+                self.log.write('best_links', {'episode_id': self.episode_id, 'slot': payload['slot'],
+                   'snapshot_content_hash': result.snapshot_content_hash, 'best_individual_id': result.best_individual_id,
+                    'records_by_task': result.best_link_records})
+        elif phase == 'snapshot_diagnostic':
+            self.log.write('snapshot_diagnostics', {'episode_id': self.episode_id,
+                                                    'snapshot': payload['snapshot'].to_record()})
+
+    def complete(self, slot, motion, result, utility):
+        normalized_fitness_for_system(result)
+        cache = self.payloads['cache']
+        forecast = self.components.predictor.last_forecast
+        current_forecast = forecast if forecast is not None and forecast.control_slot == slot.slot else None
+        tasks = result.evaluation.task_delays
+        if set(tasks) != {t.task_id for t in slot.tasks}:
+            raise ValueError('Incomplete actual static task results')
+        delay_s = math.fsum(d['completion_delay_s'] for d in tasks.values())/len(tasks)
+        normalized = math.fsum(d['normalized_completion_delay'] for d in tasks.values())/len(tasks)
+        if not math.isclose(normalized, result.best_fitness, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError('Actual normalized delay and GA fitness disagree')
+        expected, actual = hit_rates(slot)
+        before = self.payloads['environment']['snapshot']
+        changed = [n for n in slot.cache_state if before.cache_state[n].service_instances != slot.cache_state[n].service_instances]
+        row = {'topology_id': self.components.environment.topology_id, 'episode_id': self.episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
+            'status': 'completed', 'active_vehicle_count': len(slot.active_vehicle_ids),
+            'history_eligible_vehicle_count': len(extract_histories(slot)[0]),
+            'predicted_vehicle_count': len(current_forecast.positions_by_vehicle) if current_forecast else None,
+            'prediction_status': motion.forecast_status, 'task_count': len(slot.tasks),
+            'cache_event': cache['triggered'], 'cache_changed_nodes': changed,
+            'uav_event': motion.triggered, 'uav_control_status': motion.status,
+            'uav_current_positions': motion.current_positions, 'uav_targets': motion.targets,
+            'previous_actual_velocities': cache['previous_velocities'],
+            'interval_velocities': motion.velocities, 'interval_displacements': motion.interval_displacements,
+            'next_positions': motion.next_positions, 'remaining_target_distance_m': motion.remaining_distance_by_node,
+            'cache_by_node': {n: c.service_instances for n, c in slot.cache_state.items()},
+            'cache_version_slot_by_node': {n: c.version_slot for n, c in slot.cache_state.items()},
+            'expected_hit_rate': expected, 'actual_hit_rate': actual,
+            'mean_completion_delay_s': delay_s, 'normalized_mean_delay': result.best_fitness,
+            'cache_update_cost': cache['cost'], 'previous_actual_movement_cost': motion.previous_interval_cost,
+            'previous_actual_node_loads': cache['previous_loads'],
+            'node_loads': self.payloads['ga_completed']['loads'],
+            'ga_status': result.status, 'ga_stop_reason': result.stop_reason,
+            'ga_iterations': result.iterations, 'ga_full_evaluations': result.full_evaluations,
+            'ga_delta_evaluations': result.delta_evaluations, 'ga_missing_parameters': result.missing_parameters,
+            'ga_objective_scale': result.objective_scale,
+            'ga_best_objective_value': result.best_objective_value,
+            'ga_best_mean_completion_delay_s': result.best_mean_completion_delay_s,
+            'ga_objective_history': result.objective_history,
+            'ga_random_seed_protocol': result.random_seed_protocol,
+            'ga_master_random_seed': result.master_random_seed,
+            'ga_effective_random_seed': result.effective_random_seed,
+            'ga_effective_random_seed_hex': format(result.effective_random_seed, '016x') if result.effective_random_seed is not None else None,
+            'ga_snapshot_identity': result.snapshot_identity,
+            'snapshot_content_hash': result.snapshot_content_hash, 'best_individual_id': result.best_individual_id,
+            'task_assignments': result.best_assignments, 'task_results': tasks,
+            'cpu_by_task': result.evaluation.cpu_by_task, 'system_utility': utility,
+            'anomalies': slot.coordinate_anomalies, 'completed_phases': list(self.payloads)}
+        self.log.write('slots', row)
+        return row
+
+
+@dataclass
+class EpisodeOutcome:
+    """中断回合不携带可供PPO使用的终止经验。"""
+    episode_id: str
+    status: str
+    record: object | None
+    summary: dict
+
+
+def run_complete_episode(components, log, episode_id):
+    """逐槽复用第四阶段入口；只有完整观察期才结算事件区间奖励。"""
+    env = components.environment
+    trace = SlotTrace(components, log, episode_id)
+    rows = []
+    labels = {}
+    attempted_slot = 0
+    try:
+        if env.current_slot != 0 or components.controller.last_slot != 0:
+            raise ValueError('A new complete episode requires fresh environment/control state')
+        for _ in range(env.num_slots):
+            attempted_slot = env.current_slot + 1
+            trace.payloads = {}
+            trace.phase = 'environment_read'
+            slot, motion, result, utility = run_joint_slot(env, components.collector,
+                components.controller, components.predictor, components.optimizer,
+                components.communication, components.reference_time_s, components.ga_parameters,
+                labels, observer=trace.observe, reference_policy=components.reference_policy,
+                ga_randomness=components.ga_randomness,ga_identity_context=components.ga_identity_context,
+                reference_provider=components.reference_provider, snapshot_provenance=components.snapshot_provenance)
+            rows.append(trace.complete(slot, motion, result, utility))
+            labels = dict(result.next_by_vehicle)
+        record = components.collector.end_episode()
+        for event in record.events:
+            log.write('cache_events', {'episode_id': episode_id, 'event': event})
+        total = math.fsum(r['system_utility'] for r in rows)
+        if not math.isclose(total, math.fsum(record.rewards), abs_tol=1e-10, rel_tol=1e-10):
+            raise ValueError('Logged rewards differ from complete episode rewards')
+        summary = {'episode_id': episode_id, 'status': 'completed', 'slots': len(rows),
+            'declared_slots': env.num_slots, 'cumulative_utility': total,
+            'mean_expected_hit_rate': math.fsum(r['expected_hit_rate'] for r in rows)/len(rows),
+            'mean_actual_hit_rate': math.fsum(r['actual_hit_rate'] for r in rows)/len(rows),
+            'mean_normalized_delay': math.fsum(r['normalized_mean_delay'] for r in rows)/len(rows),
+            'mean_completion_delay_s': math.fsum(r['mean_completion_delay_s'] for r in rows)/len(rows),
+            'cache_events': sum(r['cache_event'] for r in rows),
+            'cache_configuration_changes': sum(bool(r['cache_changed_nodes']) for r in rows),
+            'uav_events': sum(r['uav_event'] for r in rows),
+            'nonzero_motion_intervals': sum(any(math.hypot(*v)>0 for v in (r['interval_velocities'] or {}).values()) for r in rows),
+            'mean_node_loads': {n: math.fsum(r['node_loads'][n] for r in rows)/len(rows) for n in rows[0]['node_loads']},
+            'tasks_evaluated': sum(r['task_count'] for r in rows),
+            'task_semantics': 'Independent static per-slot completion delays; no queue/deadline or carried task',
+            'ppo_metrics': None}
+        log.write('episodes', summary)
+        return EpisodeOutcome(episode_id, 'completed', record, summary)
+    except (Exception, KeyboardInterrupt) as error:
+        interrupted = trace.payloads.get('environment', {}).get('snapshot')
+        summary = {'episode_id': episode_id, 'status': 'interrupted', 'completed_logged_slots': len(rows),
+            'declared_slots': env.num_slots, 'current_slot': env.current_slot,
+            'attempted_slot': attempted_slot,
+            'last_phase': trace.phase, 'completed_phases': list(trace.payloads),
+            'error_type': type(error).__name__, 'reason': str(error),
+            'attempted_task_ids': [task.task_id for task in interrupted.tasks] if interrupted is not None else None,
+            'settled_reward_count': len(components.collector.record.rewards),
+            'diagnostic_partial_utility': math.fsum(components.collector.record.rewards),
+            'terminal_return_generated': components.collector.record.terminal, 'ppo_eligible': False}
+        input_snapshot = trace.payloads.get('input_ready', {}).get('snapshot')
+        trace.observe('failed', {'slot': attempted_slot, 'last_phase': summary['last_phase'], 'reason': str(error),
+                                'snapshot_content_hash': input_snapshot.snapshot_content_hash if input_snapshot else None})
+        log.write('diagnostics', summary)
+        log.write('episodes', summary)
+        return EpisodeOutcome(episode_id, 'interrupted', None, summary)
+    finally:
+        env.close()
+
+
+def collect_training_batch(system, jobs, log, batch_id, trainer):
+    """同一旧策略完整采集后才调用原PPO；任一中断使本批不更新。"""
+    batch = FrozenCollectionBatch(system.networks)
+    outcomes = []
+    for index, job in enumerate(jobs):
+        if system.networks.fingerprint() != batch.fingerprint:
+            raise ValueError('Policy changed during frozen collection')
+        torch.manual_seed(job['torch_seed'])
+        episode_id = f'{batch_id}-episode-{index+1}'
+        try:
+            components = system.new_episode(batch, job)
+        except (Exception, KeyboardInterrupt) as error:
+            diagnostic = {'episode_id': episode_id, 'status': 'interrupted',
+                          'phase': 'initialization', 'reason': str(error), 'ppo_eligible': False}
+            log.write('diagnostics', diagnostic)
+            log.write('episodes', diagnostic)
+            outcomes.append(EpisodeOutcome(episode_id, 'interrupted', None, diagnostic))
+            return outcomes, None
+        outcome = run_complete_episode(components, log, episode_id)
+        outcomes.append(outcome)
+        if outcome.status != 'completed':
+            return outcomes, None
+    if system.networks.fingerprint() != batch.fingerprint:
+        raise ValueError('Policy changed before collection completed')
+    if not outcomes or any(o.record is None or not o.record.terminal for o in outcomes):
+        raise ValueError('Only nonempty complete-episode batches can reach PPO')
+    metrics = trainer.update([o.record for o in outcomes])
+    log.write('training', {'batch_id': batch_id, 'episode_ids': [o.episode_id for o in outcomes], 'metrics': metrics})
+    return outcomes, metrics
+
+
+def configuration_snapshot(system):
+    """保存配置内容、代码和制品标识，不扫描或泄漏未来车辆状态。"""
+    p = system.settings
+    paths = dict(p['paths'])
+    paths.update(p['informer_artifact_paths'])
+    paths.update(model=p['root']/'模型2.pdf', source_metadata=p['metadata_path'], split_manifest=p['manifest_path'])
+    if p['policy_path'] is not None:
+        paths['cache_policy'] = p['policy_path']
+    for name in ('simulation_runner.py', 'system_configuration.py', 'simulation_environment.py',
+                 'cache_lstm_mappo.py', 'cache_mappo_training.py', 'offloading_ga.py', 'cpu_kkt.py',
+                 'communication_model.py', 'task_generation.py', 'uav_mobility_controller.py',
+                 'uav_target_optimizer.py', 'informer_predictor.py', 'network_topology.py',
+                 'rsu_service_popularity.py',
+                 'parameter_initialization.py', 'prepare_task_arrivals.py', 'project_configuration.py',
+                 'solve_snapshot.py'):
+        paths['code:'+name] = p['root']/name
+    archive = p.get('task_arrival_archive')
+    return {'topology_id': p['topology_id'],
+            'node_index_by_id': dict(p['topology'].node_index_by_id),
+            'edge_index_by_id': dict(p['topology'].edge_index_by_id),
+            'mode': system.mode, 'configurations': p['documents'], 'data_manifest': p['manifest'],
+            'rsu_service_popularity': p['rsu_popularity_metadata'],
+            'registered_task_arrivals': archive['manifest']['dataset_id'] if archive else None,
+            'execution_episodes': p['jobs'],
+            'source_metadata': p['metadata'], 'validated_input_sha256': {
+                str(path): digest for path, digest in p['input_fingerprints'].items()}, 'source_files': {
+                k: {'path': str(v), 'sha256': file_hash(v)} for k, v in paths.items()},
+            'initial_policy_fingerprint': system.networks.fingerprint(),
+            'policy_training_provenance': p['policy_metadata'],
+            'randomness': 'Explicit episode task/torch seeds; versioned GA master/snapshot seeds and independent lookahead GA namespace; candidate task streams retain their existing protocol'}
+
+
+def snapshot_provenance(prepared):
+    """从已校验输入提取稳定的快照来源。"""
+    root = prepared['root']
+    source = prepared['input_fingerprints']
+    project = prepared['paths']['project']
+    archive = prepared.get('task_arrival_archive')
+    manifest = archive['records'].with_name('dataset_manifest.json') if archive else prepared['manifest_path']
+    return {
+        'configuration_path': project.relative_to(root).as_posix() if project.is_relative_to(root) else project.as_posix(),
+        'configuration_sha256': source[project],
+        'dataset_manifest_path': manifest.relative_to(root).as_posix() if manifest.is_relative_to(root) else manifest.as_posix(),
+        'dataset_sha256': source[manifest],
+        'split_manifest_sha256': source[prepared['manifest_path']],
+        'task_records_sha256': source[archive['records']] if archive else None,
+        'trajectory_path': (f"data/sumo/{prepared['environment_kwargs']['scenario_name']}/traffic/"
+                            f"{prepared['environment_kwargs']['traffic_name']}/trajectories/vehicle_trajectories_10h.csv"),
+        'a1_source_sha256': prepared['manifest']['source_files_sha256'],
+        'reference_configuration': prepared['documents']['uav']['forward_evaluation']['task_reference'],
+    }
+
+
+def solve_ga_snapshot(validation, slot, episode_id, previous_by_vehicle=None, *, snapshot_observer=None):
+    """使用通过独立预检的配置求解用户提供的单个快照，不创建回合或启动训练。"""
+    if validation.mode != 'ga':
+        raise ConfigurationError('Standalone snapshot requires ga validation mode')
+    prepared = validation.require_ready()
+    verify_configuration_fingerprints(prepared)
+    validate_current_tasks(slot)
+    if slot.topology_id != prepared['topology_id']:
+        raise ConfigurationError('Snapshot and validated topology identities differ')
+    topology = prepared['topology']
+    if (slot.rsus != topology.rsus or slot.cloud != topology.cloud or slot.region_bounds_xy_m != topology.bounds_xy_m
+        or slot.uavs != topology.uavs or slot.uav_position_version_slot != 0):
+        raise ConfigurationError('Static snapshot must use the validated topology and initial UAV positions')
+    nodes = (*slot.rsus, *slot.uavs)
+    if set(slot.cache_state) != {node.node_id for node in nodes}:
+        raise ConfigurationError('Snapshot cache states must match the edge node IDs')
+    cache_versions = {state.version_slot for state in slot.cache_state.values()}
+    if (cache_versions - {0} or any(state.service_instances != topology.initial_cache_by_node[node]
+                                   for node, state in slot.cache_state.items())):
+        raise ConfigurationError('Static snapshot must use the validated initial cache configuration')
+    checked_cache = CacheManager(nodes, service_sizes_bit=topology.service_sizes_bit,
+        initial_cache_by_node={node: state.service_instances for node, state in slot.cache_state.items()}).snapshot(slot.slot)
+    if any(state.capacity_feasible is not True
+           or slot.cache_state[node].used_capacity_bit != state.used_capacity_bit
+           or slot.cache_state[node].capacity_bit != state.capacity_bit for node, state in checked_cache.items()):
+        raise ConfigurationError('Snapshot cache capacity or usage is inconsistent')
+    reachability = {vehicle: calculate_vehicle_reachability(state, nodes) for vehicle, state in slot.vehicles.items()}
+    if set(reachability) != set(slot.active_vehicle_ids) or reachability != slot.reachability_by_vehicle:
+        raise ConfigurationError('Snapshot coverage differs from current vehicle and node coordinates')
+    archive = prepared.get('task_arrival_archive')
+    dataset_id = prepared['documents']['system']['data']['dataset_id']
+    if archive is not None:
+        from prepare_task_arrivals import require_registered_snapshot
+        require_registered_snapshot(archive, slot, episode_id, previous_by_vehicle)
+        dataset_id = archive['manifest']['dataset_id']
+    context = {'dataset_id': dataset_id,
+               'topology_id': prepared['topology_id'], 'episode_id': episode_id}
+    identity = ga_snapshot_identity(slot, context)
+    snapshot = build_solve_snapshot(
+        slot, prepared['communication'], mode='static_initial', provenance=snapshot_provenance(prepared),
+        reference_provider=prepared['reference_provider'], reference_policy=prepared['ga_reference_policy'],
+        previous_by_vehicle=previous_by_vehicle, identity=identity, cache_update_cost=0.,
+        ga_parameters=prepared['ga'], ga_randomness=prepared['ga_randomness'])
+    if not snapshot.ready_for_solve:
+        raise ConfigurationError('Static snapshot not ready: ' + ', '.join(snapshot.readiness_issues))
+    if snapshot_observer is not None:
+        snapshot_observer(snapshot)
+    return solve_task_offloading_ga(snapshot)
+
+
+def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cache=False):
+    """只求解一个已登记稀疏快照；后续槽的静态初始缓存基准须显式选择。"""
+    from prepare_task_arrivals import FrozenTaskSource
+
+    p = validation.require_ready()
+    verify_configuration_fingerprints(p)
+    archive = p.get('task_arrival_archive')
+    if archive is None:
+        raise ConfigurationError('A validated frozen task arrival archive is required')
+    manifest = archive['manifest']
+    if not any(s['slot'] == selected_slot for s in manifest['ga_snapshot_slots']):
+        raise ConfigurationError('Slot is outside the registered GA snapshot schedule')
+    if selected_slot != 1 and not static_initial_cache:
+        raise ConfigurationError('A later standalone slot requires --static-initial-cache for the fixed-cache experiment')
+    split = manifest['source_split']
+    with Model2Environment.from_project(p['root'], frozen_task_source=FrozenTaskSource(archive),
+            observation_window_time_s=(split['start_time_s'], split['end_time_s']),
+            **p['environment_kwargs']) as env:
+        for _ in range(selected_slot):
+            slot = env.step()
+        snapshots = []
+        result = solve_ga_snapshot(validation, slot, manifest['episode_id'], snapshot_observer=snapshots.append)
+    snapshot = snapshots[0]
+    normalized_delay = normalized_fitness_for_system(result)
+    weights = p['weights']
+    # 静态初始基准无缓存更新或实际运动。
+    utility, actual_hit = system_utility(snapshot.environment, normalized_delay, snapshot.cache_update_cost, 0., weights)
+    expected_hit, _ = hit_rates(snapshot.environment)
+    return {'status': result.status, 'dataset_id': manifest['dataset_id'], 'cache_basis': 'static_c0',
+            'topology_id': slot.topology_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
+            'solve_snapshot': snapshot.to_record(), 'result': result,
+            'utility_inputs': {'expected_hit_rate': expected_hit, 'actual_hit_rate': actual_hit,
+                               'normalized_mean_delay': normalized_delay, 'cache_update_cost': snapshot.cache_update_cost,
+                               'previous_movement_cost': 0.,
+                               'weights': {'alpha_hit': weights.alpha_hit, 'alpha_delay': weights.alpha_delay}},
+            'system_utility': utility}
+
+
+def save_policy(system, directory, batch_id, training_split_ids, trained):
+    """保存可校验的缓存策略权重；跳过更新不能把随机网络标为已训练。"""
+    p = system.settings
+    metadata = {'topology_id': p['topology_id'], 'model_family': 'model2_cache_lstm_mappo_gae_v2', 'trained': trained,
+        'training_semantics': CACHE_TRAINING_SEMANTICS, 'lambda_gae': p['ppo'].lambda_gae,
+        'node_ids': list(system.networks.node_ids), 'uav_ids': list(system.networks.uav_ids),
+        'network': vars(system.networks.parameters_config),
+        'feature_statistics_id': p['documents']['system']['data']['feature_statistics_id'],
+        'training_split_ids': sorted(training_split_ids),
+        'dataset_id': p['documents']['system']['data']['dataset_id'],
+        'policy_fingerprint': system.networks.fingerprint()}
+    torch.save({'metadata': metadata, 'state_dict': system.networks.state_dict()}, Path(directory)/(batch_id+'_cache_policy.pt'))
+
+
+def execute_system(validation):
+    """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
+    system = IntegratedSystem(validation)
+    p = system.settings
+    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
+    log = ExperimentLog(p['output_directory']/run_id, configuration_snapshot(system))
+    jobs = p['jobs']
+    outcomes = []
+    status = 'interrupted'
+    try:
+        if system.mode == 'train':
+            trainer = system.make_trainer()
+            size = p['documents']['cache']['complete_episodes_per_batch']
+            trained = bool((p['policy_metadata'] or {}).get('trained'))
+            used = set((p['policy_metadata'] or {}).get('training_split_ids', []))
+            for start in range(0, len(jobs), size):
+                batch_id = f'batch-{start//size+1}'
+                collected, metrics = collect_training_batch(system, jobs[start:start+size], log, batch_id, trainer)
+                outcomes.extend(collected)
+                if metrics is None:
+                    return {'status': 'interrupted', 'output_directory': str(log.directory)}
+                used.update(j['split_id'] for j in jobs[start:start+size])
+                trained = trained or not metrics['skipped']
+                save_policy(system, log.directory, batch_id, used, trained)
+        else:
+            batch = FrozenCollectionBatch(system.networks)
+            for index, job in enumerate(jobs):
+                torch.manual_seed(job['torch_seed'])
+                episode_id = f'episode-{index+1}'
+                try:
+                    components = system.new_episode(batch, job)
+                except (Exception, KeyboardInterrupt) as error:
+                    diagnostic = {'episode_id': episode_id, 'status': 'interrupted',
+                                  'phase': 'initialization', 'reason': str(error), 'ppo_eligible': False}
+                    log.write('diagnostics', diagnostic)
+                    log.write('episodes', diagnostic)
+                    return {'status': 'interrupted', 'output_directory': str(log.directory)}
+                outcome = run_complete_episode(components, log, episode_id)
+                outcomes.append(outcome)
+                if outcome.status != 'completed':
+                    return {'status': 'interrupted', 'output_directory': str(log.directory)}
+        summary = {'status': 'completed', 'mode': system.mode, 'episode_count': len(outcomes),
+                   'output_directory': str(log.directory)}
+        log.write('run', summary)
+        status = 'completed'
+        return summary
+    except (Exception, KeyboardInterrupt) as error:
+        log.write('diagnostics', {'status': 'interrupted', 'phase': 'schedule',
+                                'error_type': type(error).__name__, 'reason': str(error)})
+        return {'status': 'interrupted', 'output_directory': str(log.directory), 'reason': str(error)}
+    finally:
+        log.close()
+        log.write_manifest(status)
+
+
+def main(argv=None):
+    """默认validate；明确选择其他模式且预检通过后才运行。"""
+    parser = argparse.ArgumentParser(description='Model 2 integrated system')
+    parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate'), default='validate')
+    parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
+    parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
+    parser.add_argument('--for-mode', choices=('ga', 'run', 'train', 'evaluate'), default='run')
+    parser.add_argument('--snapshot-slot', type=int)
+    parser.add_argument('--static-initial-cache', action='store_true')
+    args = parser.parse_args(argv)
+    if args.mode == 'ga-snapshot' and args.snapshot_slot is None:
+        parser.error('ga-snapshot requires --snapshot-slot')
+    if args.mode != 'ga-snapshot' and (args.snapshot_slot is not None or args.static_initial_cache):
+        parser.error('Snapshot options require ga-snapshot mode')
+    target_mode = {'validate': args.for_mode, 'ga-snapshot': 'ga'}.get(args.mode, args.mode)
+    validation = validate_configuration(args.project_root, args.config,
+                                        target_mode)
+    if args.mode == 'validate' or not validation.ready:
+        print(json.dumps(validation.as_dict(), ensure_ascii=False, indent=2))
+        return 0 if validation.ready else 2
+    if args.mode == 'ga-snapshot':
+        try:
+            result = run_registered_ga_snapshot(validation, args.snapshot_slot,
+                                                static_initial_cache=args.static_initial_cache)
+        except (OSError, ValueError, TypeError) as error:
+            print(json.dumps({'status': 'blocked', 'reason': str(error)}, ensure_ascii=False, indent=2))
+            return 2
+        print(json.dumps(json_value(result), ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if result['result'].evaluation is not None else 1
+    result = execute_system(validation)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result['status'] == 'completed' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

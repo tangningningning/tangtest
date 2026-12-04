@@ -1,0 +1,32 @@
+# 解释器缓存、编辑器和临时文件
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+/tmp/
+/cankao/
+*.pending
+*.tmp
+*.log
+
+# 本地凭证和环境
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.kdbx
+.venv/
+
+# 大型制品通过清单引用
+*.pt
+*.pth
+*.npz
+*.zip
+*.gz
+/data/model2_preparation/task_arrivals/*/task_records.jsonl
+/data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/
+/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/figures/
+/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/coverage/vehicle_*.csv

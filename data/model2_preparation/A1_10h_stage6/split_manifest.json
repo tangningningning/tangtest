@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+  "scene_id": "scenario_A_3x3/A1_10h",
+  "source_directory": "data/sumo/scenario_A_3x3/traffic/A1_10h",
+  "source_metadata_sha256": "ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0",
+  "source_files_sha256": {
+    "trajectory": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+    "vehicle_count": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac"
+  },
+  "source_status": "development_candidate; formal_10h_ready_in_source_config=false",
+  "partition_nature": "predeclared_chronological_baseline_design_not_optimized_on_evaluation",
+  "coordinate_frame": "model2_xy_m",
+  "sample_interval_s": 1,
+  "splits": [
+    {
+      "id": "train_6h",
+      "role": "train",
+      "start_time_s": 601,
+      "end_time_s": 22200,
+      "statistics": {
+        "slots": 21600,
+        "minimum_active_vehicles": 10,
+        "maximum_active_vehicles": 59,
+        "vehicle_time_rows": 592054,
+        "empty_slots": 0
+      }
+    },
+    {
+      "id": "development_1h",
+      "role": "development",
+      "start_time_s": 22201,
+      "end_time_s": 25800,
+      "statistics": {
+        "slots": 3600,
+        "minimum_active_vehicles": 14,
+        "maximum_active_vehicles": 44,
+        "vehicle_time_rows": 95268,
+        "empty_slots": 0
+      }
+    },
+    {
+      "id": "calibration_1h",
+      "role": "calibration",
+      "start_time_s": 25801,
+      "end_time_s": 29400,
+      "statistics": {
+        "slots": 3600,
+        "minimum_active_vehicles": 14,
+        "maximum_active_vehicles": 49,
+        "vehicle_time_rows": 99984,
+        "empty_slots": 0
+      }
+    },
+    {
+      "id": "evaluate_2h",
+      "role": "evaluate",
+      "start_time_s": 29401,
+      "end_time_s": 36600,
+      "statistics": {
+        "slots": 7200,
+        "minimum_active_vehicles": 8,
+        "maximum_active_vehicles": 48,
+        "vehicle_time_rows": 190296,
+        "empty_slots": 0
+      }
+    }
+  ],
+  "isolation_rules": [
+    "No supervised input/target window crosses a split boundary",
+    "XY normalization uses training rows only",
+    "T0 calibration uses calibration_1h only after complete physical parameters exist",
+    "No future activity masks enter online decisions",
+    "Independent cache knapsack requires no vehicle sample"
+  ],
+  "episode_plan_status": "Partitions are declared; MAPPO complete-episode scheduling remains unconfigured; no full partition is automatically scheduled for training",
+  "informer_preparation": {
+    "status": "raw_supervised_arrays_and_frozen_XY_statistics_only",
+    "arrays": [
+      {
+        "split_id": "train_6h",
+        "role": "train",
+        "sample_count": 329386,
+        "invalid_coordinate_rows": 0,
+        "path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
+        "sha256": "ebd69604805061e892e97756b7d32efa7d0dde5792a9b18407751c8f04b8c3cc",
+        "bytes": 5694739,
+        "history_shape": [
+          329386,
+          32,
+          2
+        ],
+        "future_shape": [
+          329386,
+          8,
+          2
+        ],
+        "history_end_min_s": 632,
+        "history_end_max_s": 22192,
+        "sample_policy": "Same vehicle; 40 consecutive finite one-second XY samples; no cross-split sample"
+      },
+      {
+        "split_id": "development_1h",
+        "role": "development",
+        "sample_count": 51515,
+        "invalid_coordinate_rows": 0,
+        "path": "data/model2_preparation/A1_10h_stage6/informer/development.npz",
+        "sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
+        "bytes": 903132,
+        "history_shape": [
+          51515,
+          32,
+          2
+        ],
+        "future_shape": [
+          51515,
+          8,
+          2
+        ],
+        "history_end_min_s": 22232,
+        "history_end_max_s": 25792,
+        "sample_policy": "Same vehicle; 40 consecutive finite one-second XY samples; no cross-split sample"
+      }
+    ],
+    "statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
+    "statistics_sha256": "f02a3a8e7969c7bb24a2eb1deb92f7770a349a7cd44fb85d7c24209436fae285",
+    "training_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
+    "source_rows_checked": 687322,
+    "network_training_executed": false,
+    "label_caveat": "Complete-future-window selection is offline supervision only; no future activity mask is supplied to online prediction"
+  }
+}

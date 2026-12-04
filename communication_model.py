@@ -1,0 +1,1016 @@
+"""模型2式(22)—(31)通信模型，与任务调度独立。
+
+不猜测传播、无线或云速率参数。信道增益仅在本时隙有效；每个完整候选分配均重算干扰与速率。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+import math
+from types import MappingProxyType
+from typing import TypeAlias
+
+from simulation_environment import (
+    EnvironmentSlot,
+    RSUState,
+    UAVState,
+    VehicleState,
+)
+from task_generation import Task
+
+
+LinkKey: TypeAlias = tuple[str, str]
+
+
+class CommunicationModelError(RuntimeError):
+    """通信计算无效或不可用时的基础异常。"""
+
+
+class ParameterValidationError(ValueError):
+    """已配置的通信参数不符合声明的单位或范围。"""
+
+
+class MissingCommunicationParametersError(CommunicationModelError):
+    def __init__(self, missing_parameters: tuple[str, ...]) -> None:
+        self.missing_parameters = tuple(missing_parameters)
+        super().__init__("Missing communication parameters: " + ", ".join(self.missing_parameters))
+
+
+class UnknownCoverageError(CommunicationModelError):
+    """当前时隙的几何或配置不足以判断可达性。"""
+
+
+class UnreachableLinkError(CommunicationModelError):
+    """请求的边缘链路超出已配置通信范围。"""
+
+
+class CoordinateUnavailableError(CommunicationModelError):
+    """活动车辆缺少有效当前位置。"""
+
+
+class ZeroDistanceError(CommunicationModelError):
+    """距离为零时，路径增益公式出现奇异。"""
+
+
+class InvalidAssignmentError(CommunicationModelError):
+    """候选分配不完整或引用未知节点。"""
+
+
+class StaleChannelGainError(CommunicationModelError):
+    """调用方尝试复用其他时隙的信道增益。"""
+
+
+class LinkCalculationError(CommunicationModelError):
+    """公式产生非有限值或其他非法结果。"""
+
+
+class InvalidLoSProbabilityError(LinkCalculationError):
+    """空地链路参数导致概率超出[0,1]。"""
+
+
+def _positive_number(value: object, field: str) -> float:
+    if isinstance(value, bool):
+        raise ParameterValidationError(f"{field} must be numeric, not boolean")
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as error:
+        raise ParameterValidationError(f"{field} must be numeric") from error
+    if not math.isfinite(number) or number <= 0.0:
+        raise ParameterValidationError(f"{field} must be finite and greater than zero")
+    return number
+
+
+def _finite_number(value: object, field: str) -> float:
+    if isinstance(value, bool):
+        raise ParameterValidationError(f"{field} must be numeric, not boolean")
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as error:
+        raise ParameterValidationError(f"{field} must be numeric") from error
+    if not math.isfinite(number):
+        raise ParameterValidationError(f"{field} must be finite")
+    return number
+
+
+def _positive_distance(value: object) -> float:
+    distance = _finite_number(value, "distance_m")
+    if distance == 0.0:
+        raise ZeroDistanceError(
+            "Distance-dependent channel formula is undefined at zero distance; no epsilon is applied."
+        )
+    if distance < 0.0:
+        raise ParameterValidationError("distance_m must be positive")
+    return distance
+
+
+def _link_key(value: object, field: str) -> LinkKey:
+    if (
+        not isinstance(value, tuple)
+        or len(value) != 2
+        or not all(isinstance(item, str) and item for item in value)
+    ):
+        raise ParameterValidationError(
+            f"{field} mapping keys must be (vehicle_id, namespaced_node_id) tuples"
+        )
+    return value
+
+
+def _positive_scalar_or_mapping(
+    value: object,
+    field: str,
+    *,
+    key_kind: str,
+) -> float | Mapping[object, float] | None:
+    if value is None:
+        return None
+    if isinstance(value, Mapping):
+        normalized: dict[object, float] = {}
+        for raw_key, raw_value in value.items():
+            if key_kind == "link":
+                key: object = _link_key(raw_key, field)
+            elif key_kind == "vehicle":
+                if not isinstance(raw_key, str) or not raw_key:
+                    raise ParameterValidationError(f"{field} mapping keys must be vehicle IDs")
+                key = raw_key
+            else:
+                raise RuntimeError(f"Unsupported mapping key kind: {key_kind}")
+            normalized[key] = _positive_number(raw_value, f"{field}[{key}]")
+        return MappingProxyType(normalized)
+    return _positive_number(value, field)
+
+
+@dataclass(frozen=True, slots=True)
+class CommunicationParameters:
+    """可选固定模型参数；None明确表示未配置，不代表默认值。
+    
+    各beta系数对应以米输入的距离，包含d**(-alpha)所需的单位因子。eta_2与角度制theta配合，遵循式(24)。
+    带宽和噪声可为全链路标量、链路映射或接收节点映射；节点映射与旧入口互斥。车辆功率仍为标量或vehicle_id映射，缺项不回退。
+    """
+
+    beta_g: float | None = None
+    alpha_g: float | None = None
+    beta_L: float | None = None
+    alpha_L: float | None = None
+    beta_N: float | None = None
+    alpha_N: float | None = None
+    eta_1: float | None = None
+    eta_2: float | None = None
+    edge_bandwidth_hz: float | Mapping[LinkKey, float] | None = None
+    vehicle_transmit_power_w: float | Mapping[str, float] | None = None
+    noise_power_w: float | Mapping[LinkKey, float] | None = None
+
+    # 接收节点参数覆盖该节点所有当前链路，不需要枚举未来车辆。
+    edge_bandwidth_hz_by_node: Mapping[str, float | None] | None = None
+    noise_power_w_by_node: Mapping[str, float | None] | None = None
+
+    def __post_init__(self) -> None:
+        for field, legacy in (("edge_bandwidth_hz_by_node", "edge_bandwidth_hz"),
+                              ("noise_power_w_by_node", "noise_power_w")):
+            mapping = getattr(self, field)
+            if mapping is not None:
+                if getattr(self, legacy) is not None or not isinstance(mapping, Mapping):
+                    raise ParameterValidationError(f"{field}: incompatible parameter sources")
+                if any(not isinstance(n, str) or not n for n in mapping):
+                    raise ParameterValidationError(f"{field}: node IDs required")
+                object.__setattr__(self, field, MappingProxyType({
+                    n: None if v is None else _positive_number(v, f"{field}[{n}]")
+                    for n, v in mapping.items()}))
+        for field in ("beta_g", "beta_L", "beta_N"):
+            value = getattr(self, field)
+            if value is not None:
+                object.__setattr__(self, field, _positive_number(value, field))
+        for field in ("alpha_g", "alpha_L", "alpha_N"):
+            value = getattr(self, field)
+            if value is not None:
+                object.__setattr__(self, field, _positive_number(value, field))
+        for field in ("eta_1", "eta_2"):
+            value = getattr(self, field)
+            if value is not None:
+                object.__setattr__(self, field, _finite_number(value, field))
+        object.__setattr__(
+            self,
+            "edge_bandwidth_hz",
+            _positive_scalar_or_mapping(
+                self.edge_bandwidth_hz, "edge_bandwidth_hz", key_kind="link"
+            ),
+        )
+        object.__setattr__(
+            self,
+            "vehicle_transmit_power_w",
+            _positive_scalar_or_mapping(
+                self.vehicle_transmit_power_w,
+                "vehicle_transmit_power_w",
+                key_kind="vehicle",
+            ),
+        )
+        object.__setattr__(
+            self,
+            "noise_power_w",
+            _positive_scalar_or_mapping(self.noise_power_w, "noise_power_w", key_kind="link"),
+        )
+
+    @property
+    def globally_unconfigured_parameters(self) -> tuple[str, ...]:
+        """返回未配置的全局参数；映射缺项按具体链路检查。"""
+
+        fields = (
+            "beta_g",
+            "alpha_g",
+            "beta_L",
+            "alpha_L",
+            "beta_N",
+            "alpha_N",
+            "eta_1",
+            "eta_2",
+            "edge_bandwidth_hz",
+            "vehicle_transmit_power_w",
+            "noise_power_w",
+        )
+        missing: list[str] = []
+        for field in fields:
+            value = getattr(self, field)
+            receiver = getattr(self, field + "_by_node", None)
+            if receiver is not None:
+                missing.extend(f"{field}_by_node[{n}]" for n, v in receiver.items() if v is None)
+            elif value is None:
+                missing.append(field)
+            elif isinstance(value, Mapping) and not value:
+                missing.append(f"{field} (empty mapping)")
+        return tuple(missing)
+
+    def _lookup(
+        self,
+        field: str,
+        key: LinkKey | str,
+    ) -> tuple[float | None, str | None]:
+        receiver = getattr(self, field + "_by_node", None)
+        if receiver is not None:
+            node_id = key[1]
+            value = receiver.get(node_id)
+            return (None, f"{field}_by_node[{node_id}]") if value is None else (float(value), None)
+        value = getattr(self, field)
+        if value is None:
+            return None, field
+        if isinstance(value, Mapping):
+            selected = value.get(key)
+            if selected is None:
+                return None, f"{field}[{key}]"
+            return float(selected), None
+        return float(value), None
+
+    def missing_gain_parameters(self, node: RSUState | UAVState) -> tuple[str, ...]:
+        fields = ("beta_g", "alpha_g") if isinstance(node, RSUState) else (
+            "beta_L", "alpha_L", "beta_N", "alpha_N", "eta_1", "eta_2"
+        )
+        return tuple(field for field in fields if getattr(self, field) is None)
+
+    def missing_rate_parameters(self, vehicle_id: str, node_id: str) -> tuple[str, ...]:
+        link = (vehicle_id, node_id)
+        missing: list[str] = []
+        for field, key in (
+            ("edge_bandwidth_hz", link),
+            ("vehicle_transmit_power_w", vehicle_id),
+            ("noise_power_w", link),
+        ):
+            _, absent = self._lookup(field, key)
+            if absent is not None:
+                missing.append(absent)
+        return tuple(missing)
+
+
+@dataclass(frozen=True, slots=True)
+class ParameterReadiness:
+    vehicle_id: str
+    node_id: str
+    status: str
+    channel_gain_ready: bool
+    rate_ready: bool
+    missing_parameters: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LinkGainResult:
+    slot: int
+    vehicle_id: str
+    node_id: str
+    distance_m: float | None
+    channel_gain: float | None
+    los_probability: float | None
+    nlos_probability: float | None
+    status: str
+    missing_parameters: tuple[str, ...] = ()
+    detail: str | None = None
+    calculation_signature: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class LinkRateResult:
+    slot: int
+    vehicle_id: str
+    node_id: str
+    distance_m: float | None
+    channel_gain: float | None
+    interference_w: float | None
+    sinr: float | None
+    rate_bps: float
+    upload_delay_s: float
+    status: str
+    los_probability: float | None = None
+    nlos_probability: float | None = None
+    link_type: str | None = None
+    transmit_power_w: float | None = None
+    signal_power_w: float | None = None
+    noise_power_w: float | None = None
+    bandwidth_hz: float | None = None
+    data_bits: int | None = None
+
+
+class CommunicationModel:
+    """计算模型2信道增益及依赖当前分配的上行速率。"""
+
+    CLOUD_NODE_ID = "CLOUD:C0"
+
+    def __init__(self, parameters: CommunicationParameters | None = None) -> None:
+        self.parameters = parameters or CommunicationParameters()
+
+    def check_parameters(
+        self,
+        slot: EnvironmentSlot,
+        vehicle_id: str,
+        node_id: str,
+    ) -> ParameterReadiness:
+        """分别检查链路几何及增益、速率所需参数。"""
+
+        if vehicle_id not in slot.vehicles:
+            raise KeyError(f"Vehicle {vehicle_id!r} is not active in slot {slot.slot}")
+        if node_id == slot.cloud.node_id:
+            rate = slot.cloud.upload_rate_bit_per_s
+            if rate is None:
+                return ParameterReadiness(
+                    vehicle_id, node_id, "missing_parameters", False, False, ("R_c",)
+                )
+            _positive_number(rate, "CloudState.upload_rate_bit_per_s")
+            return ParameterReadiness(vehicle_id, node_id, "ready", False, True, ())
+
+        node = self._edge_node(slot, node_id)
+        self._validate_uav_geometry(node)
+        vehicle = slot.vehicles[vehicle_id]
+        relation = slot.reachability_by_vehicle.get(vehicle_id)
+        if vehicle.position_xy_m is None:
+            return ParameterReadiness(
+                vehicle_id,
+                node_id,
+                "coordinate_missing",
+                False,
+                False,
+                ("x_v(t)", "y_v(t)"),
+            )
+        if relation is None or node_id not in relation.within_coverage:
+            return ParameterReadiness(
+                vehicle_id,
+                node_id,
+                "coverage_unknown",
+                False,
+                False,
+                (f"reachability[{vehicle_id},{node_id}]",),
+            )
+        reachable = relation.within_coverage[node_id]
+        if reachable is False:
+            return ParameterReadiness(vehicle_id, node_id, "unreachable", False, False, ())
+        if reachable is None:
+            missing_geometry: list[str] = []
+            if isinstance(node, UAVState):
+                if node.fixed_altitude_m is None:
+                    missing_geometry.append(f"{node.node_id}.fixed_altitude_m")
+                if node.max_3d_communication_distance_m is None:
+                    missing_geometry.append(f"{node.node_id}.max_3d_communication_distance_m")
+                missing_geometry.extend(self.parameters.missing_gain_parameters(node))
+                missing_geometry.extend(
+                    self.parameters.missing_rate_parameters(vehicle_id, node_id)
+                )
+            if not missing_geometry:
+                missing_geometry.append(f"reachability[{vehicle_id},{node_id}]")
+            return ParameterReadiness(
+                vehicle_id,
+                node_id,
+                "coverage_unknown",
+                False,
+                False,
+                tuple(missing_geometry),
+            )
+        if relation.distances_m.get(node_id) == 0.0:
+            return ParameterReadiness(
+                vehicle_id, node_id, "zero_distance", False, False, ()
+            )
+
+        gain_missing = list(self.parameters.missing_gain_parameters(node))
+        if isinstance(node, UAVState):
+            if node.fixed_altitude_m is None:
+                gain_missing.append(f"{node.node_id}.fixed_altitude_m")
+            elif node.fixed_altitude_m <= 0.0 or not math.isfinite(node.fixed_altitude_m):
+                raise ParameterValidationError(f"{node.node_id}.fixed_altitude_m must be positive and finite")
+            if node.max_3d_communication_distance_m is not None:
+                if (
+                    not math.isfinite(node.max_3d_communication_distance_m)
+                    or node.max_3d_communication_distance_m <= 0.0
+                ):
+                    raise ParameterValidationError(
+                        f"{node.node_id}.max_3d_communication_distance_m must be positive and finite"
+                    )
+                if (
+                    node.fixed_altitude_m is not None
+                    and node.max_3d_communication_distance_m <= node.fixed_altitude_m
+                ):
+                    raise ParameterValidationError(
+                        f"{node.node_id} maximum 3D range must exceed fixed altitude"
+                    )
+            else:
+                gain_missing.append(f"{node.node_id}.max_3d_communication_distance_m")
+        rate_missing = list(self.parameters.missing_rate_parameters(vehicle_id, node_id))
+        missing = tuple(dict.fromkeys((*gain_missing, *rate_missing)))
+        if gain_missing:
+            status = "missing_parameters"
+        elif rate_missing:
+            status = "gain_ready_rate_parameters_missing"
+        else:
+            status = "ready"
+        return ParameterReadiness(
+            vehicle_id,
+            node_id,
+            status,
+            not gain_missing,
+            not gain_missing and not rate_missing,
+            missing,
+        )
+
+    @staticmethod
+    def _edge_node(slot: EnvironmentSlot, node_id: str) -> RSUState | UAVState:
+        for node in (*slot.rsus, *slot.uavs):
+            if node.node_id == node_id:
+                return node
+        raise KeyError(f"Unknown edge node ID {node_id!r}")
+
+    @staticmethod
+    def _validate_uav_geometry(node: RSUState | UAVState) -> None:
+        if not isinstance(node, UAVState):
+            return
+        height = node.fixed_altitude_m
+        max_distance = node.max_3d_communication_distance_m
+        if height is not None and (not math.isfinite(height) or height <= 0.0):
+            raise ParameterValidationError(
+                f"{node.node_id}.fixed_altitude_m must be positive and finite"
+            )
+        if max_distance is not None and (
+            not math.isfinite(max_distance) or max_distance <= 0.0
+        ):
+            raise ParameterValidationError(
+                f"{node.node_id}.max_3d_communication_distance_m must be positive and finite"
+            )
+        if height is not None and max_distance is not None and max_distance <= height:
+            raise ParameterValidationError(
+                f"{node.node_id} maximum 3D range must exceed fixed altitude"
+            )
+
+    @staticmethod
+    def _link_geometry(
+        slot: EnvironmentSlot, vehicle_id: str, node_id: str
+    ) -> tuple[VehicleState, RSUState | UAVState, float | None, bool | None]:
+        try:
+            vehicle = slot.vehicles[vehicle_id]
+        except KeyError as error:
+            raise KeyError(f"Vehicle {vehicle_id!r} is not active in slot {slot.slot}") from error
+        node = CommunicationModel._edge_node(slot, node_id)
+        relation = slot.reachability_by_vehicle.get(vehicle_id)
+        if relation is None:
+            return vehicle, node, None, None
+        return (
+            vehicle,
+            node,
+            relation.distances_m.get(node_id),
+            relation.within_coverage.get(node_id),
+        )
+
+    def calculate_rsu_channel_gain(self, distance_m: float) -> float:
+        """式(22)：零距离明确报告，不用epsilon截断。"""
+
+        distance = _positive_distance(distance_m)
+        missing = tuple(
+            field for field in ("beta_g", "alpha_g") if getattr(self.parameters, field) is None
+        )
+        if missing:
+            raise MissingCommunicationParametersError(missing)
+        try:
+            gain = float(self.parameters.beta_g) * distance ** (-float(self.parameters.alpha_g))
+        except OverflowError as error:
+            raise LinkCalculationError("Equation (22) overflowed for the configured distance") from error
+        if not math.isfinite(gain) or gain <= 0.0:
+            raise LinkCalculationError("Equation (22) produced a non-finite or non-positive gain")
+        return gain
+
+    def calculate_uav_channel_gain(
+        self, distance_m: float, fixed_altitude_m: float
+    ) -> tuple[float, float, float]:
+        """式(23)—(27)，返回概率加权增益、P_L和P_N。"""
+
+        fields = ("beta_L", "alpha_L", "beta_N", "alpha_N", "eta_1", "eta_2")
+        distance = _positive_distance(distance_m)
+        missing = tuple(field for field in fields if getattr(self.parameters, field) is None)
+        if missing:
+            raise MissingCommunicationParametersError(missing)
+        height = _positive_number(fixed_altitude_m, "fixed_altitude_m")
+        if distance < height:
+            raise LinkCalculationError("UAV distance cannot be smaller than its vertical height")
+        ratio = height / distance
+        if ratio > 1.0:
+            raise LinkCalculationError("UAV elevation-angle ratio H/d is outside [0, 1]")
+        theta_deg = math.degrees(math.asin(ratio))
+        eta_1 = float(self.parameters.eta_1)
+        eta_2 = float(self.parameters.eta_2)
+        try:
+            denominator = 1.0 + eta_1 * math.exp(-eta_2 * (theta_deg - eta_1))
+        except OverflowError as error:
+            raise InvalidLoSProbabilityError(
+                "LoS probability overflowed for the configured eta parameters"
+            ) from error
+        if denominator == 0.0:
+            raise InvalidLoSProbabilityError("LoS probability denominator is zero")
+        p_los = 1.0 / denominator
+        p_nlos = 1.0 - p_los
+        if (
+            not math.isfinite(p_los)
+            or not math.isfinite(p_nlos)
+            or p_los < 0.0
+            or p_los > 1.0
+            or p_nlos < 0.0
+            or p_nlos > 1.0
+        ):
+            raise InvalidLoSProbabilityError(
+                f"LoS/NLoS probabilities must lie in [0,1]; got {p_los}, {p_nlos}"
+            )
+        try:
+            gain_los = float(self.parameters.beta_L) * distance ** (-float(self.parameters.alpha_L))
+            gain_nlos = float(self.parameters.beta_N) * distance ** (-float(self.parameters.alpha_N))
+        except OverflowError as error:
+            raise LinkCalculationError("UAV state gain overflowed for the configured distance") from error
+        gain = p_los * gain_los + p_nlos * gain_nlos
+        if not math.isfinite(gain) or gain <= 0.0:
+            raise LinkCalculationError("Equations (26)-(27) produced a non-finite or non-positive gain")
+        return gain, p_los, p_nlos
+
+    def compute_link_gain(
+        self, slot: EnvironmentSlot, vehicle_id: str, node_id: str
+    ) -> LinkGainResult:
+        """计算当前时隙增益，或返回明确状态，不填造数值。"""
+
+        vehicle, node, distance, coverage = self._link_geometry(slot, vehicle_id, node_id)
+        self._validate_uav_geometry(node)
+        if vehicle.position_xy_m is None:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, None, None, None, None,
+                "coordinate_missing", ("x_v(t)", "y_v(t)"),
+            )
+        if coverage is False:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, distance, None, None, None, "unreachable"
+            )
+        if coverage is None:
+            missing: list[str] = []
+            if isinstance(node, UAVState):
+                if node.fixed_altitude_m is None:
+                    missing.append(f"{node.node_id}.fixed_altitude_m")
+                if node.max_3d_communication_distance_m is None:
+                    missing.append(f"{node.node_id}.max_3d_communication_distance_m")
+            if not missing:
+                missing.append(f"reachability[{vehicle_id},{node_id}]")
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, distance, None, None, None,
+                "coverage_unknown", tuple(missing),
+            )
+        if distance is None:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, None, None, None, None,
+                "coordinate_missing", ("distance_m",),
+            )
+        if distance == 0.0:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, 0.0, None, None, None,
+                "zero_distance", (), "Distance-dependent channel formula is undefined at zero distance.",
+            )
+        missing_gain = self.parameters.missing_gain_parameters(node)
+        if isinstance(node, UAVState) and node.fixed_altitude_m is None:
+            missing_gain = (*missing_gain, f"{node.node_id}.fixed_altitude_m")
+        if missing_gain:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, distance, None, None, None,
+                "missing_parameters", tuple(dict.fromkeys(missing_gain)),
+            )
+        try:
+            if isinstance(node, RSUState):
+                gain = self.calculate_rsu_channel_gain(distance)
+                p_los = p_nlos = None
+            else:
+                if node.fixed_altitude_m is None:
+                    raise MissingCommunicationParametersError((f"{node.node_id}.fixed_altitude_m",))
+                gain, p_los, p_nlos = self.calculate_uav_channel_gain(
+                    distance, node.fixed_altitude_m
+                )
+        except MissingCommunicationParametersError as error:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, distance, None, None, None,
+                "missing_parameters", error.missing_parameters,
+            )
+        except InvalidLoSProbabilityError as error:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, distance, None, None, None,
+                "invalid_probability", (), str(error),
+            )
+        except LinkCalculationError as error:
+            return LinkGainResult(
+                slot.slot, vehicle_id, node_id, distance, None, None, None,
+                "calculation_error", (), str(error),
+            )
+        return LinkGainResult(
+            slot.slot,
+            vehicle_id,
+            node_id,
+            distance,
+            gain,
+            p_los,
+            p_nlos,
+            "computed",
+            calculation_signature=self._gain_signature(node),
+        )
+
+    def _gain_signature(self, node: RSUState | UAVState) -> tuple[float, ...]:
+        if isinstance(node, RSUState):
+            return (float(self.parameters.beta_g), float(self.parameters.alpha_g))
+        return (
+            float(self.parameters.beta_L),
+            float(self.parameters.alpha_L),
+            float(self.parameters.beta_N),
+            float(self.parameters.alpha_N),
+            float(self.parameters.eta_1),
+            float(self.parameters.eta_2),
+            float(node.fixed_altitude_m),
+        )
+
+    def precompute_channel_gains(
+        self, slot: EnvironmentSlot
+    ) -> Mapping[LinkKey, LinkGainResult]:
+        """预计算当前车辆与边缘节点之间的时隙内增益及状态。"""
+
+        results = {
+            (vehicle_id, node.node_id): self.compute_link_gain(
+                slot, vehicle_id, node.node_id
+            )
+            for vehicle_id in slot.active_vehicle_ids
+            for node in (*slot.rsus, *slot.uavs)
+        }
+        return MappingProxyType(results)
+
+    def link_distances_m(
+        self, slot: EnvironmentSlot
+    ) -> Mapping[LinkKey, float | None]:
+        """提供当前几何关系，不将其解释为服务可用性。"""
+
+        distances = {
+            (vehicle_id, node.node_id): slot.reachability_by_vehicle.get(
+                vehicle_id
+            ).distances_m.get(node.node_id)
+            if slot.reachability_by_vehicle.get(vehicle_id) is not None
+            else None
+            for vehicle_id in slot.active_vehicle_ids
+            for node in (*slot.rsus, *slot.uavs)
+        }
+        return MappingProxyType(distances)
+
+    def _resolve_parameter(
+        self, field: str, key: LinkKey | str
+    ) -> float:
+        value, missing = self.parameters._lookup(field, key)
+        if missing is not None:
+            raise MissingCommunicationParametersError((missing,))
+        assert value is not None
+        return value
+
+    @staticmethod
+    def _normalise_assignment(
+        slot: EnvironmentSlot, assignments: Mapping[str, str]
+    ) -> dict[str, str]:
+        if not isinstance(assignments, Mapping):
+            raise InvalidAssignmentError("Assignment must map every active vehicle ID to one node ID")
+        expected = set(slot.active_vehicle_ids)
+        actual = set(assignments)
+        if actual != expected:
+            missing = sorted(expected - actual)
+            extra = sorted(actual - expected)
+            raise InvalidAssignmentError(
+                f"Assignment must cover exactly the current tasks; missing={missing}, extra={extra}"
+            )
+        valid_nodes = {
+            node.node_id for node in (*slot.rsus, *slot.uavs)
+        } | {slot.cloud.node_id}
+        normalised: dict[str, str] = {}
+        for vehicle_id, node_id in assignments.items():
+            if not isinstance(vehicle_id, str) or not isinstance(node_id, str):
+                raise InvalidAssignmentError("Vehicle and node IDs must be strings")
+            if node_id not in valid_nodes:
+                raise InvalidAssignmentError(
+                    f"Assignment for {vehicle_id} references unknown node {node_id!r}"
+                )
+            normalised[vehicle_id] = node_id
+        return normalised
+
+    @staticmethod
+    def _raise_for_gain(result: LinkGainResult) -> float:
+        if result.status == "computed" and result.channel_gain is not None:
+            return result.channel_gain
+        if result.status == "unreachable":
+            raise UnreachableLinkError(
+                f"{result.vehicle_id} cannot communicate with {result.node_id} in slot {result.slot}"
+            )
+        if result.status == "coverage_unknown":
+            raise UnknownCoverageError(
+                f"Coverage is unknown for {result.vehicle_id}->{result.node_id}: "
+                + ", ".join(result.missing_parameters)
+            )
+        if result.status == "coordinate_missing":
+            raise CoordinateUnavailableError(
+                f"Current coordinates are unavailable for {result.vehicle_id}"
+            )
+        if result.status == "zero_distance":
+            raise ZeroDistanceError(
+                f"Zero-distance path gain is undefined for {result.vehicle_id}->{result.node_id}"
+            )
+        if result.status == "missing_parameters":
+            raise MissingCommunicationParametersError(result.missing_parameters)
+        raise LinkCalculationError(
+            result.detail or f"Channel gain unavailable: status={result.status}"
+        )
+
+    def _gain_table(
+        self,
+        slot: EnvironmentSlot,
+        assignments: Mapping[str, str],
+        channel_gains: Mapping[LinkKey, LinkGainResult] | None,
+    ) -> Mapping[LinkKey, LinkGainResult]:
+        table = channel_gains if channel_gains is not None else self.precompute_channel_gains(slot)
+        for vehicle_id, node_id in assignments.items():
+            if node_id == slot.cloud.node_id:
+                continue
+            key = (vehicle_id, node_id)
+            if key not in table:
+                raise InvalidAssignmentError(
+                    f"No precomputed channel-gain record for {vehicle_id}->{node_id}"
+                )
+            if table[key].slot != slot.slot:
+                raise StaleChannelGainError(
+                    f"Channel gain for {vehicle_id}->{node_id} was computed for slot "
+                    f"{table[key].slot}, current slot is {slot.slot}"
+                )
+            vehicle, node, distance, coverage = self._link_geometry(
+                slot, vehicle_id, node_id
+            )
+            self._validate_uav_geometry(node)
+            if vehicle.position_xy_m is None:
+                raise CoordinateUnavailableError(
+                    f"Current coordinates are unavailable for {vehicle_id}"
+                )
+            if coverage is False:
+                raise UnreachableLinkError(
+                    f"{vehicle_id} cannot communicate with {node_id} in slot {slot.slot}"
+                )
+            if coverage is None:
+                raise UnknownCoverageError(
+                    f"Coverage is unknown for {vehicle_id}->{node_id} in slot {slot.slot}"
+                )
+            if table[key].status == "computed":
+                expected_signature = self._gain_signature(node)
+                same_distance = (
+                    distance is not None
+                    and table[key].distance_m is not None
+                    and math.isclose(
+                        distance,
+                        table[key].distance_m,
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                )
+                if (
+                    not same_distance
+                    or table[key].calculation_signature != expected_signature
+                ):
+                    raise StaleChannelGainError(
+                        f"Channel gain for {vehicle_id}->{node_id} does not match the current geometry/parameters"
+                    )
+            self._raise_for_gain(table[key])
+        return table
+
+    def _received_power_terms(
+        self,
+        slot: EnvironmentSlot,
+        assignments: Mapping[str, str],
+        channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
+    ) -> tuple[dict[str, float], dict[LinkKey, float], dict[str, tuple[str, ...]]]:
+        self._task_map(slot)
+        normalised = self._normalise_assignment(slot, assignments)
+        table = self._gain_table(slot, normalised, channel_gains)
+        members: dict[str, list[str]] = {node.node_id: [] for node in (*slot.rsus, *slot.uavs)}
+        for vehicle_id, node_id in normalised.items():
+            if node_id != slot.cloud.node_id:
+                members[node_id].append(vehicle_id)
+        terms: dict[LinkKey, float] = {}
+        node_totals: dict[str, float] = {}
+        for node_id, vehicle_ids in members.items():
+            received: list[float] = []
+            for vehicle_id in vehicle_ids:
+                gain = self._raise_for_gain(table[(vehicle_id, node_id)])
+                power = self._resolve_parameter(
+                    "vehicle_transmit_power_w", vehicle_id
+                )
+                term = power * gain
+                if not math.isfinite(term) or term < 0.0:
+                    raise LinkCalculationError(
+                        f"Invalid received power for {vehicle_id}->{node_id}: {term}"
+                    )
+                terms[(vehicle_id, node_id)] = term
+                received.append(term)
+            node_totals[node_id] = math.fsum(received)
+        frozen_members = {node_id: tuple(values) for node_id, values in members.items()}
+        return node_totals, terms, frozen_members
+
+    def received_power_by_node_w(
+        self,
+        slot: EnvironmentSlot,
+        assignments: Mapping[str, str],
+        channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
+    ) -> Mapping[str, float]:
+        """对分配至同一边缘接收端的车辆求和P_v h_v,m。"""
+
+        totals, _, _ = self._received_power_terms(slot, assignments, channel_gains)
+        return MappingProxyType(totals)
+
+    def received_link_power_w(self, vehicle_id, node_id, channel_gains):
+        """从已验证的当前时隙增益表取得P_v h_v,m。"""
+        gain = self._raise_for_gain(channel_gains[(vehicle_id, node_id)])
+        return self._resolve_parameter('vehicle_transmit_power_w', vehicle_id) * gain
+
+    def interference_by_link_w(
+        self,
+        slot: EnvironmentSlot,
+        assignments: Mapping[str, str],
+        channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
+    ) -> Mapping[LinkKey, float]:
+        """式(29)，干扰车辆仅按其选定接收端分组。"""
+
+        _, terms, members = self._received_power_terms(slot, assignments, channel_gains)
+        interference: dict[LinkKey, float] = {}
+        for node_id, vehicle_ids in members.items():
+            for vehicle_id in vehicle_ids:
+                interference[(vehicle_id, node_id)] = math.fsum(
+                    terms[(other_id, node_id)]
+                    for other_id in vehicle_ids
+                    if other_id != vehicle_id
+                )
+        return MappingProxyType(interference)
+
+    def _task_map(self, slot: EnvironmentSlot) -> dict[str, Task]:
+        tasks: dict[str, Task] = {}
+        for task in slot.tasks:
+            if task.slot != slot.slot:
+                raise InvalidAssignmentError(
+                    f"Task {task.task_id} has slot {task.slot}, expected {slot.slot}"
+                )
+            if task.vehicle_id not in slot.active_vehicle_ids:
+                raise InvalidAssignmentError(
+                    f"Task {task.task_id} belongs to a vehicle outside the current active set"
+                )
+            if task.vehicle_id in tasks:
+                raise InvalidAssignmentError(
+                    f"More than one current task exists for vehicle {task.vehicle_id}"
+                )
+            tasks[str(task.vehicle_id)] = task
+        if set(tasks) != set(slot.active_vehicle_ids):
+            raise InvalidAssignmentError(
+                "Communication evaluation requires exactly one current task for each active vehicle"
+            )
+        return tasks
+
+    def cloud_upload_delay(self, slot: EnvironmentSlot, task: Task) -> LinkRateResult:
+        """式(31)，使用CloudState.R_c，不计入边缘干扰。"""
+
+        if task.slot != slot.slot or task.vehicle_id not in slot.active_vehicle_ids:
+            raise InvalidAssignmentError("Cloud upload task is not part of the current slot")
+        if not any(candidate.task_id == task.task_id for candidate in slot.tasks):
+            raise InvalidAssignmentError(f"Unknown task ID {task.task_id!r} for slot {slot.slot}")
+        rate = slot.cloud.upload_rate_bit_per_s
+        if rate is None:
+            raise MissingCommunicationParametersError(("R_c (CloudState.upload_rate_bit_per_s)",))
+        rate = _positive_number(rate, "CloudState.upload_rate_bit_per_s")
+        delay = float(task.data_bits) / rate
+        if not math.isfinite(delay) or delay < 0.0:
+            raise LinkCalculationError("Equation (31) produced an invalid cloud upload delay")
+        return LinkRateResult(
+            slot=slot.slot,
+            vehicle_id=str(task.vehicle_id),
+            node_id=slot.cloud.node_id,
+            distance_m=None,
+            channel_gain=None,
+            interference_w=None,
+            sinr=None,
+            rate_bps=rate,
+            upload_delay_s=delay,
+            status="computed_cloud",
+            link_type="cloud_fixed_effective_upload",
+            data_bits=task.data_bits,
+        )
+
+    def evaluate_assignment(
+        self,
+        slot: EnvironmentSlot,
+        assignments: Mapping[str, str],
+        channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
+    ) -> Mapping[str, LinkRateResult]:
+        """为给定完整候选分配计算上传速率与时延。
+        
+        本方法不选择执行节点。外部增益表仅能在同一时隙复用；每次调用均按当前候选重建干扰。
+        """
+
+        normalised = self._normalise_assignment(slot, assignments)
+        tasks = self._task_map(slot)
+        table = self._gain_table(slot, normalised, channel_gains)
+        # 与公共查询复用式（29）的排除自身稳定求和。
+        interference_by_link = self.interference_by_link_w(
+            slot, normalised, table
+        )
+        result: dict[str, LinkRateResult] = {}
+        for vehicle_id, node_id in normalised.items():
+            task = tasks[vehicle_id]
+            if node_id == slot.cloud.node_id:
+                result[vehicle_id] = self.cloud_upload_delay(slot, task)
+                continue
+            link = (vehicle_id, node_id)
+            gain_result = table[link]
+            gain = self._raise_for_gain(gain_result)
+            transmit_power = self._resolve_parameter(
+                "vehicle_transmit_power_w", vehicle_id
+            )
+            bandwidth = self._resolve_parameter("edge_bandwidth_hz", link)
+            noise = self._resolve_parameter("noise_power_w", link)
+            interference = interference_by_link[link]
+            signal = transmit_power * gain
+            sinr = signal / (noise + interference)
+            rate = bandwidth * (math.log1p(sinr) / math.log(2.0))
+            if not math.isfinite(sinr) or sinr < 0.0:
+                raise LinkCalculationError(
+                    f"Invalid SINR for {vehicle_id}->{node_id}: {sinr}"
+                )
+            if not math.isfinite(rate) or rate <= 0.0:
+                raise LinkCalculationError(
+                    f"Invalid upload rate for {vehicle_id}->{node_id}: {rate}"
+                )
+            delay = float(task.data_bits) / rate
+            if not math.isfinite(delay) or delay < 0.0:
+                raise LinkCalculationError(
+                    f"Invalid upload delay for {vehicle_id}->{node_id}: {delay}"
+                )
+            result[vehicle_id] = LinkRateResult(
+                slot=slot.slot,
+                vehicle_id=vehicle_id,
+                node_id=node_id,
+                distance_m=gain_result.distance_m,
+                channel_gain=gain,
+                interference_w=interference,
+                sinr=sinr,
+                rate_bps=rate,
+                upload_delay_s=delay,
+                status="computed_edge",
+                los_probability=gain_result.los_probability,
+                nlos_probability=gain_result.nlos_probability,
+                link_type="vehicle_to_rsu" if isinstance(self._edge_node(slot, node_id), RSUState)
+                else "vehicle_to_uav",
+                transmit_power_w=transmit_power,
+                signal_power_w=signal,
+                noise_power_w=noise,
+                bandwidth_hz=bandwidth,
+                data_bits=task.data_bits,
+            )
+        return MappingProxyType(result)
+
+    def evaluate_edge_node(self, slot, node_id, tasks, channel_gains):
+        """复用已有计算核心，重新评价同一边缘接收端的全部成员。
+        
+        这是当前时隙的计算视图，不产生新仿真时隙；支持式(106)，不评价无关接收端。
+        """
+        node = self._edge_node(slot, node_id)
+        tasks = tuple(tasks)
+        view = replace(
+            slot, tasks=tasks,
+            active_vehicle_ids=tuple(str(task.vehicle_id) for task in tasks),
+            rsus=(node,) if isinstance(node, RSUState) else (),
+            uavs=(node,) if isinstance(node, UAVState) else (),
+        )
+        return self.evaluate_assignment(
+            view, {str(task.vehicle_id): node_id for task in tasks}, channel_gains
+        )
