@@ -312,6 +312,7 @@ class CachePPOTrainer:
         for epoch in range(self.parameters.epochs):
             replayed = [replay_episode(self.networks, e, self.sizes, self.capacities) for e in episodes]
             actor_losses = {}
+            actor_gradient_norms = {}
             for node in self.networks.node_ids:
                 terms = []
                 for logs, episode_targets, old in zip(replayed, targets, old_logs):
@@ -324,8 +325,9 @@ class CachePPOTrainer:
                 optimizer = self.actor_optimizers[node]
                 optimizer.zero_grad()
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(self.networks.actors[node].parameters(),
-                                               self.parameters.gradient_clip_norm)
+                norm = float(torch.nn.utils.clip_grad_norm_(self.networks.actors[node].parameters(),
+                                                           self.parameters.gradient_clip_norm))
+                actor_gradient_norms[node] = norm if math.isfinite(norm) else None
                 optimizer.step()
                 actor_losses[node] = float(loss.detach())
             errors = []
@@ -336,8 +338,10 @@ class CachePPOTrainer:
             critic_loss = torch.stack(errors).sum() / (2 * count)
             self.critic_optimizer.zero_grad()
             critic_loss.backward()
-            torch.nn.utils.clip_grad_norm_(self.networks.critic.parameters(),
-                                           self.parameters.gradient_clip_norm)
+            critic_norm = float(torch.nn.utils.clip_grad_norm_(self.networks.critic.parameters(),
+                                                              self.parameters.gradient_clip_norm))
             self.critic_optimizer.step()
-            summaries.append({'actor_losses': actor_losses, 'critic_loss': float(critic_loss.detach())})
+            summaries.append({'actor_losses': actor_losses, 'critic_loss': float(critic_loss.detach()),
+                              'actor_gradient_norms': actor_gradient_norms,
+                              'critic_gradient_norm': critic_norm if math.isfinite(critic_norm) else None})
         return {'skipped': False, 'event_count': count, 'epochs': summaries}

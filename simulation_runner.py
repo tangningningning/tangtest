@@ -385,6 +385,11 @@ def run_complete_episode(components, log, episode_id):
             'mean_actual_hit_rate': math.fsum(r['actual_hit_rate'] for r in rows)/len(rows),
             'mean_normalized_delay': math.fsum(r['normalized_mean_delay'] for r in rows)/len(rows),
             'mean_completion_delay_s': math.fsum(r['mean_completion_delay_s'] for r in rows)/len(rows),
+            'mean_task_weighted_completion_delay_s': math.fsum(
+                delay['completion_delay_s'] for r in rows for delay in r['task_results'].values()
+            ) / sum(r['task_count'] for r in rows),
+            'mean_cache_update_cost': math.fsum(r['cache_update_cost'] for r in rows)/len(rows),
+            'mean_uav_movement_cost': math.fsum(r['previous_actual_movement_cost'] for r in rows)/len(rows),
             'cache_events': sum(r['cache_event'] for r in rows),
             'cache_configuration_changes': sum(bool(r['cache_changed_nodes']) for r in rows),
             'uav_events': sum(r['uav_event'] for r in rows),
@@ -709,7 +714,8 @@ def publish_selected_policy(system, directory, candidate):
     return final/path.name
 
 
-def train_complete_batches(system, log, identity, *, max_train_batches=None, resume_train_checkpoint=None):
+def train_complete_batches(system, log, identity, *, max_train_batches=None, resume_train_checkpoint=None,
+                           on_committed_boundary=None):
     """仅在完整采集、PPO 和应做的模型选择全部结算后提交批次。"""
     p = system.settings
     size, jobs, schedule = identity['batch_size'], p['jobs'], p['training_schedule']
@@ -728,6 +734,8 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
     log.write('training_boundaries', {'completed_episodes': starting_episode, 'ppo_updates': progress.ppo_updates,
                                      'stage': progress.stage, 'resumed_from': resume_train_checkpoint,
                                      'policy_fingerprint': system.networks.fingerprint()})
+    if starting_episode and on_committed_boundary is not None:
+        on_committed_boundary()
 
     if progress.stage == 'between_batches':
         end = len(jobs) if max_train_batches is None else min(len(jobs), starting_episode + size*max_train_batches)
@@ -768,6 +776,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                 log.write('model_selection', {'training_episodes': completed,
                     'evaluation_episodes': schedule.evaluation_episodes, 'elapsed_seconds': perf_counter()-started,
                     'mean_utility_per_slot': score, 'improved': improved,
+                    'policy_trained': progress.trained,
                     'early_stopped': progress.stale_evaluations >= schedule.early_stopping_patience,
                     'policy_fingerprint': system.networks.fingerprint()})
             progress.completed_episodes = completed
@@ -779,6 +788,8 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
             log.write('training_boundaries', {'completed_episodes': completed, 'ppo_updates': progress.ppo_updates,
                 'stage': progress.stage, 'selection_count': progress.selection_count,
                 'policy_fingerprint': system.networks.fingerprint()})
+            if on_committed_boundary is not None:
+                on_committed_boundary()
             if progress.stage != 'between_batches':
                 break
 
@@ -793,12 +804,15 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
             'training_checkpoint': checkpoint_path, 'formal_policy': formal_policy}
 
 
-def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False):
+def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
+                   auto_plot=True):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
     system = IntegratedSystem(validation, joint_trial=joint_trial)
     p = system.settings
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     snapshot = configuration_snapshot(system)
+    if resume_train_checkpoint is not None:
+        resume_train_checkpoint = Path(resume_train_checkpoint).resolve()
     snapshot['resume_training_checkpoint'] = resume_train_checkpoint
     jobs = p['jobs'][:1] if joint_trial else p['jobs']
     if joint_trial:
@@ -810,11 +824,19 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     log = ExperimentLog(p['output_directory']/run_id, snapshot)
     outcomes = []
     status = 'interrupted'
+    plotter = None
     try:
         if system.mode == 'train':
+            if auto_plot:
+                try:
+                    from plot_training_results import TrainingPlotUpdates
+                    plotter = TrainingPlotUpdates(log.directory)
+                except Exception as error:
+                    _plot_warning(log, f'Could not initialize training plotting: {error}')
             identity = training_identity(p, snapshot['source_files'])
             summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
-                                             resume_train_checkpoint=resume_train_checkpoint)
+                                             resume_train_checkpoint=resume_train_checkpoint,
+                                             on_committed_boundary=plotter.request if plotter else None)
             summary.update(mode=system.mode, output_directory=str(log.directory))
         else:
             batch = FrozenCollectionBatch(system.networks)
@@ -847,8 +869,25 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
         return {'status': 'interrupted', 'output_directory': str(log.directory), 'reason': str(error),
                 'training_checkpoint': checkpoint if checkpoint.is_file() else resume_train_checkpoint}
     finally:
+        if plotter is not None:
+            try:
+                for message in plotter.finish():
+                    _plot_warning(log, message)
+            except Exception as error:
+                _plot_warning(log, f'Could not finish training plotting: {error}')
         log.close()
         log.write_manifest(status)
+
+
+def _plot_warning(log, message):
+    try:
+        print(message, file=sys.stderr)
+    except OSError:
+        pass
+    try:
+        log.write('plot_warnings', {'message': message})
+    except OSError:
+        pass
 
 
 def main(argv=None):
@@ -863,9 +902,12 @@ def main(argv=None):
     parser.add_argument('--static-initial-cache', action='store_true')
     parser.add_argument('--max-train-batches', type=int)
     parser.add_argument('--resume-train-checkpoint', type=Path)
+    parser.add_argument('--no-auto-plot', action='store_true', help='Disable automatic MAPPO training figures')
     args = parser.parse_args(argv)
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
+    if args.mode != 'train' and args.no_auto_plot:
+        parser.error('--no-auto-plot requires train mode')
     if args.max_train_batches is not None and args.max_train_batches < 1:
         parser.error('--max-train-batches must be positive')
     if args.mode == 'ga-snapshot' and args.snapshot_slot is None:
@@ -888,7 +930,8 @@ def main(argv=None):
         print(json.dumps(json_value(result), ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if result['result'].evaluation is not None else 1
     result = execute_system(validation, max_train_batches=args.max_train_batches,
-                            resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial')
+                            resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial',
+                            auto_plot=not args.no_auto_plot)
     print(json.dumps(json_value(result), ensure_ascii=False, indent=2))
     return 0 if result['status'] in ('completed', 'paused') else 1
 
