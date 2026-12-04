@@ -3,6 +3,7 @@ from dataclasses import dataclass,replace
 from types import MappingProxyType
 import hashlib
 import math
+from time import perf_counter
 
 from task_generation import TaskGenerator,TASK_TYPES,ZIPF_PROBABILITIES,task_parameters
 from simulation_environment import VehicleState,calculate_vehicle_reachability
@@ -109,6 +110,7 @@ class ForwardEvaluator:
         self.slot,self.demand,self.motion,self.total_slots=slot,demand,motion,total_slots
         self.parameters,self.previous_labels,self.old_targets=parameters,dict(previous_labels or {}),old_targets
         self.cache={};self.ga_calls=0;self.tasks={}
+        self.ga_seconds=0.
 
     def prepare(self):
         p=self.parameters;issues=[]
@@ -220,7 +222,11 @@ class ForwardEvaluator:
                     })
                 if not snapshot.ready_for_solve:
                     raise EvaluationUnavailable(snapshot.readiness_issues)
-                result=solve_task_offloading_ga(snapshot)
+                started=perf_counter()
+                try:
+                    result=solve_task_offloading_ga(snapshot)
+                finally:
+                    self.ga_seconds+=perf_counter()-started
                 self.ga_calls+=1
                 try:
                     normalized_delay = normalized_fitness_for_system(result)
@@ -244,6 +250,7 @@ class TargetSelection:
     predicted_utility: float | None
     ga_calls: int
     evaluated_joint_targets: int
+    ga_seconds: float = 0.
 
 
 class UAVTargetOptimizer:
@@ -285,7 +292,8 @@ class UAVTargetOptimizer:
                         if trial_score>best_score:best_target,best_score=trial,trial_score
                 if best_target is None:break
                 current,score=best_target,best_score
-            return TargetSelection(current,'coordinated_target_selected',score,evaluator.ga_calls,len(evaluator.cache))
+            return TargetSelection(current,'coordinated_target_selected',score,evaluator.ga_calls,len(evaluator.cache),
+                                   evaluator.ga_seconds)
         except EvaluationUnavailable as error:
             # 链路奇异或就绪状态变化不能转成惩罚适应度。
-            return TargetSelection(dict(old_targets) if old_targets is not None and feasible(old_targets) else dict(positions),str(error),None,evaluator.ga_calls,len(evaluator.cache))
+            return TargetSelection(dict(old_targets) if old_targets is not None and feasible(old_targets) else dict(positions),str(error),None,evaluator.ga_calls,len(evaluator.cache),evaluator.ga_seconds)

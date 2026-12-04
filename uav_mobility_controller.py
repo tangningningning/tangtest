@@ -1,6 +1,7 @@
 """模型2式(7)—(13)、(43)—(44)、(116)—(117)、(128)：目标跟踪。"""
 from dataclasses import dataclass
 import math
+from time import perf_counter
 
 
 class MotionUnavailable(ValueError):
@@ -103,6 +104,8 @@ class MotionDecision:
     forecast_status: str
     current_positions: dict
     interval_displacements: dict
+    lookahead_ga_calls: int = 0
+    lookahead_ga_seconds: float = 0.
 
 
 class UAVMobilityController:
@@ -141,6 +144,7 @@ class UAVMobilityController:
         triggered=slot.slot>1 and load_imbalance(previous_actual_loads,[n.node_id for n in (*slot.rsus,*slot.uavs)])>self.threshold
         forecast_status='not_requested';status='target_held'
         horizon=min(8,self.total_slots-slot.slot)
+        lookahead_ga_calls,lookahead_ga_seconds=0,0.
         if slot.slot==1 or triggered:
             from informer_predictor import PredictionUnavailable
             try:
@@ -150,13 +154,15 @@ class UAVMobilityController:
                 forecast=None;forecast_status=str(error)
             result=optimizer.select(slot,forecast,self.targets)
             targets,status=result.targets,result.status
+            lookahead_ga_calls,lookahead_ga_seconds=result.ga_calls,result.ga_seconds
         else:targets=self.targets
         feasible,reason,path,vel=joint_trajectory(positions,targets,self.total_slots,slot.slot,self.parameters,self.targets,horizon)
         if not feasible:raise MotionUnavailable(reason)
         self.targets=dict(targets);self.previous_velocities=dict(vel[0]);self.expected_positions=dict(path[1]);self.last_slot=slot.slot
         return MotionDecision(slot.slot,dict(targets),dict(vel[0]),dict(path[1]),previous_cost,
             {n:math.dist(positions[n],targets[n]) for n in positions},status,triggered,forecast_status,
-            dict(positions),{n:tuple(path[1][n][i]-positions[n][i] for i in (0,1)) for n in positions})
+            dict(positions),{n:tuple(path[1][n][i]-positions[n][i] for i in (0,1)) for n in positions},
+            lookahead_ga_calls,lookahead_ga_seconds)
 
 
 def run_joint_slot(environment,cache_runner,controller,predictor,target_optimizer,
@@ -197,22 +203,29 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
         raise MotionUnavailable('Controller, lookahead and environment observation horizons must agree')
     if target_optimizer.motion != controller.parameters or cache_runner.environment is not environment:
         raise MotionUnavailable('Joint components must share the actual environment and motion parameters')
+    started=perf_counter()
     raw=environment.step()
+    timings={'environment':perf_counter()-started}
     def emit(phase, **payload):
         if observer is not None:
             observer(phase, payload)
     emit('environment', snapshot=raw)
+    started=perf_counter()
     validate_current_tasks(raw)
     previous_velocity={u.node_id:controller.previous_velocities.get(u.node_id,(0.,0.)) for u in raw.uavs}
     effective,cache_triggered,cache_cost=cache_runner.begin_slot(raw,previous_velocity)
+    timings['cache']=perf_counter()-started
     emit('cache', snapshot=effective, triggered=cache_triggered, cost=cache_cost,
          previous_velocities=previous_velocity, previous_loads=dict(cache_runner.loads))
     target_optimizer.previous_labels = dict(previous_labels or {})
+    started=perf_counter()
     decision = controller.decide(effective, cache_runner.loads, predictor, target_optimizer)
+    timings['uav_control']=perf_counter()-started
     emit('motion', decision=decision)
     current_positions = {u.node_id: u.position_xy_m for u in effective.uavs}
     if decision.slot != effective.slot or decision.current_positions != current_positions:
         raise MotionUnavailable('UAV control decision does not match the current actual position')
+    started=perf_counter()
     identity = ga_snapshot_identity(effective, ga_identity_context) if ga_identity_context is not None else None
     snapshot = build_solve_snapshot(
         effective, communication_model, mode='dynamic_joint', reference_policy=reference_policy,
@@ -229,10 +242,13 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     if not snapshot.ready_for_solve:
         emit('snapshot_diagnostic', snapshot=snapshot)
         raise EvaluationUnavailable(snapshot.readiness_issues)
+    timings['actual_snapshot']=perf_counter()-started
     emit('input_ready', snapshot=snapshot)
     binding = {'slot': snapshot.environment.slot, 'snapshot_content_hash': snapshot.snapshot_content_hash}
     emit('ga_started', **binding)
+    started=perf_counter()
     actual = solve_task_offloading_ga(snapshot)
+    timings['actual_ga_kkt']=perf_counter()-started
     if actual.snapshot_content_hash != snapshot.snapshot_content_hash:
         raise EvaluationUnavailable(('GA result does not match the supplied snapshot',))
     try:
@@ -244,5 +260,5 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     utility=cache_runner.finish_slot(normalized_actual_delay,decision.previous_interval_cost,loads)
     emit('slot_settled', utility=utility, **binding)
     if decision.velocities is not None:environment.commit_uav_motion(effective,decision.next_positions)
-    emit('committed', terminal=decision.velocities is None)
+    emit('committed', terminal=decision.velocities is None, seconds_by_stage=timings)
     return effective,decision,actual,utility

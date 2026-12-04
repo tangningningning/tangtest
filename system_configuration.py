@@ -644,9 +644,11 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
         if mode == 'train' and schedule is not None:
             if len(jobs) > schedule.max_episodes:
                 issues.append('train episode list exceeds the configured training budget')
-            if (type(batch_size) is int and batch_size > 0 and len(jobs) % batch_size
-                    and (episode_plan is not None or len(jobs) != schedule.max_episodes)):
-                issues.append('train episode list must consist of complete batches unless using the final budget remainder')
+            if type(batch_size) is int and batch_size > 0:
+                if len(jobs) % batch_size:
+                    issues.append('train episode list must consist of complete checkpointable batches')
+                if schedule.evaluation_interval_episodes % batch_size:
+                    issues.append('Model selection must align with a complete training batch boundary')
             if episode_plan is not None and jobs:
                 earliest = (schedule.early_stopping_patience+1)*schedule.evaluation_interval_episodes
                 if earliest >= len(jobs):

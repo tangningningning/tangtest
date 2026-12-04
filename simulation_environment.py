@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import deque
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import csv
 import json
 import math
@@ -260,6 +262,35 @@ class EnvironmentSlot:
     uav_position_version_slot: int = 0
 
 
+def _csv_file_identity(path):
+    info = path.stat()
+    return path, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
+
+
+@lru_cache(maxsize=4)
+def _csv_time_offsets(identity):
+    """只保存每个有记录时间的首行偏移，按文件身份在进程内复用。"""
+    path = identity[0]
+    times, offsets = [], []
+    with path.open("rb") as stream:
+        header = next(csv.reader([stream.readline().decode("utf-8-sig")]))
+        time_column = header.index("time")
+        records = csv.reader((line.decode("utf-8") for line in stream), strict=True)
+        offset = stream.tell()
+        for record in records:
+            if record:
+                time_s = A1TrajectoryReplay._parse_integer(record[time_column], "csv.time")
+                if not times or time_s > times[-1]:
+                    times.append(time_s)
+                    offsets.append(offset)
+                elif time_s < times[-1]:
+                    raise TrajectoryDataError(f"A1 CSV timestamps are out of order: {path}")
+            offset = stream.tell()
+    if _csv_file_identity(path) != identity:
+        raise TrajectoryDataError(f"A1 CSV changed while building its time index: {path}")
+    return tuple(times), (*offsets, offset)
+
+
 class A1TrajectoryReplay:
     """逐次读取当前A1观察槽，不暴露未来轨迹行。"""
 
@@ -299,6 +330,7 @@ class A1TrajectoryReplay:
         self.step_length_s = float(step_length_s)
         self.num_slots = observation_timestamp_count
         self._next_slot = 1
+        self._paths = (trajectory_path.resolve(), vehicle_count_path.resolve())
         if not trajectory_path.is_file():
             raise FileNotFoundError(f"A1 trajectory file not found: {trajectory_path}")
         if not vehicle_count_path.is_file():
@@ -331,6 +363,22 @@ class A1TrajectoryReplay:
         except Exception:
             self.close()
             raise
+
+    def seek_slot(self, slot):
+        """将新窗口定位至指定源槽，随后仍按原读取器校验车辆记录。"""
+        if self._next_slot != 1 or not 1 <= slot <= self.num_slots:
+            raise TrajectoryDataError("Only a fresh A1 replay can seek to a declared slot")
+        if slot == 1:
+            return
+        time_s = self.start_time_s + (slot - 1) * int(self.step_length_s)
+        def position_reader(stream, reader, path):
+            times, offsets = _csv_time_offsets(_csv_file_identity(path))
+            stream.seek(offsets[bisect_left(times, time_s)])
+            return csv.DictReader(stream, fieldnames=reader.fieldnames)
+
+        self._trajectory_reader = position_reader(self._trajectory_stream, self._trajectory_reader, self._paths[0])
+        self._count_reader = position_reader(self._count_stream, self._count_reader, self._paths[1])
+        self._next_slot = slot
 
     @staticmethod
     def _parse_integer(value: object, field: str) -> int:
@@ -428,9 +476,9 @@ class A1TrajectoryReplay:
 
 
 class ObservationWindowReplay:
-    """将预先声明的源时间窗口作为完整回合，只跳过窗口前的历史行。"""
+    """回放声明的回合窗口，历史前缀只提供位置观测。"""
 
-    def __init__(self, source, start_time_s, end_time_s):
+    def __init__(self, source, start_time_s, end_time_s, *, history_split_start_time_s=None):
         step = source.step_length_s
         if (isinstance(start_time_s, bool) or isinstance(end_time_s, bool)
             or not isinstance(start_time_s, int) or not isinstance(end_time_s, int)
@@ -442,15 +490,28 @@ class ObservationWindowReplay:
         self.step_length_s = step
         self.num_slots = int((end_time_s-start_time_s)/step)+1
         self._first = int((start_time_s-source.start_time_s)/step)+1
-        self._next_source_slot = 1
+        self._next_source_slot = self._first
+        if history_split_start_time_s is not None:
+            if (type(history_split_start_time_s) is not int
+                or not source.start_time_s <= history_split_start_time_s <= start_time_s
+                or (history_split_start_time_s-source.start_time_s) % step):
+                raise EnvironmentConfigurationError("Invalid split boundary for observation history")
+            available = int((start_time_s-history_split_start_time_s)/step)
+            self._next_source_slot -= min(available, HISTORY_WINDOW_SAMPLES-1)
         self._next_slot = 1
+        self.history_slots = self._first - self._next_source_slot
+        self.source.seek_slot(self._next_source_slot)
+
+    def read_history(self):
+        while self._next_source_slot < self._first:
+            slot = 1 + self._next_source_slot - self._first
+            time_s, states = self.source.read_slot(self._next_source_slot)
+            self._next_source_slot += 1
+            yield slot, time_s, states
 
     def read_slot(self, slot):
-        if slot != self._next_slot or slot > self.num_slots:
+        if slot != self._next_slot or slot > self.num_slots or self._next_source_slot < self._first:
             raise TrajectoryDataError('Declared observation windows must be read sequentially')
-        while self._next_source_slot < self._first:
-            self.source.read_slot(self._next_source_slot)
-            self._next_source_slot += 1
         time_s, states = self.source.read_slot(self._next_source_slot)
         self._next_source_slot += 1
         self._next_slot += 1
@@ -470,6 +531,12 @@ class VehicleManager:
         self._previous_ids: set[str] = set()
         self._history: dict[str, Deque[PositionSample]] = {}
 
+    def seed_history(self, observations):
+        """只预置轨迹历史，首正式槽仍按本回合报告车辆进入。"""
+        for slot, time_s, states in observations:
+            self.update(slot, float(time_s), states)
+        self._previous_ids.clear()
+
     def update(
         self, slot: int, time_s: float, states: Iterable[VehicleState]
     ) -> tuple[
@@ -487,7 +554,7 @@ class VehicleManager:
         current_ids = set(current)
         entered = tuple(sorted(current_ids - self._previous_ids))
         departed = tuple(sorted(self._previous_ids - current_ids))
-        for vehicle_id in departed:
+        for vehicle_id in self._history.keys() - current_ids:
             self._history.pop(vehicle_id, None)
         for vehicle_id in sorted(current_ids):
             history = self._history.setdefault(vehicle_id, deque(maxlen=self.history_limit))
@@ -704,6 +771,9 @@ class Model2Environment:
         self._task_generator = task_generator
         self._frozen_task_source = frozen_task_source
         self._vehicle_manager = VehicleManager()
+        self.preloaded_history_slots = reader.history_slots if isinstance(reader, ObservationWindowReplay) else 0
+        if self.preloaded_history_slots:
+            self._vehicle_manager.seed_history(reader.read_history())
         self.rsus = tuple(rsus)
         self.uavs = tuple(uavs)
         self.edge_nodes: tuple[EdgeNodeState, ...] = (*self.rsus, *self.uavs)
@@ -740,6 +810,7 @@ class Model2Environment:
         node_parameter_overrides: Mapping[str, Mapping[str, object]] | None = None,
         cloud_parameters: Mapping[str, object] | None = None,
         observation_window_time_s: tuple[int, int] | None = None,
+        history_split_start_time_s: int | None = None,
         topology=None,
         popularity_window_slots: int | None = None,
         rsu_request_association_strategy: str = VERIFIED_ASSOCIATION_ONLY,
@@ -800,7 +871,10 @@ class Model2Environment:
             task_generator = (TaskGenerator.from_project_config(root, scenario=scenario_name, seed=seed)
                               if frozen_task_source is None else None)
             if observation_window_time_s is not None:
-                reader = ObservationWindowReplay(reader, *observation_window_time_s)
+                reader = ObservationWindowReplay(reader, *observation_window_time_s,
+                                                 history_split_start_time_s=history_split_start_time_s)
+            elif history_split_start_time_s is not None:
+                raise EnvironmentConfigurationError("Preloading history requires a declared observation window")
             formal_ready = metadata.get("formal_10h_ready_in_source_config")
             if formal_ready is False:
                 status = "development_candidate (formal_10h_ready_in_source_config=false)"
