@@ -547,7 +547,7 @@ def prepare_cache_statistics(inputs):
     if any(u.fixed_altitude_m is None or u.max_3d_communication_distance_m is None for u in topology.uavs):
         raise ConfigurationError('MAPPO statistics require actual UAV altitude and three-dimensional communication range')
     splits = {s['id']: s for s in selected_splits(inputs, 'feature_statistics_training_split_ids', 'train')}
-    windows = cache_statistics_windows(docs['system'], splits)
+    windows = cache_statistics_windows(docs['system'], splits, protocol)
 
     def read_slots():
         for _, start, end, seed in windows:

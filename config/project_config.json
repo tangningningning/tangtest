@@ -485,8 +485,8 @@
       "dataset_id": "A1_10h_development_candidate_82002f2542ad",
       "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
       "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
-      "feature_statistics_id": null,
-      "feature_statistics_frozen": null,
+      "feature_statistics_id": "d5aae1578122c0e7d05cdabdf07ad8654ab6dc747741e998d0e9e01778f69dd5",
+      "feature_statistics_frozen": true,
       "feature_statistics_training_split_ids": [
         "train_6h"
       ],
@@ -507,7 +507,8 @@
         "evaluate": null,
         "selection": null
       },
-      "output_directory": "results/model2/A1_10h"
+      "output_directory": "results/model2/A1_10h",
+      "episode_plan_path": "results/model2/A1_10h/mappo_preparation/episode_plan.json"
     },
     "reference_calibration": {
       "task_seed": 2026120301,
@@ -548,14 +549,23 @@
     },
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
-    "training_feature_statistics_path": null,
-    "training_feature_collection": null,
+    "training_feature_statistics_path": "results/model2/A1_10h/mappo_preparation/training_feature_statistics.json",
+    "training_feature_collection": {
+      "geometry": "fixed_initial_topology",
+      "approval_reference": "本阶段授权离线准备节点训练统计，使用 train_6h 全窗和冻结初始几何",
+      "windows": [
+        {
+          "split_id": "train_6h",
+          "task_seed": 3403151411569678705
+        }
+      ]
+    },
     "torch_random_seed": 20261204,
     "complete_episodes_per_batch": 8,
     "training_semantics": "event_gae_no_discount_v1",
     "training_schedule": {
       "max_episodes": 500,
-      "evaluation_interval_episodes": 10,
+      "evaluation_interval_episodes": 8,
       "evaluation_episodes": 20,
       "early_stopping_patience": 50
     }

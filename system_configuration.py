@@ -99,7 +99,7 @@ def load_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, *, include_cach
     return root, documents, {'project': path, 'ga_candidate_source': source}
 
 
-def load_policy(networks, path, statistics_id, splits, dataset_id):
+def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_formal=False):
     """严格核对策略制品的节点、网络、统计来源和训练样本标识。"""
     checkpoint = torch.load(path, map_location='cpu', weights_only=True)
     meta = checkpoint.get('metadata', {})
@@ -116,6 +116,15 @@ def load_policy(networks, path, statistics_id, splits, dataset_id):
     training = meta.get('training_split_ids')
     if not training or any(i not in splits or splits[i]['role'] != 'train' for i in training):
         raise ConfigurationError('Policy training split provenance is missing or incompatible')
+    if require_formal:
+        if meta.get('artifact_scope') != 'formal_selected':
+            raise ConfigurationError('Formal execution requires a policy published after training and selection')
+        sidecar = json.loads(path.with_name('metadata.json').read_text(encoding='utf-8-sig'))
+        if (sidecar.get('checkpoint_sha256') != file_hash(path) or sidecar.get('metadata') != meta):
+            raise ConfigurationError('Formal policy and its metadata sidecar do not match')
+        selection = meta.get('selection', {}).get('split_ids')
+        if not selection or any(i not in splits or splits[i]['role'] != 'development' for i in selection):
+            raise ConfigurationError('Formal policy must be selected with development episodes only')
     networks.load_state_dict(checkpoint['state_dict'], strict=True)
     if meta.get('policy_fingerprint') != networks.fingerprint():
         raise ConfigurationError('Policy fingerprint does not match stored weights')
@@ -167,9 +176,24 @@ def episode_window(job, split):
     return tuple(values)
 
 
-def cache_statistics_windows(system, splits):
-    """从声明的训练回合提取可复核的统计窗口和任务种子。"""
-    jobs = system['execution']['episodes_by_mode'].get('train')
+def load_mappo_episode_plan(path, *, dataset_id, split_manifest_path, master_seed):
+    """读入固定回合、时窗和种子清单，与封存数据划分绑定。"""
+    raw = path.read_bytes()
+    plan = json.loads(raw.decode('utf-8-sig'))
+    if (plan.get('schema_version') != 1 or plan.get('dataset_id') != dataset_id
+            or plan.get('split_manifest_sha256') != file_hash(split_manifest_path)
+            or plan.get('master_seed') != master_seed):
+        raise ConfigurationError('MAPPO episode plan differs from the declared split manifest or training seed')
+    episodes = plan.get('episodes_by_mode')
+    if (not isinstance(episodes, dict) or set(episodes) != {'train', 'selection', 'evaluate'}
+            or any(not isinstance(jobs, list) or not jobs for jobs in episodes.values())):
+        raise ConfigurationError('MAPPO episode plan requires train, selection and evaluate lists')
+    return episodes, hashlib.sha256(raw).hexdigest()
+
+
+def cache_statistics_windows(system, splits, protocol=None):
+    """使用独立声明的训练统计窗口，兼容以训练回合为统计来源的配置。"""
+    jobs = (protocol or {}).get('windows', system['execution']['episodes_by_mode'].get('train'))
     if not isinstance(jobs, list) or not jobs:
         raise ConfigurationError('MAPPO statistics require declared training windows and task seeds')
     windows = []
@@ -518,6 +542,20 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
             ids = data.get(key)
             if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids) or any(i not in splits or splits[i]['role'] != role for i in ids):
                 issues.append(f'system.data.{key}: explicit compatible split IDs required')
+        episode_plan = None
+        if mode in ('train', 'evaluate') and execution.get('episode_plan_path') is not None:
+            try:
+                episode_plan = resolved_path(root, execution['episode_plan_path'])
+                jobs_from_plan, plan_digest = load_mappo_episode_plan(
+                    episode_plan, dataset_id=data.get('dataset_id'), split_manifest_path=manifest_path,
+                    master_seed=seed)
+                inline = execution.get('episodes_by_mode', {})
+                if any(inline.get(key) is not None for key in jobs_from_plan):
+                    raise ConfigurationError('Choose an episode plan or inline MAPPO jobs, not both')
+                execution = dict(execution, episodes_by_mode={**inline, **jobs_from_plan})
+                trajectory_inputs[episode_plan] = plan_digest
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                issues.append(f'execution.episode_plan_path: {error}')
         if not standalone:
             statistics_file = cache.get('training_feature_statistics_path')
             if statistics_file is not None:
@@ -538,7 +576,7 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                         or collection.get('protocol') != protocol):
                         raise ConfigurationError('MAPPO statistics do not match the declared collection protocol')
                     declared_splits = {i: splits[i] for i in data['feature_statistics_training_split_ids']}
-                    windows = cache_statistics_windows(system, declared_splits)
+                    windows = cache_statistics_windows(system, declared_splits, protocol)
                     if (any(split['role'] != 'train' for split in declared_splits.values())
                         or collection.get('split_manifest_sha256') != file_hash(manifest_path)
                         or collection.get('windows') != [list(w) for w in windows]
@@ -607,8 +645,13 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
             if len(jobs) > schedule.max_episodes:
                 issues.append('train episode list exceeds the configured training budget')
             if (type(batch_size) is int and batch_size > 0 and len(jobs) % batch_size
-                    and len(jobs) != schedule.max_episodes):
+                    and (episode_plan is not None or len(jobs) != schedule.max_episodes)):
                 issues.append('train episode list must consist of complete batches unless using the final budget remainder')
+            if episode_plan is not None and jobs:
+                earliest = (schedule.early_stopping_patience+1)*schedule.evaluation_interval_episodes
+                if earliest >= len(jobs):
+                    issues.append('cache.training_schedule: first possible early stop at '
+                                  f'episode {earliest} cannot save any of the {len(jobs)} scheduled episodes')
             if len(jobs) >= schedule.evaluation_interval_episodes:
                 selection = execution.get('episodes_by_mode', {}).get('selection')
                 if not isinstance(selection, list) or len(selection) != schedule.evaluation_episodes:
@@ -630,7 +673,8 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                         issues.append('Duplicate model-selection episode')
         prepared.update(environment_kwargs=kwargs, motion=motion, metadata=metadata,
                         metadata_path=metadata_path, manifest=manifest, manifest_path=manifest_path,
-                        splits=splits, jobs=jobs, selection_jobs=selection_jobs, node_ids=node_ids, uav_ids=uav_ids,
+                        splits=splits, jobs=jobs, selection_jobs=selection_jobs, episode_plan_path=episode_plan,
+                        node_ids=node_ids, uav_ids=uav_ids,
                         trajectory_inputs=trajectory_inputs,
                         sizes=dict(env.cache_service_sizes_bit), capacities={n.node_id: n.cache_capacity_bit for n in env.edge_nodes})
         if experiment is not None and mode in ('ga', 'run'):
@@ -705,6 +749,8 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                 issues.append(f'Informer artifacts: {error}')
     policy_meta = None
     policy_path = None if standalone else system.get('policy', {}).get('checkpoint_path')
+    formal_policy_required = mode in ('run','evaluate') and execution.get('episode_plan_path') is not None
+    policy_metadata_path = None
     if mode in ('run', 'evaluate') or policy_path is not None:
         try:
             policy_path = resolved_path(root, policy_path)
@@ -712,15 +758,21 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                 raise ConfigurationError('Policy checking requires valid network/node/split definitions')
             with torch.random.fork_rng():
                 nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'])
-                policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'], data.get('dataset_id'))
+                policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'],
+                                          data.get('dataset_id'), require_formal=formal_policy_required)
+            if formal_policy_required:
+                policy_metadata_path = policy_path.with_name('metadata.json')
             if mode == 'train' and ppo is not None and policy_meta.get('lambda_gae') != ppo.lambda_gae:
                 raise ConfigurationError('Training checkpoint lambda_gae differs from current configuration')
             selected = {j['split_id'] for j in prepared.get('jobs', []) if isinstance(j, dict) and 'split_id' in j}
             if mode != 'train' and selected & set(policy_meta['training_split_ids']):
                 issues.append('Policy training and execution splits overlap')
+            if mode == 'evaluate' and selected & set(policy_meta.get('selection', {}).get('split_ids', ())):
+                issues.append('Policy model selection and final evaluation splits overlap')
         except Exception as error:
             issues.append(f'system.policy.checkpoint_path: {error}')
     prepared.update(predictor=predictor, policy_path=policy_path, policy_metadata=policy_meta,
+                    formal_policy_required=formal_policy_required,
                     informer_artifact_paths=artifact_paths)
     result.issues = list(dict.fromkeys(issues))
     if not result.issues:
@@ -730,6 +782,8 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                        prepared['metadata_path'], scenario_network, root/'模型2.pdf'}
         if policy_path is not None:
             input_paths.add(policy_path)
+        if policy_metadata_path is not None:
+            input_paths.add(policy_metadata_path)
         try:
             prepared['input_fingerprints'] = {path: file_hash(path) for path in input_paths}
             prepared['input_fingerprints'].update(prepared['trajectory_inputs'])

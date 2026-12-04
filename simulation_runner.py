@@ -99,6 +99,9 @@ class ExperimentLog:
         if path.exists():
             raise FileExistsError(path)
         files = [file for file in self.directory.iterdir() if file.is_file()]
+        formal = self.directory/'mappo_formal'
+        if formal.is_dir():
+            files.extend(formal/name for name in ('cache_policy_best.pt', 'metadata.json'))
         pending = self.directory/'manifest.pending'
         with pending.open('x', encoding='utf-8') as stream:
             json.dump({'schema_version': 1, 'run_id': self.directory.name, 'status': status,
@@ -106,7 +109,8 @@ class ExperimentLog:
                        'canonical_task_order': 'capture order; vehicle_id ascending within snapshot',
                        'canonical_task_encoding': 'UTF-8 compact JSON arrays with LF',
                        'canonical_task_batch_sha256': self.task_digest.hexdigest(),
-                       'files_sha256': {file.name: file_hash(file) for file in sorted(files)}},
+                       'files_sha256': {file.relative_to(self.directory).as_posix(): file_hash(file)
+                                        for file in sorted(files)}},
                       stream, ensure_ascii=False, indent=2, allow_nan=False)
         pending.rename(path)
 
@@ -156,7 +160,8 @@ class IntegratedSystem:
             if p['policy_path'] is not None:
                 load_policy(self.networks, p['policy_path'],
                             p['documents']['system']['data']['feature_statistics_id'], p['splits'],
-                            p['documents']['system']['data']['dataset_id'])
+                            p['documents']['system']['data']['dataset_id'],
+                            require_formal=p['formal_policy_required'])
 
     def new_episode(self, batch, job):
         """加载给定完整数据窗口，首槽仍使用原基准c(0)。"""
@@ -617,7 +622,7 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
             'system_utility': utility}
 
 
-def save_policy(system, directory, batch_id, training_split_ids, trained):
+def save_policy(system, directory, batch_id, training_split_ids, trained, *, selection=None):
     """保存可校验的缓存策略权重；跳过更新不能把随机网络标为已训练。"""
     p = system.settings
     metadata = {'topology_id': p['topology_id'], 'model_family': 'model2_cache_lstm_mappo_gae_v2', 'trained': trained,
@@ -627,8 +632,43 @@ def save_policy(system, directory, batch_id, training_split_ids, trained):
         'feature_statistics_id': p['documents']['system']['data']['feature_statistics_id'],
         'training_split_ids': sorted(training_split_ids),
         'dataset_id': p['documents']['system']['data']['dataset_id'],
+        'artifact_scope': 'selection_candidate' if selection is not None else 'training_checkpoint',
         'policy_fingerprint': system.networks.fingerprint()}
-    torch.save({'metadata': metadata, 'state_dict': system.networks.state_dict()}, Path(directory)/(batch_id+'_cache_policy.pt'))
+    if selection is not None:
+        metadata['selection'] = selection
+    path = Path(directory)/(batch_id+'_cache_policy.pt')
+    torch.save({'metadata': metadata, 'state_dict': system.networks.state_dict()}, path)
+    return path
+
+
+def publish_selected_policy(system, directory, candidate):
+    """训练正常结束后，原子发布已通过开发集选择的真实策略。"""
+    checkpoint = torch.load(candidate, map_location='cpu', weights_only=True)
+    metadata = checkpoint['metadata']
+    if metadata.get('trained') is not True or metadata.get('artifact_scope') != 'selection_candidate':
+        return None
+    p = system.settings
+    metadata['artifact_scope'] = 'formal_selected'
+    metadata['training_configuration_sha256'] = p['input_fingerprints'][p['paths']['project']]
+    plan = p['episode_plan_path']
+    if plan is not None:
+        metadata['episode_plan_sha256'] = p['input_fingerprints'][plan]
+    final = Path(directory)/'mappo_formal'
+    pending = final.with_suffix('.pending')
+    pending.mkdir()
+    path, sidecar = pending/'cache_policy_best.pt', pending/'metadata.json'
+    try:
+        torch.save(checkpoint, path)
+        with sidecar.open('x',encoding='utf-8') as stream:
+            json.dump({'checkpoint_sha256': file_hash(path), 'metadata': metadata}, stream,
+                      ensure_ascii=False, indent=2, allow_nan=False)
+        pending.rename(final)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        sidecar.unlink(missing_ok=True)
+        pending.rmdir()
+        raise
+    return final/path.name
 
 
 def execute_system(validation):
@@ -640,6 +680,7 @@ def execute_system(validation):
     jobs = p['jobs']
     outcomes = []
     status = 'interrupted'
+    formal_policy = None
     try:
         if system.mode == 'train':
             trainer = system.make_trainer()
@@ -648,18 +689,26 @@ def execute_system(validation):
             trained = bool((p['policy_metadata'] or {}).get('trained'))
             used = set((p['policy_metadata'] or {}).get('training_split_ids', []))
             best_score, stale_evaluations = None, 0
+            best_trained_score, best_candidate = None, None
 
             def check_model_selection(completed):
-                nonlocal best_score, stale_evaluations
+                nonlocal best_score, stale_evaluations, best_trained_score, best_candidate
                 if completed % schedule.evaluation_interval_episodes:
                     return False
                 score = evaluate_model_selection(system, log, completed)
                 improved = best_score is None or score > best_score
+                improved_trained = trained and (best_trained_score is None or score > best_trained_score)
                 if improved:
                     best_score, stale_evaluations = score, 0
-                    save_policy(system, log.directory, f'selection-{completed}-best', used, trained)
                 else:
                     stale_evaluations += 1
+                if improved or improved_trained:
+                    candidate = save_policy(system, log.directory, f'selection-{completed}-best', used, trained,
+                        selection={'training_episodes': completed, 'mean_utility_per_slot': score,
+                            'evaluation_episodes': schedule.evaluation_episodes,
+                            'split_ids': sorted({j['split_id'] for j in p['selection_jobs']})})
+                    if improved_trained:
+                        best_trained_score, best_candidate = score, candidate
                 stopped = stale_evaluations >= schedule.early_stopping_patience
                 log.write('model_selection', {'training_episodes': completed,
                     'evaluation_episodes': schedule.evaluation_episodes,
@@ -684,6 +733,8 @@ def execute_system(validation):
                     save_policy(system, log.directory, batch_id, used, trained)
                 if check_model_selection(start+len(collected)):
                     break
+            if best_candidate is not None:
+                formal_policy = publish_selected_policy(system, log.directory, best_candidate)
         else:
             batch = FrozenCollectionBatch(system.networks)
             for index, job in enumerate(jobs):
@@ -703,6 +754,8 @@ def execute_system(validation):
                     return {'status': 'interrupted', 'output_directory': str(log.directory)}
         summary = {'status': 'completed', 'mode': system.mode, 'episode_count': len(outcomes),
                    'output_directory': str(log.directory)}
+        if system.mode == 'train':
+            summary['formal_policy'] = str(formal_policy) if formal_policy is not None else None
         log.write('run', summary)
         status = 'completed'
         return summary
