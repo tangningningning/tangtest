@@ -635,11 +635,11 @@
     },
     "control": {
       "load_imbalance_threshold": 1.9405155555555553,
-      "coordination_rounds": null
+      "coordination_rounds": 2
     },
     "forward_evaluation": {
-      "scenario_count": null,
-      "random_seed": null,
+      "scenario_count": 3,
+      "random_seed": 20261205,
       "reference_time_s": null,
       "task_reference": {
         "mode": "by_service",
