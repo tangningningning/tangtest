@@ -244,6 +244,7 @@ class PPOParameters:
     critic_learning_rate: float
     epochs: int
     lambda_gae: float
+    gradient_clip_norm: float
 
     def __post_init__(self):
         validate_lambda_gae(self.lambda_gae)
@@ -251,8 +252,21 @@ class PPOParameters:
             raise ValueError('PPO epsilon must lie in (0,1)')
         positive(self.actor_learning_rate, 'actor learning rate')
         positive(self.critic_learning_rate, 'critic learning rate')
+        positive(self.gradient_clip_norm, 'gradient clip norm')
         if isinstance(self.epochs, bool) or not isinstance(self.epochs, int) or self.epochs < 1:
             raise ValueError('PPO epochs must be an explicit positive integer')
+
+
+@dataclass(frozen=True)
+class TrainingSchedule:
+    max_episodes: int
+    evaluation_interval_episodes: int
+    evaluation_episodes: int
+    early_stopping_patience: int
+
+    def __post_init__(self):
+        if any(type(value) is not int or value < 1 for value in vars(self).values()):
+            raise ValueError('Training schedule requires explicit positive integer counts')
 
 
 class CachePPOTrainer:
@@ -308,7 +322,11 @@ class CachePPOTrainer:
                             ratio.clamp(1-self.parameters.clip_epsilon, 1+self.parameters.clip_epsilon)*advantage))
                 loss = -torch.stack(terms).sum() / len(episodes)
                 optimizer = self.actor_optimizers[node]
-                optimizer.zero_grad(); loss.backward(); optimizer.step()
+                optimizer.zero_grad()
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(self.networks.actors[node].parameters(),
+                                               self.parameters.gradient_clip_norm)
+                optimizer.step()
                 actor_losses[node] = float(loss.detach())
             errors = []
             for episode, episode_targets in zip(episodes,targets):
@@ -316,6 +334,10 @@ class CachePPOTrainer:
                     value = self.networks.critic(event.global_state)
                     errors.append((value - value.new_tensor(target.value_target)).square())
             critic_loss = torch.stack(errors).sum() / (2 * count)
-            self.critic_optimizer.zero_grad(); critic_loss.backward(); self.critic_optimizer.step()
+            self.critic_optimizer.zero_grad()
+            critic_loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.networks.critic.parameters(),
+                                           self.parameters.gradient_clip_norm)
+            self.critic_optimizer.step()
             summaries.append({'actor_losses': actor_losses, 'critic_loss': float(critic_loss.detach())})
         return {'skipped': False, 'event_count': count, 'epochs': summaries}

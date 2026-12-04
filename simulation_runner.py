@@ -376,7 +376,7 @@ def run_complete_episode(components, log, episode_id):
         env.close()
 
 
-def collect_training_batch(system, jobs, log, batch_id, trainer):
+def collect_training_batch(system, jobs, log, batch_id, trainer, *, after_episode=None):
     """同一旧策略完整采集后才调用原PPO；任一中断使本批不更新。"""
     batch = FrozenCollectionBatch(system.networks)
     outcomes = []
@@ -398,13 +398,36 @@ def collect_training_batch(system, jobs, log, batch_id, trainer):
         outcomes.append(outcome)
         if outcome.status != 'completed':
             return outcomes, None
+        if index + 1 < len(jobs) and after_episode is not None and after_episode(index+1):
+            return outcomes, {'skipped': True, 'early_stopped': True}
     if system.networks.fingerprint() != batch.fingerprint:
         raise ValueError('Policy changed before collection completed')
     if not outcomes or any(o.record is None or not o.record.terminal for o in outcomes):
         raise ValueError('Only nonempty complete-episode batches can reach PPO')
-    metrics = trainer.update([o.record for o in outcomes])
+    batch_size = system.settings['documents']['cache']['complete_episodes_per_batch']
+    metrics = (trainer.update([o.record for o in outcomes]) if len(outcomes) == batch_size
+               else {'skipped': True, 'reason': 'training_budget_remainder'})
     log.write('training', {'batch_id': batch_id, 'episode_ids': [o.episode_id for o in outcomes], 'metrics': metrics})
     return outcomes, metrics
+
+
+def evaluate_model_selection(system, log, training_episodes):
+    """用独立开发回合评价固定策略，隔离评估采样对训练随机状态的影响。"""
+    jobs = system.settings['selection_jobs']
+    schedule = system.settings['training_schedule']
+    if len(jobs) != schedule.evaluation_episodes:
+        raise ConfigurationError('Model selection requires the configured number of development episodes')
+    policy = FrozenCollectionBatch(system.networks)
+    utilities = []
+    with torch.random.fork_rng():
+        for index, job in enumerate(jobs, 1):
+            torch.manual_seed(job['torch_seed'])
+            episode_id = f'selection-{training_episodes}-episode-{index}'
+            outcome = run_complete_episode(system.new_episode(policy, job), log, episode_id)
+            if outcome.status != 'completed':
+                raise ConfigurationError(f'Model-selection episode interrupted: {episode_id}')
+            utilities.append(outcome.summary['cumulative_utility'] / outcome.summary['slots'])
+    return math.fsum(utilities) / len(utilities)
 
 
 def experiment_version(prepared):
@@ -456,6 +479,7 @@ def configuration_snapshot(system):
     p = system.settings
     paths = dict(p['paths'])
     paths.update(p['informer_artifact_paths'])
+    paths.update({path.name: path for path in p['reference_artifacts']})
     paths.update(model=p['root']/'模型2.pdf', source_metadata=p['metadata_path'], split_manifest=p['manifest_path'])
     if p['policy_path'] is not None:
         paths['cache_policy'] = p['policy_path']
@@ -474,7 +498,7 @@ def configuration_snapshot(system):
             'mode': system.mode, 'configurations': p['documents'], 'data_manifest': p['manifest'],
             'rsu_service_popularity': p['rsu_popularity_metadata'],
             'registered_task_arrivals': archive['manifest']['dataset_id'] if archive else None,
-            'execution_episodes': p['jobs'],
+            'execution_episodes': p['jobs'], 'model_selection_episodes': p['selection_jobs'],
             'source_metadata': p['metadata'], 'validated_input_sha256': {
                 str(path): digest for path, digest in p['input_fingerprints'].items()}, 'source_files': {
                 k: {'path': str(v), 'sha256': file_hash(v)} for k, v in paths.items()},
@@ -589,7 +613,7 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
             'utility_inputs': {'expected_hit_rate': expected_hit, 'actual_hit_rate': actual_hit,
                                'normalized_mean_delay': normalized_delay, 'cache_update_cost': snapshot.cache_update_cost,
                                'previous_movement_cost': 0.,
-                               'weights': {'alpha_hit': weights.alpha_hit, 'alpha_delay': weights.alpha_delay}},
+                               'weights': vars(weights)},
             'system_utility': utility}
 
 
@@ -620,17 +644,46 @@ def execute_system(validation):
         if system.mode == 'train':
             trainer = system.make_trainer()
             size = p['documents']['cache']['complete_episodes_per_batch']
+            schedule = p['training_schedule']
             trained = bool((p['policy_metadata'] or {}).get('trained'))
             used = set((p['policy_metadata'] or {}).get('training_split_ids', []))
+            best_score, stale_evaluations = None, 0
+
+            def check_model_selection(completed):
+                nonlocal best_score, stale_evaluations
+                if completed % schedule.evaluation_interval_episodes:
+                    return False
+                score = evaluate_model_selection(system, log, completed)
+                improved = best_score is None or score > best_score
+                if improved:
+                    best_score, stale_evaluations = score, 0
+                    save_policy(system, log.directory, f'selection-{completed}-best', used, trained)
+                else:
+                    stale_evaluations += 1
+                stopped = stale_evaluations >= schedule.early_stopping_patience
+                log.write('model_selection', {'training_episodes': completed,
+                    'evaluation_episodes': schedule.evaluation_episodes,
+                    'mean_utility_per_slot': score, 'improved': improved, 'early_stopped': stopped,
+                    'policy_fingerprint': system.networks.fingerprint()})
+                return stopped
+
             for start in range(0, len(jobs), size):
                 batch_id = f'batch-{start//size+1}'
-                collected, metrics = collect_training_batch(system, jobs[start:start+size], log, batch_id, trainer)
+                batch_jobs = jobs[start:start+size]
+                collected, metrics = collect_training_batch(system, batch_jobs, log, batch_id, trainer,
+                    after_episode=lambda count: check_model_selection(start+count))
                 outcomes.extend(collected)
                 if metrics is None:
                     return {'status': 'interrupted', 'output_directory': str(log.directory)}
-                used.update(j['split_id'] for j in jobs[start:start+size])
-                trained = trained or not metrics['skipped']
-                save_policy(system, log.directory, batch_id, used, trained)
+                if metrics.get('early_stopped'):
+                    break
+                if not metrics['skipped']:
+                    used.update(j['split_id'] for j in batch_jobs)
+                    trained = True
+                if len(collected) == size:
+                    save_policy(system, log.directory, batch_id, used, trained)
+                if check_model_selection(start+len(collected)):
+                    break
         else:
             batch = FrozenCollectionBatch(system.networks)
             for index, job in enumerate(jobs):

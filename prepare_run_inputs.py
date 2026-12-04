@@ -8,15 +8,16 @@ from pathlib import Path
 
 import numpy as np
 
-from cache_lstm_mappo import service_report_totals, slot_local_reports
+from cache_lstm_mappo import hit_rates, node_demand_loads, service_report_totals, slot_local_reports
 from communication_model import CommunicationModel
 from offloading_ga import build_legal_node_sets
 from parameter_initialization import build_baseline_environment_kwargs
-from project_configuration import DEFAULT_PROJECT_CONFIG
+from project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
 from simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
 from system_configuration import (ConfigurationError, cache_statistics_windows, feature_statistics_provenance,
                                   file_hash, load_configuration, resolved_path)
 from task_generation import TASK_TYPES, ZIPF_PROBABILITIES, task_parameters
+from uav_mobility_controller import load_imbalance
 
 
 def load_inputs(project_root, config_path):
@@ -50,7 +51,8 @@ def load_inputs(project_root, config_path):
     protocol_files = {*paths.values(), *(root/name for name in (
         '模型2.pdf', 'task_generation.py', 'prepare_run_inputs.py', 'network_topology.py',
         'simulation_environment.py', 'communication_model.py', 'cpu_kkt.py', 'offloading_ga.py',
-        'solve_snapshot.py', 'cloud_kkt.py'))}
+        'solve_snapshot.py', 'cloud_kkt.py', 'cache_lstm_mappo.py', 'uav_mobility_controller.py',
+        'project_configuration.py'))}
     return dict(root=root, docs=docs, kwargs=kwargs, manifest=manifest, splits=splits,
                 metadata=metadata, trajectory=trajectory, vehicle_count=counts,
                 manifest_path=manifest_path,
@@ -169,10 +171,12 @@ def _calibration_coefficients(slot, model):
     if not legal.complete or not slot.tasks:
         raise ConfigurationError(f'Calibration requires a complete legal domain at slot {slot.slot}')
     by_receiver = defaultdict(list)
+    assignments = {}
     for task in slot.tasks:
         distances = slot.reachability_by_vehicle[task.vehicle_id].distances_m
         nodes = legal.nodes_by_task[task.task_id]
         node = slot.cloud.node_id if nodes == (slot.cloud.node_id,) else min(nodes,key=lambda n:(distances[n],n))
+        assignments[task.task_id] = node
         by_receiver[node].append(task)
     counts = np.zeros(len(TASK_TYPES),dtype=np.int64)
     terms = np.zeros((len(TASK_TYPES),len(TASK_TYPES)),dtype=np.float64)
@@ -195,11 +199,11 @@ def _calibration_coefficients(slot, model):
             for task in tasks:
                 roots[task.service_type-1] += math.sqrt(getattr(task,demand))
             terms += np.outer(roots,roots) / capacity
-    return counts,terms
+    return counts, terms, assignments
 
 
-def calibration_candidates(inputs, task_seed):
-    """候选独立任务批次用自洽的时延权重校准，三种聚合分别求解。"""
+def calibration_candidates(inputs, task_seed, *, ema_delta=None):
+    """独立任务批次的三种自洽参考时延和同场景触发统计。"""
     if type(task_seed) is not int or task_seed < 0:
         raise ConfigurationError('Calibration requires an explicit nonnegative task seed')
     kwargs = inputs['kwargs']
@@ -220,15 +224,28 @@ def calibration_candidates(inputs, task_seed):
     denominators = np.zeros((len(methods),size),dtype=np.float64)
     task_digest = hashlib.sha256()
     observed_windows = []
+    hit_observations, imbalance_observations = [], []
     for split in splits:
         window = (split['start_time_s'],split['end_time_s'])
-        seen = 0
+        seen = empty_slots = 0
+        ema = None
         with Model2Environment.from_project(inputs['root'],seed=task_seed,
                 observation_window_time_s=window,**kwargs) as env:
             for _ in range(env.num_slots):
                 slot = env.step()
-                counts, terms = _calibration_coefficients(slot,model)
+                if not slot.tasks:
+                    empty_slots += 1
+                    continue
+                counts, terms, assignments = _calibration_coefficients(slot,model)
                 vehicles = len(slot.active_vehicle_ids)
+                if sum(counts) != vehicles:
+                    raise ConfigurationError(f'Calibration task/vehicle mismatch at slot {slot.slot}')
+                if ema_delta is not None:
+                    _, actual_hit = hit_rates(slot)
+                    ema = actual_hit if ema is None else ema_delta*ema + (1-ema_delta)*actual_hit
+                    hit_observations.append(ema)
+                    loads = node_demand_loads(slot, assignments, env.step_length_s)
+                    imbalance_observations.append(load_imbalance(loads, loads))
                 observed = counts>0
                 equal_slot = np.divide(1.,counts,out=np.zeros(size),where=observed)
                 numerators += np.stack((terms,terms*equal_slot[:,None],terms/vehicles))
@@ -240,7 +257,8 @@ def calibration_candidates(inputs, task_seed):
                                                    allow_nan=False)+chr(10)).encode('utf-8'))
                     seen += 1
             observed_windows.append(dict(split_id=split['id'],start_s=window[0],end_s=window[1],
-                                         active_slots=env.num_slots,generated_tasks=seen))
+                                         active_slots=env.num_slots-empty_slots,empty_slots=empty_slots,
+                                         generated_tasks=seen))
     if (denominators<=0).any():
         raise ConfigurationError('Every service must have positive calibration sample support')
     candidates = {}
@@ -248,6 +266,12 @@ def calibration_candidates(inputs, task_seed):
         refs,steps,residual = solve_reference_fixed_point(numerator/denominator[:,None])
         candidates[method] = dict(seconds=dict(zip(TASK_TYPES,refs.tolist())),iterations=steps,
                                   maximum_log_residual=residual,denominator=denominator.tolist())
+    thresholds = None
+    if ema_delta is not None:
+        thresholds = dict(
+            ema_delta=ema_delta,
+            hit_threshold=calibration_quantile(hit_observations, 0.25),
+            load_imbalance_threshold=calibration_quantile(imbalance_observations, 0.75))
     verify_sources(inputs)
     return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
         topology_id=topology.topology_id,protocol='nearest_legal_static_c0_kkt_self_consistent_abc_v1',
@@ -255,7 +279,93 @@ def calibration_candidates(inputs, task_seed):
             canonical_task_batch_sha256=task_digest.hexdigest(),actual_task_count=int(denominators[0].sum()),
             tasks_by_service=dict(zip(TASK_TYPES,denominators[0].astype(int).tolist())),
             service_slots=dict(zip(TASK_TYPES,denominators[1].astype(int).tolist()))),
-        input_fingerprints={str(path):digest for path,digest in inputs['fingerprints'].items()},candidates=candidates)
+        input_fingerprints={str(path):digest for path,digest in inputs['fingerprints'].items()},
+        candidates=candidates,event_thresholds=thresholds)
+
+
+def calibration_quantile(values, probability):
+    """保存线性分位数、样本量及观测范围，拒绝空或非有限输入。"""
+    samples = np.asarray(values, dtype=np.float64)
+    if not len(samples) or not np.isfinite(samples).all():
+        raise ConfigurationError('Event threshold calibration requires finite, nonempty observations')
+    return dict(value=float(np.quantile(samples, probability, method='linear')),
+                quantile=probability, method='linear', samples=len(samples),
+                minimum=float(samples.min()), maximum=float(samples.max()))
+
+
+def publish_reference_calibration(inputs, config_path):
+    """只用正式配置指定的数据、口径和种子，发布参考值及触发阈值。"""
+    root, project, path = read_project_config(inputs['root'], config_path)
+    settings = project['runtime']['reference_calibration']
+    method = settings['aggregation']
+    if method != 'system_vehicle_weighted_s':
+        raise ConfigurationError('Formal calibration requires the Model 2 vehicle-weighted method C')
+    trigger = project['cache_mappo']['trigger']
+    delta = trigger['ema_delta']
+    if isinstance(delta, bool) or not isinstance(delta, (int, float)) or not 0 <= delta < 1:
+        raise ConfigurationError('Formal calibration requires EMA delta in [0,1)')
+    control = project['uav_control']['control']
+    reference = project['uav_control']['forward_evaluation']['task_reference']
+    if reference['mode'] != 'by_service':
+        raise ConfigurationError('Formal calibration requires by_service reference mode')
+
+    def encoded(value):
+        return (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + '\n').encode('utf-8')
+
+    basis_sha256 = calibration_basis_sha256(project)
+    result = calibration_candidates(inputs, settings['task_seed'], ema_delta=delta)
+    task_manifest = result['calibration_task_manifest']
+    task_manifest['task_seed'] = task_manifest.pop('task_seed_candidate')
+    task_manifest.update(status='frozen', protocol=result['protocol'],
+        dataset_id=inputs['manifest']['dataset_id'],
+        split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']],
+        configuration_basis_sha256=basis_sha256)
+    thresholds = result['event_thresholds']
+    reference['by_service_s'] = result['candidates'][method]['seconds']
+    trigger['hit_threshold'] = thresholds['hit_threshold']['value']
+    control['load_imbalance_threshold'] = thresholds['load_imbalance_threshold']['value']
+    config_bytes = encoded(project)
+    if b'\r\n' in path.read_bytes():
+        config_bytes = config_bytes.replace(b'\n', b'\r\n')
+    configuration_sha256 = hashlib.sha256(config_bytes).hexdigest()
+    fingerprints = dict(sorted((p.relative_to(root).as_posix(), digest)
+                               for p, digest in inputs['fingerprints'].items()))
+    fingerprints[path.relative_to(root).as_posix()] = configuration_sha256
+    task_bytes = encoded(task_manifest)
+    reference_bytes = encoded(dict(status='frozen', mode='by_service', unit='second',
+        aggregation=method, by_service_s=reference['by_service_s'],
+        task_manifest_sha256=hashlib.sha256(task_bytes).hexdigest(),
+        configuration_basis_sha256=basis_sha256))
+    artifacts = {'calibration_task_manifest.json': task_bytes, 'service_reference_delays.json': reference_bytes}
+    artifacts['calibration_manifest.json'] = encoded(dict(
+        status='frozen', protocol=result['protocol'], topology_id=result['topology_id'],
+        aggregation=method, configuration_basis_sha256=basis_sha256, configuration_sha256=configuration_sha256,
+        input_fingerprints=fingerprints, file_sha256={name: hashlib.sha256(body).hexdigest()
+            for name, body in artifacts.items()},
+        aggregation_results=result['candidates'], event_thresholds=thresholds))
+    directory = resolved_path(root, settings['output_directory'])
+    if not directory.is_relative_to(root/'results'):
+        raise ConfigurationError('Calibration artifacts must be published under project results')
+    outputs = {directory/name: body for name, body in artifacts.items()}
+    for output, body in outputs.items():
+        if output.exists() and output.read_bytes() != body:
+            raise ConfigurationError(f'Calibration artifact already exists with different contents: {output}')
+    verify_sources(inputs)
+    directory.mkdir(parents=True, exist_ok=True)
+    for output, body in outputs.items():
+        if not output.exists():
+            with output.open('xb') as stream:
+                stream.write(body)
+    if path.read_bytes() != config_bytes:
+        pending = path.with_suffix('.json.pending')
+        with pending.open('xb') as stream:
+            stream.write(config_bytes)
+        try:
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+    return dict(status='frozen', output_directory=str(directory), configuration_sha256=configuration_sha256,
+                by_service_s=reference['by_service_s'], event_thresholds=thresholds)
 
 
 def summarize_training_reports(slots, node_ids):
@@ -322,7 +432,8 @@ def prepare_cache_statistics(inputs):
 def main(argv=None):
     """显式选择样本核对、参考候选或训练统计；均不执行策略训练。"""
     parser = argparse.ArgumentParser(description='Model 2 offline run input preparation')
-    parser.add_argument('operation', choices=('calibration-support', 'reference-candidate', 'cache-statistics'))
+    parser.add_argument('operation', choices=('calibration-support', 'reference-candidate',
+                                              'reference-calibration', 'cache-statistics'))
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
     parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
     parser.add_argument('--task-seed', type=int)
@@ -330,12 +441,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.output is not None and args.operation != 'cache-statistics':
         parser.error('--output is only available with cache-statistics')
+    if args.task_seed is not None and args.operation != 'reference-candidate':
+        parser.error('--task-seed is only available with reference-candidate')
     try:
         inputs = load_inputs(args.project_root, args.config)
         if args.operation == 'calibration-support':
             result = calibration_support(inputs)
         elif args.operation == 'reference-candidate':
             result = calibration_candidates(inputs, args.task_seed)
+        elif args.operation == 'reference-calibration':
+            result = publish_reference_calibration(inputs, args.config)
         else:
             result = prepare_cache_statistics(inputs)
         payload = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)

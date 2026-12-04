@@ -96,8 +96,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -105,7 +105,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -123,8 +123,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -132,7 +132,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -150,8 +150,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -159,7 +159,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -177,8 +177,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -186,7 +186,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -204,8 +204,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -213,7 +213,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -231,8 +231,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -240,7 +240,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -258,8 +258,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -267,7 +267,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -285,8 +285,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -294,7 +294,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -312,8 +312,8 @@
               "service_cache_capacity_bit": 82560000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 10000000,
+              "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -321,7 +321,7 @@
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           }
         ]
@@ -329,7 +329,7 @@
       "uav": {
         "count": 3,
         "constraints": {
-          "minimum_horizontal_separation_m": null
+          "minimum_horizontal_separation_m": 50
         },
         "nodes": [
           {
@@ -338,7 +338,7 @@
             "position": {
               "x_m": 133.5,
               "y_m": 133.5,
-              "z_m": null
+              "z_m": 50
             },
             "compute": {
               "cpu_capacity_cycle_per_s": 6000000000
@@ -348,23 +348,23 @@
               "service_cache_capacity_bit": 68800000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 8000000,
+              "uplink_noise_power_w": 4e-14,
               "node_transmit_power_w": null,
-              "max_3d_distance_m": null
+              "max_3d_distance_m": 190.5255888325765
             },
             "mobility": {
               "maximum_horizontal_speed_m_per_s": 15
             },
             "energy": {
-              "movement_j_per_meter": null,
-              "reference_energy_j": null
+              "movement_j_per_meter": 9.2358636064,
+              "reference_energy_j": 138.5379540964
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -373,7 +373,7 @@
             "position": {
               "x_m": 393.5,
               "y_m": 133.5,
-              "z_m": null
+              "z_m": 50
             },
             "compute": {
               "cpu_capacity_cycle_per_s": 6000000000
@@ -383,23 +383,23 @@
               "service_cache_capacity_bit": 68800000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 8000000,
+              "uplink_noise_power_w": 4e-14,
               "node_transmit_power_w": null,
-              "max_3d_distance_m": null
+              "max_3d_distance_m": 190.5255888325765
             },
             "mobility": {
               "maximum_horizontal_speed_m_per_s": 15
             },
             "energy": {
-              "movement_j_per_meter": null,
-              "reference_energy_j": null
+              "movement_j_per_meter": 9.2358636064,
+              "reference_energy_j": 138.5379540964
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           },
           {
@@ -408,7 +408,7 @@
             "position": {
               "x_m": 263.5,
               "y_m": 393.5,
-              "z_m": null
+              "z_m": 50
             },
             "compute": {
               "cpu_capacity_cycle_per_s": 6000000000
@@ -418,23 +418,23 @@
               "service_cache_capacity_bit": 68800000000
             },
             "communication": {
-              "uplink_bandwidth_hz": null,
-              "uplink_noise_power_w": null,
+              "uplink_bandwidth_hz": 8000000,
+              "uplink_noise_power_w": 4e-14,
               "node_transmit_power_w": null,
-              "max_3d_distance_m": null
+              "max_3d_distance_m": 190.5255888325765
             },
             "mobility": {
               "maximum_horizontal_speed_m_per_s": 15
             },
             "energy": {
-              "movement_j_per_meter": null,
-              "reference_energy_j": null
+              "movement_j_per_meter": 9.2358636064,
+              "reference_energy_j": 138.5379540964
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
             },
             "cache_update": {
-              "reference_time_s": null
+              "reference_time_s": 13.76
             }
           }
         ]
@@ -468,12 +468,17 @@
     "communication": {
       "beta_g": 0.0001,
       "alpha_g": 4,
-      "beta_L": null,
-      "alpha_L": null,
-      "beta_N": null,
-      "alpha_N": null,
-      "eta_1": null,
-      "eta_2": null
+      "beta_L": 7.848726475571388e-05,
+      "alpha_L": 2,
+      "beta_N": 9.880961210318492e-07,
+      "alpha_N": 2,
+      "eta_1": 9.61,
+      "eta_2": 0.16,
+      "air_to_ground_reference": {
+        "carrier_frequency_hz": 2400000000,
+        "los_excess_loss_db": 1,
+        "nlos_excess_loss_db": 20
+      }
     },
     "data": {
       "dataset_id": "A1_10h_development_candidate_82002f2542ad",
@@ -498,48 +503,61 @@
       "episodes_by_mode": {
         "run": null,
         "train": null,
-        "evaluate": null
+        "evaluate": null,
+        "selection": null
       },
       "output_directory": "results/model2/A1_10h"
+    },
+    "reference_calibration": {
+      "task_seed": 2026120301,
+      "aggregation": "system_vehicle_weighted_s",
+      "output_directory": "results/model2/A1_10h/calibration"
     }
   },
   "cache_mappo": {
-    "status": "partially_configured_no_production_training",
+    "status": "parameters_configured_no_production_training",
     "network": {
-      "lstm_hidden_size": null,
-      "critic_hidden_size": null,
+      "lstm_hidden_size": 128,
+      "critic_hidden_size": 128,
       "max_vehicles": 59
     },
     "trigger": {
-      "ema_delta": null,
-      "hit_threshold": null
+      "ema_delta": 0.8,
+      "hit_threshold": 0.7788194728644293
     },
     "utility": {
-      "alpha_hit": null,
-      "alpha_delay": null,
-      "beta_cache": null,
-      "beta_movement": null
+      "alpha_hit": 0.5,
+      "alpha_delay": 0.5,
+      "beta_cache": 0.005,
+      "beta_movement": 0.1
     },
     "cache_cost": {
-      "backhaul_rate_bps": null
+      "backhaul_rate_bps": 1000000000
     },
     "ppo": {
-      "clip_epsilon": null,
-      "actor_learning_rate": null,
-      "critic_learning_rate": null,
-      "epochs": null,
-      "lambda_gae": null
+      "clip_epsilon": 0.2,
+      "actor_learning_rate": 0.0003,
+      "critic_learning_rate": 0.0003,
+      "epochs": 10,
+      "lambda_gae": 1.0,
+      "gradient_clip_norm": 0.5
     },
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
     "training_feature_statistics_path": null,
     "training_feature_collection": null,
-    "torch_random_seed": null,
-    "complete_episodes_per_batch": null,
-    "training_semantics": "event_gae_no_discount_v1"
+    "torch_random_seed": 20261204,
+    "complete_episodes_per_batch": 8,
+    "training_semantics": "event_gae_no_discount_v1",
+    "training_schedule": {
+      "max_episodes": 500,
+      "evaluation_interval_episodes": 10,
+      "evaluation_episodes": 20,
+      "early_stopping_patience": 50
+    }
   },
   "uav_control": {
-    "status": "partially_configured_no_trained_informer_not_accepted_for_real_A1_joint_execution",
+    "status": "physics_configured_joint_execution_pending",
     "informer": {
       "history_length": 32,
       "decoder_label_length": 16,
@@ -550,7 +568,7 @@
         "y"
       ],
       "coordinate_frame": "model2_xy_m",
-      "weights_path": null,
+      "weights_path": "results/model2/A1_10h/informer_v1/informer_best.pt",
       "training_statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
       "offline_training_arrays_path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
       "architecture": {
@@ -602,7 +620,7 @@
       }
     },
     "control": {
-      "load_imbalance_threshold": null,
+      "load_imbalance_threshold": 1.9405155555555553,
       "coordination_rounds": null
     },
     "forward_evaluation": {
@@ -612,16 +630,16 @@
       "task_reference": {
         "mode": "by_service",
         "by_service_s": {
-          "1": null,
-          "2": null,
-          "3": null,
-          "4": null,
-          "5": null,
-          "6": null,
-          "7": null,
-          "8": null,
-          "9": null,
-          "10": null
+          "1": 65849.3815073013,
+          "2": 60813.05450674505,
+          "3": 53199.557531976236,
+          "4": 46434.05645878087,
+          "5": 39825.31205855553,
+          "6": 42778.581914959424,
+          "7": 5.68662085918746,
+          "8": 4.196275746678602,
+          "9": 2.794514297275819,
+          "10": 1.351147843571413
         }
       },
       "ga_reference_policy": {

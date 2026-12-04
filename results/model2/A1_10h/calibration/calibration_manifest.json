@@ -1,0 +1,138 @@
+{
+  "status": "frozen",
+  "protocol": "nearest_legal_static_c0_kkt_self_consistent_abc_v1",
+  "topology_id": "af02d0bbeb9e7579b095a51113ac3c3f7d009cd71b0a02ad9cd6f7af09cc4442",
+  "aggregation": "system_vehicle_weighted_s",
+  "configuration_basis_sha256": "27b60bd26422e0f353614927065f9066b1765014bd2cd7ca08b42d033c4bd014",
+  "configuration_sha256": "8448bf5e01bc341d3a16a23d86dc587c76a61d431cc5bf0da57d0f1b30cbe2f4",
+  "input_fingerprints": {
+    "cache_lstm_mappo.py": "ae3ac199ef964f18f5c9aad5737c397b8e97be2b56a5703eba50a4b37acc3cfe",
+    "cloud_kkt.py": "4ee232d4342d80609a407630004a14ea8b4dcda29ac913d797985509c592dc0c",
+    "communication_model.py": "fb8832107d96288780af6dbdd078045e9c0bfa229a26c160ef9c0ffb17d6f0aa",
+    "config/project_config.json": "8448bf5e01bc341d3a16a23d86dc587c76a61d431cc5bf0da57d0f1b30cbe2f4",
+    "cpu_kkt.py": "e499e2dbd6baf30774d7e2fa36841cc6411a9855a05874a5364050a3e1637d17",
+    "data/model2_preparation/A1_10h_stage6/split_manifest.json": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/run_metadata.json": "ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_second.csv": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+    "network_topology.py": "f9e2ce233cface21310c20a9a123298bf79afc3fed9a0033da175d586b26be7b",
+    "offloading_ga.py": "5b16e2f7c5a63b17b17d2afd06ca2d35d0bee224580763aee62478ef3ff952d2",
+    "prepare_run_inputs.py": "4668d3abdaec05aa83be900019379d0ecab1075a9a7010846182f4d26f14fc5a",
+    "project_configuration.py": "324a694d207ae4922140dabdf3d49961dcf3593cbb1654c2eab5faa76043eecc",
+    "reports/GA-KKT正式参数建议_v2.json": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813",
+    "simulation_environment.py": "12fa1a9e3be2e0fafea69240513e09700e46ce97e8ad6a4f22b8708f5cddc43a",
+    "solve_snapshot.py": "9cb6e503b723a3908d343dd40c6bcb195aed3f14b5fc677dfc043a68e2935fc7",
+    "task_generation.py": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
+    "uav_mobility_controller.py": "7e7311670878552b625979417d1305b93ecd932e061566f2975fb0403fe2e857",
+    "模型2.pdf": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66"
+  },
+  "file_sha256": {
+    "calibration_task_manifest.json": "abc9543c7418a8396e67dd8aaac31a12111bfc56947b6886425519e0643b7370",
+    "service_reference_delays.json": "36b47b591de073380ddabf40f78322ba7e957fb8c10ca3f2b496909725eea5e0"
+  },
+  "aggregation_results": {
+    "task_pooled_s": {
+      "seconds": {
+        "1": 69692.2188816326,
+        "2": 65077.708410907355,
+        "3": 56147.59715016218,
+        "4": 48777.86459724909,
+        "5": 41590.52318738869,
+        "6": 44617.72228003832,
+        "7": 6.002730206849948,
+        "8": 4.444784757383739,
+        "9": 2.963778182974829,
+        "10": 1.437031718308817
+      },
+      "iterations": 28,
+      "maximum_log_residual": 5.297762228906322e-12,
+      "denominator": [
+        28248.0,
+        16211.0,
+        11694.0,
+        9000.0,
+        7681.0,
+        6714.0,
+        5966.0,
+        5278.0,
+        4738.0,
+        4454.0
+      ]
+    },
+    "equal_nonempty_slot_s": {
+      "seconds": {
+        "1": 64349.5988932322,
+        "2": 61112.16611226206,
+        "3": 52210.59576672093,
+        "4": 44506.90686672181,
+        "5": 40353.56369298008,
+        "6": 43535.78286542927,
+        "7": 5.3290091541280615,
+        "8": 4.025732615421892,
+        "9": 2.71472450228295,
+        "10": 1.3297037439324837
+      },
+      "iterations": 31,
+      "maximum_log_residual": 5.95790083934844e-12,
+      "denominator": [
+        3600.0,
+        3544.0,
+        3431.0,
+        3293.0,
+        3143.0,
+        2987.0,
+        2862.0,
+        2711.0,
+        2592.0,
+        2545.0
+      ]
+    },
+    "system_vehicle_weighted_s": {
+      "seconds": {
+        "1": 65849.3815073013,
+        "2": 60813.05450674505,
+        "3": 53199.557531976236,
+        "4": 46434.05645878087,
+        "5": 39825.31205855553,
+        "6": 42778.581914959424,
+        "7": 5.68662085918746,
+        "8": 4.196275746678602,
+        "9": 2.794514297275819,
+        "10": 1.351147843571413
+      },
+      "iterations": 27,
+      "maximum_log_residual": 8.989475830389893e-12,
+      "denominator": [
+        1017.6069476362834,
+        584.3879959071451,
+        421.2036091210552,
+        324.14368101319116,
+        276.7491749551775,
+        241.39032769569835,
+        213.54189386369964,
+        190.97741191777467,
+        169.52276899861002,
+        160.47618889136464
+      ]
+    }
+  },
+  "event_thresholds": {
+    "ema_delta": 0.8,
+    "hit_threshold": {
+      "value": 0.7788194728644293,
+      "quantile": 0.25,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.6890040255017388,
+      "maximum": 0.878995011606677
+    },
+    "load_imbalance_threshold": {
+      "value": 1.9405155555555553,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.21304888888888893,
+      "maximum": 4.853048888888889
+    }
+  }
+}

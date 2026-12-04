@@ -66,6 +66,20 @@ class NetworkTopology:
     def communication_parameters(self, propagation):
         """逐接收节点带宽/噪声适用于任意当前车辆，不读取未来车辆ID。"""
         from communication_model import CommunicationParameters
+        propagation = dict(propagation)
+        reference = propagation.pop('air_to_ground_reference', None)
+        if reference is not None:
+            try:
+                carrier = reference['carrier_frequency_hz']
+                free_space = (299792458 / (4 * math.pi * carrier)) ** 2
+                for field, loss in (('beta_L', 'los_excess_loss_db'), ('beta_N', 'nlos_excess_loss_db')):
+                    expected = free_space * 10 ** (-reference[loss] / 10)
+                    if not math.isclose(propagation[field], expected, rel_tol=1e-12):
+                        raise ValueError(f'{field} differs from its 1 m reference gain')
+                if not math.isfinite(carrier) or carrier <= 0:
+                    raise ValueError('carrier_frequency_hz must be finite and positive')
+            except (KeyError, TypeError, ValueError, ArithmeticError) as error:
+                raise TopologyConfigurationError(f'system.communication.air_to_ground_reference: {error}') from error
         allowed = ('beta_g', 'alpha_g', 'beta_L', 'alpha_L', 'beta_N', 'alpha_N', 'eta_1', 'eta_2')
         if set(propagation)-set(allowed):
             raise TopologyConfigurationError('system.communication: node/vehicle values must be configured only in the project network section')

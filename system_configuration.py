@@ -8,7 +8,7 @@ import math
 import torch
 
 from parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
-from project_configuration import DEFAULT_PROJECT_CONFIG, read_project_config
+from project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
 from rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
 from simulation_environment import Model2Environment
@@ -16,7 +16,7 @@ from communication_model import CommunicationModel
 from offloading_ga import GAParameters, GARandomness
 from cpu_kkt import ReferenceTimePolicy
 from cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
-from cache_mappo_training import TriggerParameters, PPOParameters
+from cache_mappo_training import TriggerParameters, PPOParameters, TrainingSchedule
 from informer_predictor import InformerParameters, InformerPredictor, FORMAL_INFORMER_CHECKPOINT
 from uav_mobility_controller import MotionParameters, joint_trajectory
 
@@ -201,6 +201,37 @@ def load_task_reference_provider(forward, policy, *, require_lookahead=False):
     return provider
 
 
+def verify_reference_artifacts(root, project_path, topology_id):
+    """校验正式参考表、事件阈值和独立校准清单的绑定。"""
+    _, project, _ = read_project_config(root, project_path)
+    settings = project['runtime']['reference_calibration']
+    directory = resolved_path(root, settings['output_directory'])
+    manifest_path = directory/'calibration_manifest.json'
+    reference_path = directory/'service_reference_delays.json'
+    task_path = directory/'calibration_task_manifest.json'
+    task = json.loads(task_path.read_text(encoding='utf-8-sig'))
+    reference = json.loads(reference_path.read_text(encoding='utf-8-sig'))
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
+    basis = calibration_basis_sha256(project)
+    referenced_files = {path.name: file_hash(path) for path in (reference_path, task_path)}
+    method = settings['aggregation']
+    if (manifest['file_sha256'] != referenced_files or manifest['topology_id'] != topology_id
+            or any(doc['status'] != 'frozen' or doc['configuration_basis_sha256'] != basis
+                   for doc in (task, reference, manifest))
+            or task['task_seed'] != settings['task_seed']
+            or reference['task_manifest_sha256'] != referenced_files[task_path.name]
+            or reference['aggregation'] != method or manifest['aggregation'] != method):
+        raise ConfigurationError('Formal calibration artifacts differ from the active input or stored fingerprints')
+    forward = project['uav_control']['forward_evaluation']['task_reference']
+    event = manifest['event_thresholds']
+    if (forward['by_service_s'] != reference['by_service_s']
+            or reference['by_service_s'] != manifest['aggregation_results'][method]['seconds']
+            or project['cache_mappo']['trigger']['hit_threshold'] != event['hit_threshold']['value']
+            or project['uav_control']['control']['load_imbalance_threshold'] != event['load_imbalance_threshold']['value']):
+        raise ConfigurationError('Formal reference seconds or event thresholds differ from the calibration artifacts')
+    return (manifest_path, reference_path, task_path)
+
+
 def verify_configuration_fingerprints(prepared):
     """执行入口拒绝使用自预检查后已变化的配置和制品。"""
     for path, expected in prepared['input_fingerprints'].items():
@@ -328,19 +359,14 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
         issues.append('cache.training_semantics: event-GAE schema required')
     network = None if standalone else construct(NetworkParameters, cache.get('network'), 'cache.network')
     trigger = None if standalone else construct(TriggerParameters, cache.get('trigger'), 'cache.trigger')
-    utility = cache.get('utility')
-    if standalone:
-        # 静态基准两项成本恒为零，只有命中率和时延的权重参与验收。
-        utility = utility if isinstance(utility, dict) else {}
-        utility = {'alpha_hit': utility.get('alpha_hit'), 'alpha_delay': utility.get('alpha_delay'),
-                   'beta_cache': 0., 'beta_movement': 0.}
-    weights = construct(UtilityWeights, utility, 'cache.utility')
+    weights = construct(UtilityWeights, cache.get('utility'), 'cache.utility')
     seed = cache.get('torch_random_seed')
     fresh_training = mode == 'train' and system.get('policy', {}).get('checkpoint_path') is None
     if (fresh_training or (not standalone and seed is not None)) and (
             type(seed) is not int or not -(2**63) <= seed < 2**64):
         issues.append('cache.torch_random_seed: explicit valid Torch integer required for fresh training')
     ppo = construct(PPOParameters, cache.get('ppo'), 'cache.ppo') if mode == 'train' else None
+    schedule = construct(TrainingSchedule, cache.get('training_schedule'), 'cache.training_schedule') if mode == 'train' else None
     batch_size = cache.get('complete_episodes_per_batch')
     if mode == 'train' and (isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1):
         issues.append('cache.complete_episodes_per_batch: positive integer required')
@@ -400,7 +426,8 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
 
     env = None
     prepared = {'root': root, 'documents': docs, 'paths': paths, 'network': network,
-                'trigger': trigger, 'weights': weights, 'ppo': ppo, 'ga': ga,
+                'trigger': trigger, 'weights': weights, 'ppo': ppo, 'training_schedule': schedule, 'ga': ga,
+                'reference_artifacts': (),
                 'ga_reference_policy': ga_reference_policy,
                 'reference_provider': reference_provider,
                 'ga_randomness': ga_randomness,
@@ -425,6 +452,11 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
             issues.append(f'system.communication: {error}')
         prepared.update(topology=topology, topology_id=topology.topology_id,
                         communication=communication, node_ids=node_ids, uav_ids=uav_ids)
+        if system.get('reference_calibration') is not None:
+            try:
+                prepared['reference_artifacts'] = verify_reference_artifacts(root, paths['project'], topology.topology_id)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                issues.append(f'system.reference_calibration: {error}')
         env = Model2Environment.from_project(root, seed=0, **kwargs)
         if popularity_settings is not None:
             result.rsu_popularity_metadata = env.rsu_popularity_metadata
@@ -570,11 +602,35 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                     reference_provider.require_episode(identity)
                 except ValueError as error:
                     issues.append(f'uav.forward_evaluation.task_reference: {error}')
-        if mode == 'train' and isinstance(batch_size, int) and batch_size > 0 and len(jobs) % batch_size:
-            issues.append('train episode list must consist of complete collection batches')
+        selection_jobs = []
+        if mode == 'train' and schedule is not None:
+            if len(jobs) > schedule.max_episodes:
+                issues.append('train episode list exceeds the configured training budget')
+            if (type(batch_size) is int and batch_size > 0 and len(jobs) % batch_size
+                    and len(jobs) != schedule.max_episodes):
+                issues.append('train episode list must consist of complete batches unless using the final budget remainder')
+            if len(jobs) >= schedule.evaluation_interval_episodes:
+                selection = execution.get('episodes_by_mode', {}).get('selection')
+                if not isinstance(selection, list) or len(selection) != schedule.evaluation_episodes:
+                    issues.append('execution.episodes_by_mode.selection: explicit development-only evaluation episodes required')
+                else:
+                    for job in selection:
+                        split = splits.get(job.get('split_id')) if isinstance(job, dict) and isinstance(job.get('split_id'), str) else None
+                        try:
+                            if split is None or split['role'] != 'development':
+                                raise ConfigurationError('model selection uses only development splits')
+                            start, end = episode_window(job, split)
+                            if (type(job.get('task_seed')) is not int or job['task_seed'] < 0
+                                    or type(job.get('torch_seed')) is not int or not -(2**63) <= job['torch_seed'] < 2**64):
+                                raise ConfigurationError('need explicit task and Torch seeds for model selection')
+                            selection_jobs.append(dict(job, window_time_s=[start, end]))
+                        except ConfigurationError as error:
+                            issues.append(f'execution.episodes_by_mode.selection: {error}')
+                    if len({episode_identity(job) for job in selection_jobs}) != len(selection_jobs):
+                        issues.append('Duplicate model-selection episode')
         prepared.update(environment_kwargs=kwargs, motion=motion, metadata=metadata,
                         metadata_path=metadata_path, manifest=manifest, manifest_path=manifest_path,
-                        splits=splits, jobs=jobs, node_ids=node_ids, uav_ids=uav_ids,
+                        splits=splits, jobs=jobs, selection_jobs=selection_jobs, node_ids=node_ids, uav_ids=uav_ids,
                         trajectory_inputs=trajectory_inputs,
                         sizes=dict(env.cache_service_sizes_bit), capacities={n.node_id: n.cache_capacity_bit for n in env.edge_nodes})
         if experiment is not None and mode in ('ga', 'run'):
@@ -670,7 +726,7 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
     if not result.issues:
         scenario_network = (root/'data'/'sumo'/prepared['environment_kwargs']['scenario_name']
                             /'config'/'network_config.json')
-        input_paths = {*paths.values(), *artifact_paths.values(), prepared['manifest_path'],
+        input_paths = {*paths.values(), *artifact_paths.values(), *prepared['reference_artifacts'], prepared['manifest_path'],
                        prepared['metadata_path'], scenario_network, root/'模型2.pdf'}
         if policy_path is not None:
             input_paths.add(policy_path)

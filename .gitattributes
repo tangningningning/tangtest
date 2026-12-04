@@ -8,3 +8,4 @@
 /data/sumo/scenario_A_3x3/config/network_config.json -text
 /data/sumo/scenario_A_3x3/network/scenario_A.net.xml -text
 /reports/GA-KKT正式参数建议_v2.json -text
+/results/model2/A1_10h/calibration/*.json text eol=lf
