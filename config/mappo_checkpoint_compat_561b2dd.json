@@ -1,0 +1,25 @@
+{
+  "kind": "model2_mappo_checkpoint_diagnostic_migration",
+  "source_schema_version": 2,
+  "source_run_id": "20261205T093933Z-948e531b",
+  "source_git_commit": "561b2ddd3469f49bd8b5effabdcd1e00cfecf116",
+  "source_completed_episodes": 16,
+  "source_policy_fingerprint": "901db252fd3ca89f7945ca3a76ddc5ef44daf7102fb56c8908f06885d6358fc0",
+  "code_changes": {
+    "code:uav_candidate_screening.py": {
+      "before": "e72a1f34f2c5f7b6c22cf14c1d14644971a5a4dac9a34772ec98b347a4312e44",
+      "after": "d49f31afaf6d4c271a2d69649bd1b99099b266bdf4683389ec799e4d8b4af383",
+      "reason": "归档精评已用预测坐标、任务场景及历史指派"
+    },
+    "code:simulation_runner.py": {
+      "before": "6e6e4e949d67d9f166a06922afec78ae02ebd683956cd1edf71ac6a7c24a3537",
+      "after": "cd652c7c6a7c1b77544a00c03d60199fd29953e4a6fe0a7e9223492c7c9be15b",
+      "reason": "候选日志增加实际求解快照绑定"
+    },
+    "code:mappo_checkpoint.py": {
+      "before": "1b8cf2cd88c7f2662a694a4109261fbe4b58a9e366b6e725a6727ce18152f659",
+      "after": "0add09298981503b38ed416f60d810bc123f4baf6652e785d44dd625b8795a54",
+      "reason": "严格核对已审核的第二版检查点迁移"
+    }
+  }
+}

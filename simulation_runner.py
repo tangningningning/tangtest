@@ -378,7 +378,8 @@ class SlotTrace:
             from uav_mobility_controller import movement_cost
             velocities = motion.velocities or {}
             self.log.write('uav_candidates', dict(episode_id=self.episode_id, slot=slot.slot,
-                source_time_s=slot.source_time_s, uav_event=motion.triggered,
+                source_time_s=slot.source_time_s, snapshot_content_hash=result.snapshot_content_hash,
+                uav_event=motion.triggered,
                 actual_distance_m={node:math.hypot(*delta) for node,delta in motion.interval_displacements.items()},
                 next_actual_positions=motion.next_positions,
                 actual_interval_movement_cost=movement_cost(velocities,self.components.controller.parameters),

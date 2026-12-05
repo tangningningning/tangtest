@@ -71,12 +71,13 @@ def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=
             pending.unlink(missing_ok=True)
 
 
-def _verify_legacy_migration(path, payload, identity, compatibility):
+def _verify_diagnostic_migration(path, payload, identity, compatibility):
     """一次性核对列明的旧检查点与诊断改动，未列字段逐项保持严格一致。"""
     original = payload['identity']
     snapshot = json.loads((path.parent/'configuration_snapshot.json').read_text(encoding='utf-8'))
     previous_code = {key: val['sha256'] for key,val in snapshot['source_files'].items() if key.startswith('code:')}
     if (compatibility['kind'] != 'model2_mappo_checkpoint_diagnostic_migration'
+            or payload['schema_version'] != compatibility.get('source_schema_version',1)
             or path.parent.name != compatibility['source_run_id']
             or snapshot['experiment_version']['git']['commit'] != compatibility['source_git_commit']
             or payload['log_boundary']['run_id'] != path.parent.name
@@ -103,9 +104,9 @@ def restore_training_checkpoint(path, identity, trainer, *, compatibility=None):
     payload = torch.load(path, map_location='cpu', weights_only=True)
     if payload.get('kind') != 'model2_mappo_training_boundary':
         raise ValueError('Training checkpoint differs from the current code, configuration, frozen jobs or runtime')
-    if payload.get('schema_version') == 1 and compatibility is not None:
-        _verify_legacy_migration(path, payload, identity, compatibility)
-    elif (payload.get('schema_version') != 2 or compatibility is not None or payload.get('identity') != identity):
+    if compatibility is not None and payload.get('schema_version') in (1,2):
+        _verify_diagnostic_migration(path, payload, identity, compatibility)
+    elif (payload.get('schema_version') != 2 or payload.get('identity') != identity):
         raise ValueError('Training checkpoint differs from the current code, configuration, frozen jobs or runtime')
     progress = TrainingProgress(**payload['progress'])
     size, count = identity['batch_size'], len(identity['jobs'])

@@ -250,6 +250,13 @@ def _select_top_k(optimizer, slot, forecast, old_targets, top_k, evaluator_type)
         return fallback('e_eval_zero_no_search')
     try:
         evaluator.prepare()
+        if diagnostic is not None:
+            # 留存本次已实际使用的预测输入，回放无需重复推理或读取未来观测。
+            diagnostic['evaluation_inputs'] = dict(horizon=demand.horizon,
+                predicted_positions_by_step=demand.inside_by_step,
+                scenarios=[dict(scenario=scenario,step=step,tasks=tasks)
+                           for (scenario,step),tasks in evaluator.tasks.items()],
+                previous_labels=evaluator.previous_labels)
         if type(optimizer.rounds) is not int or optimizer.rounds < 1:
             return fallback('coordination_budget_missing')
         if not feasible(positions):
