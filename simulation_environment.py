@@ -767,6 +767,7 @@ class Model2Environment:
         frozen_task_source=None,
         urban_propagation=None,
         request_history=(),
+        request_history_source=None,
     ) -> None:
         if (task_generator is None) == (frozen_task_source is None):
             raise EnvironmentConfigurationError('Configure exactly one current task source')
@@ -795,8 +796,9 @@ class Model2Environment:
         self.step_length_s = reader.step_length_s
         self._rsu_popularity = RSUServicePopularity(
             popularity_window_slots, self.step_length_s, strategy=rsu_request_association_strategy)
-        if request_history:
-            self._rsu_popularity.seed_history(request_history, reader.start_time_s, self.rsus)
+        if request_history or request_history_source is not None:
+            self._rsu_popularity.seed_history(request_history, reader.start_time_s, self.rsus,
+                                              source=request_history_source)
         if rsu_request_association_strategy == NEAREST_COVERED_RSU and rsu_association_provider is not None:
             raise EnvironmentConfigurationError('Nearest covered RSU statistics cannot use an external provider')
         self._rsu_association_provider = rsu_association_provider
@@ -831,6 +833,7 @@ class Model2Environment:
         frozen_task_source=None,
         urban_propagation=None,
         request_history=(),
+        request_prewarm_identity=None,
     ) -> "Model2Environment":
         root = Path(project_root).resolve()
         if request_history and (history_split_start_time_s is None or request_history[0][0] < history_split_start_time_s):
@@ -876,15 +879,29 @@ class Model2Environment:
             initial_cache_by_node=topology.initial_cache_by_node, service_sizes_bit=topology.service_sizes_bit)
         region = topology.bounds_xy_m
 
-        reader = A1TrajectoryReplay(
-            traffic_root / "trajectories" / "vehicle_trajectories_10h.csv",
-            traffic_root / "statistics" / "vehicle_count_per_second.csv",
-            start_time_s=start_time_s,
-            end_time_s=end_time_s,
-            step_length_s=step_length_s,
-            observation_timestamp_count=observation_count,
-        )
+        def open_trajectory():
+            return A1TrajectoryReplay(
+                traffic_root / "trajectories" / "vehicle_trajectories_10h.csv",
+                traffic_root / "statistics" / "vehicle_count_per_second.csv",
+                start_time_s=start_time_s, end_time_s=end_time_s,
+                step_length_s=step_length_s, observation_timestamp_count=observation_count)
+
+        reader = open_trajectory()
         try:
+            history_source = None
+            if request_prewarm_identity is not None:
+                from request_prewarm import HISTORY_SOURCE, generate_request_history
+                if (request_history or observation_window_time_s is None or history_split_start_time_s is None
+                        or rsu_request_association_strategy != NEAREST_COVERED_RSU):
+                    raise EnvironmentConfigurationError('合成预热需独立配置同一划分内的回合和最近覆盖RSU归属')
+                history_reader = open_trajectory()
+                try:
+                    request_history = generate_request_history(history_reader, rsus, identity=request_prewarm_identity,
+                        split_start_s=history_split_start_time_s, episode_start_s=observation_window_time_s[0],
+                        window_slots=popularity_window_slots)
+                finally:
+                    history_reader.close()
+                history_source = HISTORY_SOURCE
             task_generator = (TaskGenerator.from_project_config(root, scenario=scenario_name, seed=seed)
                               if frozen_task_source is None else None)
             if observation_window_time_s is not None:
@@ -915,6 +932,7 @@ class Model2Environment:
                 frozen_task_source=frozen_task_source,
                 urban_propagation=urban_propagation,
                 request_history=request_history,
+                request_history_source=history_source,
             )
         except BaseException:
             reader.close()

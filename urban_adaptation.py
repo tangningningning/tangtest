@@ -125,6 +125,23 @@ def supply_gap_value(slot, potential_rates, references):
     return math.fsum(value/references[f] for f,value in seconds.items())/len(slot.tasks)
 
 
+def ground_quality_gap(vehicles, rsus, potential_rates, bandwidth_by_node, spectral_cap):
+    """以每车的最佳地面独占速率衡量潜在无线缺口。"""
+    return math.fsum(1.-min(1.,max((potential_rates.get((v,n.node_id),0.)
+                                  / (bandwidth_by_node[n.node_id]*spectral_cap) for n in rsus),default=0.))
+                     for v in vehicles)/len(vehicles)
+
+
+def centered_ema(values, delta):
+    """首个实测值初始化，之后只按时间顺序吸收已到达的观测。"""
+    previous = None
+    result = []
+    for value in values:
+        previous = value if previous is None else delta*previous + (1.-delta)*value
+        result.append(previous)
+    return result
+
+
 def coordination_values(evaluator, proposed_cache_state, old_targets, proposed_targets, cache_cost):
     """比较共同短窗中的四种动作，报告完整已知飞行计划的区间外成本。"""
     from uav_mobility_controller import movement_cost

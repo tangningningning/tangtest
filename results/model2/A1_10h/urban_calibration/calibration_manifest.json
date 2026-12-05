@@ -1,0 +1,185 @@
+{
+  "status": "frozen",
+  "protocol": "nearest_legal_static_urban_orthogonal_kkt_self_consistent_abc_v1",
+  "topology_id": "a1efeb1c6b9e0ec31a410c846424a2d40d9bbfc1134a6bc910d3894f889ed407",
+  "aggregation": "system_vehicle_weighted_s",
+  "configuration_basis_sha256": "e85fe31667f52a993c83a4cb41d59278e63713c42bc7e874afb642bf1cae1ec5",
+  "configuration_sha256": "9c9e9f82b1189601afc3574c95fb9755fac137fe86fdf03e4ebce097e5c3df57",
+  "input_fingerprints": {
+    "cache_lstm_mappo.py": "060ad688f4017cb0bd39842b559b0d854c770640cab496db2572f9525f18415f",
+    "cloud_kkt.py": "4ee232d4342d80609a407630004a14ea8b4dcda29ac913d797985509c592dc0c",
+    "communication_model.py": "ba213f18e9fdc9bafc96a8b15641ef99725f078e43717771d016152e01b6f393",
+    "config/project_config.final_candidate.json": "9c9e9f82b1189601afc3574c95fb9755fac137fe86fdf03e4ebce097e5c3df57",
+    "config/scenarios/A1_urban_buildings.json": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b",
+    "config/scenarios/A1_urban_candidate.json": "c5c65b97207f6a02e374ceb561ceb11785ae62ca29becab73e4eeee3a5cb233f",
+    "cpu_kkt.py": "e499e2dbd6baf30774d7e2fa36841cc6411a9855a05874a5364050a3e1637d17",
+    "data/model2_preparation/A1_10h_stage6/split_manifest.json": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/run_metadata.json": "ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_second.csv": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+    "network_topology.py": "65ae4fca14c708590930073521609720376528cc0dbe1f9e35f8f6a862e9a761",
+    "offloading_ga.py": "54056920baca47899e4a806c2d5aad3150d6a3f870985e88a86cbeb840fac59f",
+    "prepare_run_inputs.py": "bac4fd7c09cdc7d87b93d1db16c7820c724f4a6f05df077989cc4b63749fd5c4",
+    "project_configuration.py": "c830de63a9f8b7e729ae015984548401ba6441659921d007cae68af1fe20534c",
+    "reports/GA-KKT正式参数建议_v2.json": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813",
+    "results/model2/A1_10h/calibration/orthogonal_equal/calibration_task_manifest.json": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
+    "simulation_environment.py": "98af3fe3dc05196d11aa315aeb4685550beb5810dceb1bfe704ce3fa7541ef6c",
+    "solve_snapshot.py": "022be4f05ed678b77879105369e2b30e557e0a9da1ceaba9262fd19eb6036570",
+    "task_generation.py": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
+    "uav_mobility_controller.py": "b0a7dc237a3b254fe851146e7115dc4f2ffc4a226048a76108117f87154778a9",
+    "模型2.pdf": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66",
+    "results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c"
+  },
+  "file_sha256": {
+    "calibration_task_manifest.json": "273e5d68685a2222880fbe048761e49f0207013dfa1f0da6be74521f61e9d285",
+    "service_reference_delays.json": "bd563c166d9aad9a251c04a0cb142548bee7fba9f8c9ff2f4e2613fe67b56afc"
+  },
+  "aggregation_results": {
+    "task_pooled_s": {
+      "seconds": {
+        "1": 3.128898133880449,
+        "2": 2.7875584981940356,
+        "3": 2.406059226474566,
+        "4": 2.043482140254927,
+        "5": 1.7254330958851383,
+        "6": 1.4303956121212758,
+        "7": 6.002730206849948,
+        "8": 4.444784757383739,
+        "9": 2.963778182974829,
+        "10": 1.437031718308817
+      },
+      "iterations": 28,
+      "maximum_log_residual": 5.297762228906322e-12,
+      "denominator": [
+        28248.0,
+        16211.0,
+        11694.0,
+        9000.0,
+        7681.0,
+        6714.0,
+        5966.0,
+        5278.0,
+        4738.0,
+        4454.0
+      ]
+    },
+    "equal_nonempty_slot_s": {
+      "seconds": {
+        "1": 2.823222547654402,
+        "2": 2.5539316706500554,
+        "3": 2.2074112838120326,
+        "4": 1.8777864507410842,
+        "5": 1.5962559458094283,
+        "6": 1.3524822824226255,
+        "7": 5.3290091541280615,
+        "8": 4.025732615421892,
+        "9": 2.71472450228295,
+        "10": 1.3297037439324837
+      },
+      "iterations": 31,
+      "maximum_log_residual": 5.95790083934844e-12,
+      "denominator": [
+        3600.0,
+        3544.0,
+        3431.0,
+        3293.0,
+        3143.0,
+        2987.0,
+        2862.0,
+        2711.0,
+        2592.0,
+        2545.0
+      ]
+    },
+    "system_vehicle_weighted_s": {
+      "seconds": {
+        "1": 2.850851016086091,
+        "2": 2.5444510493782397,
+        "3": 2.194270710182294,
+        "4": 1.8616843927985172,
+        "5": 1.5611407176158651,
+        "6": 1.3005004999830083,
+        "7": 5.68662085918746,
+        "8": 4.196275746678602,
+        "9": 2.794514297275819,
+        "10": 1.351147843571413
+      },
+      "iterations": 27,
+      "maximum_log_residual": 8.989475830389893e-12,
+      "denominator": [
+        1017.6069476362834,
+        584.3879959071451,
+        421.2036091210552,
+        324.14368101319116,
+        276.7491749551775,
+        241.39032769569835,
+        213.54189386369964,
+        190.97741191777467,
+        169.52276899861002,
+        160.47618889136464
+      ]
+    }
+  },
+  "event_thresholds": {
+    "ema_delta": 0.8,
+    "hit_threshold": {
+      "value": 0.7788194728644293,
+      "quantile": 0.25,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.6890040255017388,
+      "maximum": 0.878995011606677
+    },
+    "load_imbalance_threshold": {
+      "value": 1.937066666666667,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.21304888888888893,
+      "maximum": 4.853048888888889
+    },
+    "supply_gap_threshold": {
+      "value": 0.011271100731059374,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 1.0830017601759578e-05,
+      "maximum": 0.02956147167355254
+    },
+    "ground_quality_gap_diagnostic_threshold": {
+      "value": 0.0,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.0,
+      "maximum": 0.0
+    },
+    "diagnostic_exceedance": {
+      "hit": 0.24979160878021672,
+      "gap": 0.0,
+      "both": 0.0,
+      "either": 0.24979160878021672,
+      "eligible_slots": 3599,
+      "hit_count": 899,
+      "gap_count": 0,
+      "both_count": 0,
+      "either_count": 899,
+      "rising_count": 295,
+      "repeated_count": 604
+    }
+  },
+  "event_threshold_provenance": {
+    "status": "recomputed_on_reused_frozen_task_batch",
+    "source_task_manifest_sha256": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
+    "supply_gap_layout": "training_only_diversified",
+    "popular_gap_quantile": {
+      "value": 0.0,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.0,
+      "maximum": 0.0
+    },
+    "diagnostics_path": "results/model2/A1_10h/urban_freeze/trigger_prewarm.json"
+  }
+}

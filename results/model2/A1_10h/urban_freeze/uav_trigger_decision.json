@@ -1,0 +1,139 @@
+{
+  "final": "load_imbalance_only",
+  "added_events": 0,
+  "ground_threshold_diagnostic": 0.0,
+  "controls": [
+    {
+      "source_time_s": 22311.0,
+      "previous_imbalance": 0.40703999999999985,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 22651.0,
+      "previous_imbalance": 0.4895288888888888,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 22991.0,
+      "previous_imbalance": 0.26040888888888897,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 23211.0,
+      "previous_imbalance": 0.5195377777777777,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 23551.0,
+      "previous_imbalance": 0.37404444444444446,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 23891.0,
+      "previous_imbalance": 0.5266488888888888,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 24111.0,
+      "previous_imbalance": 0.7280355555555558,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 24451.0,
+      "previous_imbalance": 0.48270222222222237,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.3018984092646897
+    },
+    {
+      "source_time_s": 24791.0,
+      "previous_imbalance": 0.44800000000000006,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 25011.0,
+      "previous_imbalance": 0.5525333333333334,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 25351.0,
+      "previous_imbalance": 0.5441422222222221,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    },
+    {
+      "source_time_s": 25691.0,
+      "previous_imbalance": 0.6153955555555556,
+      "ground": {
+        "raw": 0.0,
+        "ema": 0.0
+      },
+      "load_trigger": false,
+      "extended_trigger": false,
+      "selected_net_gain": 0.0
+    }
+  ]
+}

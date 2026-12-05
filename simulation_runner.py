@@ -221,18 +221,20 @@ class IntegratedSystem:
         else:
             task_source = None
         urban = p['communication'].parameters.urban
+        system = p['documents']['system']
+        request_identity = (system['data']['dataset_id'],job['split_id'],job['task_seed'],episode_identity(job))
         request_history = ()
         registered = p.get('request_history_by_episode', {}).get(episode_identity(job))
         if registered is not None:
             source = registered['source_identity']
-            expected = (p['documents']['system']['data']['dataset_id'],job['split_id'],job['task_seed'],episode_identity(job))
-            if tuple(source) != expected:
+            if tuple(source) != request_identity:
                 raise ConfigurationError('Request prewarm source is not the current frozen task realization')
             request_history = registered['counts']
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
             observation_window_time_s=window, frozen_task_source=task_source,
             history_split_start_time_s=split['start_time_s'] if p['episode_plan_path'] is not None else None,
             urban_propagation=urban, request_history=request_history,
+            request_prewarm_identity=request_identity if system.get('synthetic_request_prewarm') and not request_history else None,
             **deepcopy(p['environment_kwargs']))
         try:
             cache, uav = p['documents']['cache'], p['documents']['uav']
@@ -331,6 +333,7 @@ class SlotTrace:
             'predicted_vehicle_count': len(current_forecast.positions_by_vehicle) if current_forecast else None,
             'prediction_status': motion.forecast_status, 'task_count': len(slot.tasks),
             'cache_event': cache['triggered'], 'cache_changed_nodes': changed,
+            **({'cache_signal': cache['signal']} if cache.get('signal') is not None else {}),
             'uav_event': motion.triggered, 'uav_control_status': motion.status,
             'uav_lookahead': motion.lookahead,
             'uav_current_positions': motion.current_positions, 'uav_targets': motion.targets,

@@ -1,5 +1,8 @@
 # 保存进入实验指纹协议的输入字节，包括换行
 /config/project_config.json -text
+/config/project_config.final_candidate.json text eol=lf
+/config/scenarios/A1_urban_candidate.json text eol=lf
+/config/scenarios/A1_urban_buildings.json text eol=lf
 /task_generation.py -text
 /data/model2_preparation/**/dataset_manifest.json -text
 /data/model2_preparation/**/split_manifest.json -text
@@ -10,6 +13,7 @@
 /reports/GA-KKT正式参数建议_v2.json -text
 /results/model2/A1_10h/calibration/*.json text eol=lf
 /results/model2/A1_10h/calibration/orthogonal_equal/*.json text eol=lf
+/results/model2/A1_10h/urban_calibration/*.json text eol=lf
 /results/model2/A1_10h/calibration/task_records.jsonl -text
 /results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl -text
 /results/model2/A1_10h/ga_b_orthogonal_multisnapshot_acceptance.json text eol=lf

@@ -326,6 +326,11 @@ def quality_statistics_basis(communication, references):
 
 def load_rsu_popularity_settings(system):
     """读取正式统计配置，运行及只读验收共用。"""
+    synthetic = system.get('synthetic_request_prewarm', False)
+    if type(synthetic) is not bool or (synthetic and (system.get('popularity_window_slots') != 120
+            or system.get('rsu_request_association_strategy') != 'nearest_covered_rsu'
+            or not system.get('execution', {}).get('episode_plan_path'))):
+        raise ConfigurationError('合成预热要求120秒窗口、最近覆盖RSU归属及冻结回合清单')
     return {
         'popularity_window_slots': validate_popularity_window_slots(system.get('popularity_window_slots')),
         'rsu_request_association_strategy': validate_rsu_request_association_strategy(
@@ -401,7 +406,7 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
         issues.append('cache.training_semantics: event-GAE schema required')
     network = None if standalone else construct(NetworkParameters, cache.get('network'), 'cache.network')
     trigger = None if standalone else construct(TriggerParameters,cache.get('trigger'),'cache.trigger',
-                                                optional=('supply_gap_threshold',))
+                                                optional=('supply_gap_threshold','rising_edge_only'))
     weights = construct(UtilityWeights, cache.get('utility'), 'cache.utility')
     seed = cache.get('torch_random_seed')
     fresh_training = mode == 'train' and system.get('policy', {}).get('checkpoint_path') is None

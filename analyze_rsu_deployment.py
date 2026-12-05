@@ -5,6 +5,7 @@ import csv
 import gzip
 import json
 import math
+from statistics import fmean
 from dataclasses import replace
 from itertools import combinations
 from pathlib import Path
@@ -336,6 +337,7 @@ class DelayDiagnostic:
         w = self.weights
         utility = (w['alpha_hit']*expected - w['alpha_delay']*outcome.fitness
                    - w['beta_cache']*cache_cost - w['beta_movement']*motion_cost)
+        resource_use = {}
         for node, kind in labels.items():
             ids = [key for key, value in outcome.assignments.items() if node == value]
             is_cloud = kind == 'cloud'
@@ -346,13 +348,19 @@ class DelayDiagnostic:
                                   else outcome.links_by_task[key].bandwidth_hz) for key in ids)
             if used_cpu > cpu*(1+1e-12) or used_link > upload*(1+1e-12):
                 raise ValueError(f'{name}/{slot} 超出 {node} 资源约束')
+            resource_use[node] = dict(cpu=used_cpu/cpu, uplink=used_link/upload)
         metrics = dict(source_time_s=time, slot=slot, tasks=len(tasks), by_class=by_class, node_loads=loads,
             expected_hit=expected, actual_hit=actual, mean_completion_s=outcome.mean_completion_delay_s,
             mean_upload_s=float(np.mean([d['upload_delay_s'] for d in outcome.task_delays.values()])),
             mean_compute_s=float(np.mean([d['compute_delay_s'] for d in outcome.task_delays.values()])),
             mean_normalized_delay=outcome.fitness, utility=utility, rsu_imbalance=load_imbalance(
                 {key: val for key, val in loads.items() if labels[key]=='rsu'}, tuple(n.node_id for n in rsus)),
-            edge_imbalance=load_imbalance(loads, loads))
+            edge_imbalance=load_imbalance(loads, loads), resource_use=resource_use,
+            p95_completion_s=float(np.quantile([d['completion_delay_s'] for d in outcome.task_delays.values()],.95)),
+            mean_legal_nodes=fmean(sum(n != topo.cloud.node_id for n in domain)
+                                   for domain in snapshot.legal.nodes_by_task.values()),
+            single_legal_fraction=fmean(sum(n != topo.cloud.node_id for n in domain)==1
+                                        for domain in snapshot.legal.nodes_by_task.values()))
         return metrics, outcome
 
 

@@ -262,7 +262,8 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     effective,cache_triggered,cache_cost=cache_runner.begin_slot(raw,previous_velocity)
     timings['cache']=perf_counter()-started
     emit('cache', snapshot=effective, triggered=cache_triggered, cost=cache_cost,
-         previous_velocities=previous_velocity, previous_loads=dict(cache_runner.loads))
+         previous_velocities=previous_velocity, previous_loads=dict(cache_runner.loads),
+         signal=getattr(cache_runner,'cache_signal',None))
     target_optimizer.previous_labels = dict(previous_labels or {})
     started=perf_counter()
     decision = controller.decide(effective, cache_runner.loads, predictor, target_optimizer)

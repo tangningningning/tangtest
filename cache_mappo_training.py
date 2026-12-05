@@ -21,6 +21,7 @@ class TriggerParameters:
     ema_delta: float
     hit_threshold: float
     supply_gap_threshold: float | None = None
+    rising_edge_only: bool = False
 
     def __post_init__(self):
         if (any(not isinstance(v, (int, float)) or isinstance(v, bool)
@@ -31,6 +32,14 @@ class TriggerParameters:
         gap = self.supply_gap_threshold
         if gap is not None and (isinstance(gap,bool) or not isinstance(gap,(int,float)) or not math.isfinite(gap) or gap < 0):
             raise ValueError('Supply gap threshold must be finite and nonnegative')
+        if type(self.rising_edge_only) is not bool:
+            raise ValueError('缓存事件边沿开关必须为布尔值')
+
+    def conditions(self, hit_ema, gap_ema):
+        hit = hit_ema is not None and hit_ema < self.hit_threshold
+        gap = (self.supply_gap_threshold is not None and gap_ema is not None
+               and gap_ema > self.supply_gap_threshold)
+        return hit, gap
 
 
 @dataclass
@@ -99,6 +108,8 @@ class CacheEpisodeRunner:
         self.loads = {n: 0. for n in self.networks.node_ids}
         self.ema = None
         self.gap_ema = None
+        self.cache_condition = False
+        self.cache_signal = None
         self.communication = communication
         self.service_references = service_references
         self.channel_observation = (trigger.supply_gap_threshold is not None
@@ -128,9 +139,13 @@ class CacheEpisodeRunner:
                 self.states[node] = actor.encode(inputs[node], self.states[node])
                 self.record.local_inputs[node].append(inputs[node])
                 self.record.hidden_states[node].append(tuple(t.detach().cpu().clone() for t in self.states[node]))
-        gap_threshold = self.trigger.supply_gap_threshold
-        triggered = slot.slot >= 2 and (self.ema < self.trigger.hit_threshold
-            or (gap_threshold is not None and self.gap_ema > gap_threshold))
+        hit_low, gap_high = self.trigger.conditions(self.ema, self.gap_ema)
+        condition = slot.slot >= 2 and (hit_low or gap_high)
+        triggered = condition and (not self.trigger.rising_edge_only or not self.cache_condition)
+        self.cache_condition = condition
+        if self.trigger.supply_gap_threshold is not None:
+            self.cache_signal = dict(previous_hit_ema=self.ema, previous_supply_gap_ema=self.gap_ema,
+                                     hit_low=hit_low, gap_high=gap_high, condition=condition)
         cost = 0.
         if triggered:
             global_state = global_features(slot, self.networks, self.loads, self.ema, previous_uav_velocities)

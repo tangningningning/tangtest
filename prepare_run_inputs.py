@@ -357,7 +357,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
     numerators = np.zeros((len(methods),size,size),dtype=np.float64)
     denominators = np.zeros((len(methods),size),dtype=np.float64)
     observed_windows = []
-    hit_observations, imbalance_observations, gap_terms = [], [], []
+    hit_observations, imbalance_observations, gap_terms, ground_terms = [], [], [], []
     for split in splits:
         window = (split['start_time_s'],split['end_time_s'])
         seen = empty_slots = 0
@@ -384,9 +384,12 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
                         loads = node_demand_loads(slot, assignments, env.step_length_s)
                         imbalance_observations.append(load_imbalance(loads, loads))
                         if urban:
-                            from urban_adaptation import service_supply_gap
+                            from urban_adaptation import ground_quality_gap, service_supply_gap
                             seconds,_ = service_supply_gap(slot,potential)
                             gap_terms.append(tuple(seconds[f]/vehicles for f in TASK_TYPES))
+                            ground_terms.append(ground_quality_gap(slot.active_vehicle_ids,slot.rsus,potential,
+                                                model.parameters.edge_bandwidth_hz_by_node,
+                                                model.parameters.max_spectral_efficiency_bps_hz))
                     observed = counts>0
                     equal_slot = np.divide(1.,counts,out=np.zeros(size),where=observed)
                     numerators += np.stack((terms,terms*equal_slot[:,None],terms/vehicles))
@@ -419,15 +422,27 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
             hit_threshold=calibration_quantile(hit_observations, 0.25),
             load_imbalance_threshold=calibration_quantile(imbalance_observations, 0.75))
         if urban:
+            from urban_adaptation import centered_ema
             reference = candidates['system_vehicle_weighted_s']['seconds']
-            gap = np.asarray(gap_terms) @ (1/np.asarray([reference[f] for f in TASK_TYPES]))
-            for i in range(1,len(gap)):
-                gap[i] = ema_delta*gap[i-1]+(1-ema_delta)*gap[i]
+            raw_gap = np.asarray(gap_terms) @ (1/np.asarray([reference[f] for f in TASK_TYPES]))
+            active_slots = [window['active_slots'] for window in observed_windows]
+            boundaries = np.r_[0,np.cumsum(active_slots)]
+            gap = np.asarray([v for a,b in zip(boundaries[:-1],boundaries[1:]) for v in centered_ema(raw_gap[a:b],ema_delta)])
+            ground = [v for a,b in zip(boundaries[:-1],boundaries[1:]) for v in centered_ema(ground_terms[a:b],ema_delta)]
             thresholds['supply_gap_threshold'] = calibration_quantile(gap,.75)
-            hit = np.asarray(hit_observations) < thresholds['hit_threshold']['value']
-            supply = gap > thresholds['supply_gap_threshold']['value']
+            thresholds['ground_quality_gap_diagnostic_threshold'] = calibration_quantile(ground,.75)
+            eligible = np.ones(len(gap),dtype=bool)
+            eligible[boundaries[1:]-1] = False
+            hit = (np.asarray(hit_observations) < thresholds['hit_threshold']['value'])[eligible]
+            supply = (gap > thresholds['supply_gap_threshold']['value'])[eligible]
+            either = hit|supply
+            active_starts = np.isin(np.flatnonzero(eligible),boundaries[:-1])
+            rising = either & (np.r_[True,~either[:-1]]|active_starts)
             thresholds['diagnostic_exceedance'] = dict(hit=float(hit.mean()),gap=float(supply.mean()),
-                                                       both=float((hit&supply).mean()),either=float((hit|supply).mean()))
+                both=float((hit&supply).mean()),either=float(either.mean()),
+                eligible_slots=int(eligible.sum()),hit_count=int(hit.sum()),gap_count=int(supply.sum()),
+                both_count=int((hit&supply).sum()),either_count=int(either.sum()),rising_count=int(rising.sum()),
+                repeated_count=int((either&~rising).sum()))
     verify_sources(inputs)
     return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
         topology_id=topology.topology_id,protocol=('nearest_legal_static_urban_orthogonal_kkt_self_consistent_abc_v1'
@@ -483,6 +498,7 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
         task_manifest_digest = hashlib.sha256(artifacts[task_path.name]).hexdigest()
         trigger['hit_threshold'] = thresholds['hit_threshold']['value']
         trigger['supply_gap_threshold'] = thresholds['supply_gap_threshold']['value']
+        trigger['rising_edge_only'] = thresholds['diagnostic_exceedance']['repeated_count'] > 0
         control['load_imbalance_threshold'] = thresholds['load_imbalance_threshold']['value']
         threshold_provenance = dict(status='recomputed_on_reused_frozen_task_batch',source_task_manifest_sha256=history_digest)
     else:

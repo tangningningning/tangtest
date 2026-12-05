@@ -345,30 +345,43 @@ def verify_buildings(scene, lanes, nodes, grid):
         raise ValueError('建筑物平面范围相互重叠')
 
 
-def forecast_probe(root, inputs, diag, edges, frames, focal, original, diverse, switch_cost, *, compare_paths=False):
+def forecast_probe(root, inputs, diag, edges, frames, focal, original, diverse, switch_cost, *,
+                   compare_paths=False, history_frames=None, predictor=None, previous_targets=None,
+                   episode_id='urban-prediction-check'):
+    from time import perf_counter
+
     docs=inputs['docs']; control=docs['uav']; info=control['informer']; top=diag.topology
-    predictor=InformerPredictor(InformerParameters(**info['architecture']),root/info['weights_path'],
-                               root/info['training_statistics_path'],info['scene_id'])
-    predictor.load()
+    if predictor is None:
+        predictor=InformerPredictor(InformerParameters(**info['architecture']),root/info['weights_path'],
+                                   root/info['training_statistics_path'],info['scene_id'])
+        predictor.load()
     index=focal[0]
     manager=VehicleManager()
-    for slot,time,vehicles,_ in frames[max(0,index-32):index]:
+    for slot,time,vehicles,_ in frames[max(0,index-32):index] if history_frames is None else history_frames:
         _,_,_,histories,eligible=manager.update(slot,float(time),vehicles.values())
-    snapshot=diag.snapshot(focal,edges,original,'urban-prediction-check')
+    snapshot=diag.snapshot(focal,edges,original,episode_id)
     slot=replace(snapshot.environment,position_history_by_vehicle=histories,history_eligible_vehicle_ids=eligible)
     motion = motion_for_scene(MotionParameters(1.,top.bounds_xy_m,top.minimum_separation_m,
         {u.node_id:u.max_horizontal_speed_m_per_s for u in slot.uavs},top.energy_j_per_meter_by_node,
         top.energy_reference_j_by_node),slot.uavs,diag.comm.parameters.urban)
     p=ForwardEvaluationParameters(diag.comm,diag.ga,None,UtilityWeights(**diag.weights),
         control['forward_evaluation']['scenario_count'],control['forward_evaluation']['random_seed'],
-        diag.policy,diag.protocol,dict(dataset_id=diag.dataset,topology_id=slot.topology_id,episode_id='urban-prediction-check'),
+        diag.policy,diag.protocol,dict(dataset_id=diag.dataset,topology_id=slot.topology_id,episode_id=episode_id),
         diag.provider,diag.provenance)
     total_slots=index+10
+    started = perf_counter()
     forecast=predictor.predict(slot,total_slots)
+    prediction_s = perf_counter()-started
     optimizer=GreedyUAVTargetOptimizer(motion,total_slots,p,control['control']['coordination_rounds'])
-    initial={u.node_id:u.position_xy_m for u in slot.uavs}
+    initial=previous_targets if previous_targets is not None else {u.node_id:u.position_xy_m for u in slot.uavs}
+    started = perf_counter()
     selection=optimizer.select(slot,forecast,initial)
+    optimization_s = perf_counter()-started
     if selection.predicted_utility is None:
+        if compare_paths:
+            return dict(source_time_s=focal[1],status=selection.status, prediction_horizon=forecast.horizon,
+                        forecast_vehicles=len(forecast.positions_by_vehicle),prediction_s=prediction_s,
+                        optimization_s=optimization_s)
         raise ValueError('城市 UAV 定向快照未产生可用前瞻结果')
     result=optimizer.last_selection
     evaluator=GreedyForwardEvaluator(slot,predicted_demand(slot,forecast,total_slots),motion,total_slots,p,{},initial)
@@ -379,9 +392,18 @@ def forecast_probe(root, inputs, diag, edges, frames, focal, original, diverse, 
         if alternatives:
             movement = max(alternatives, key=lambda c:c.utility).screened.targets
     if compare_paths:
-        return dict(source_time_s=focal[1],prediction_horizon=forecast.horizon,forecast_vehicles=len(forecast.positions_by_vehicle),
+        accepted = measure_paths(evaluator,selection.targets)
+        hold = accepted if selection.targets == initial else measure_paths(evaluator,initial)
+        alternate = accepted if movement == selection.targets else measure_paths(evaluator,movement)
+        if not math.isclose(accepted['utility'],selection.predicted_utility,rel_tol=1e-9,abs_tol=1e-9):
+            raise ValueError('候选复测与控制器最优结果不一致')
+        return dict(source_time_s=focal[1],status=selection.status,prediction_horizon=forecast.horizon,forecast_vehicles=len(forecast.positions_by_vehicle),
                     rounds=len(result.rounds),candidate_budget=3,scenarios=p.scenario_count,accepted=selection.targets,
-                    movement_candidate=movement,hold=measure_paths(evaluator,initial),move=measure_paths(evaluator,movement))
+                    movement_candidate=movement,hold=hold,move=alternate,selected_path=accepted,
+                    prediction_s=prediction_s,optimization_s=optimization_s,
+                    proxy_candidates=sum(r.screening.proxy_evaluations for r in result.rounds),
+                    exact_candidates=sum(len(r.exact_candidates) for r in result.rounds),
+                    ga_calls=selection.ga_calls)
     edited=CacheManager(edges,initial_cache_by_node=diverse,service_sizes_bit=top.service_sizes_bit).snapshot(slot.slot)
     values=coordination_values(evaluator,edited,initial,movement,switch_cost)
     refs=diag.provider.service_reference_times_s
@@ -413,7 +435,9 @@ def measure_paths(evaluator, targets):
             peak_rsu_load=max(loads[n.node_id] for n in slot.rsus), normalized_delay=result.fitness))
 
     score=evaluator.evaluate(targets,observe=observe)
-    _,_,path,vel=evaluator.trajectory(targets)
+    feasible,reason,path,vel=evaluator.trajectory(targets)
+    if not feasible:
+        raise ValueError(f'UAV 对照轨迹不可行 {reason}')
     horizon=evaluator.demand.horizon
     return dict(utility=score,final_reached_positions=path[horizon],
         movement_cost=math.fsum(movement_cost(v,evaluator.motion) for v in vel[:horizon]),

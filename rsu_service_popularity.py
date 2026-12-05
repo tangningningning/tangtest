@@ -183,10 +183,11 @@ class RSUServicePopularity:
         self._last_slot = 0
         self._last_time = None
         self._preloaded = 0
+        self._history_source = None
 
-    def seed_history(self, timed_counts, episode_start_s, rsus):
+    def seed_history(self, timed_counts, episode_start_s, rsus, *, source=None):
         """仅初始化正式首槽之前的连续只读需求计数。"""
-        if self._last_slot or self._last_time is not None or self.window_slots is None:
+        if self._last_slot or self._last_time is not None or self._history_source is not None or self.window_slots is None:
             raise ValueError('需求历史只能在已配置窗口的回合开始前导入一次')
         history = tuple(timed_counts)
         if len(history) > self.window_slots:
@@ -204,8 +205,9 @@ class RSUServicePopularity:
             self._last_time = history[-1][0]
             self._rsu_ids = ids
             self._preloaded = len(history)
+        self._history_source = source
 
-    def configuration_metadata(self, rsu_count: int):
+    def configuration_metadata(self, rsu_count: int, observed=None):
         """运行配置和每槽输出共用同一组实际参数。"""
         return {
             'rsu_request_association_strategy': self.strategy,
@@ -214,6 +216,9 @@ class RSUServicePopularity:
             'window_duration_s': self.window_slots * self.slot_duration_s if self.window_slots is not None else None,
             'rsu_count': rsu_count,
             **({'preloaded_request_slots': self._preloaded} if self._preloaded else {}),
+            **({'history_source': self._history_source, 'history_coverage_s': self._preloaded*self.slot_duration_s,
+                'warming_up': (self._preloaded if observed is None else observed) < self.window_slots}
+               if self._history_source is not None else {}),
         }
 
     def advance(self, slot: EnvironmentSlot, association_by_vehicle=None) -> RSUPopularitySnapshot:
@@ -248,7 +253,7 @@ class RSUServicePopularity:
             slot.slot - observed + 1 if observed else None, MappingProxyType(by_rsu), events,
             MappingProxyType({f: unassociated[f] for f in TASK_TYPES}),
             MappingProxyType({f: unresolved_by_service[f] for f in TASK_TYPES}),
-            MappingProxyType(self.configuration_metadata(len(rsu_ids))))
+            MappingProxyType(self.configuration_metadata(len(rsu_ids),observed)))
 
     def _node_result(self, node, current, observed):
         current_counts = MappingProxyType({f: current[node, f] for f in TASK_TYPES})
@@ -258,16 +263,13 @@ class RSUServicePopularity:
         total = sum(window.values())
         unresolved = self._unresolved[node]
         rates = distribution = None
-        if observed < self.window_slots:
-            status = 'warming_up'
-        elif unresolved:
-            status = 'association_unresolved'
-        else:
-            duration = self.window_slots * self.slot_duration_s
+        if not unresolved and (observed == self.window_slots or (observed and self._history_source is not None)):
+            duration = observed * self.slot_duration_s
             rates = MappingProxyType({f: count / duration for f, count in window.items()})
-            status = 'ready' if total else 'no_requests'
             if total:
                 distribution = MappingProxyType({f: count / total for f, count in window.items()})
+        status = ('warming_up' if observed < self.window_slots else 'association_unresolved' if unresolved
+                  else 'ready' if total else 'no_requests')
         return LocalServicePopularity(current_counts, MappingProxyType(window), total, unresolved,
                                       rates, distribution, status)
 

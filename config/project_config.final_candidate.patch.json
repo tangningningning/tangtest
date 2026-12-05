@@ -1,0 +1,148 @@
+[
+  {
+    "op": "add",
+    "path": "/runtime/communication/urban_scenario_path",
+    "value": "config/scenarios/A1_urban_candidate.json"
+  },
+  {
+    "op": "add",
+    "path": "/runtime/communication/urban_scenario_sha256",
+    "value": "c5c65b97207f6a02e374ceb561ceb11785ae62ca29becab73e4eeee3a5cb233f"
+  },
+  {
+    "op": "add",
+    "path": "/runtime/communication/urban_buildings_sha256",
+    "value": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b"
+  },
+  {
+    "op": "add",
+    "path": "/runtime/communication/max_spectral_efficiency_bps_hz",
+    "value": 7.40625
+  },
+  {
+    "op": "replace",
+    "path": "/runtime/communication/noise_power_spectral_density_w_per_hz",
+    "value": 2.006694593468753e-20
+  },
+  {
+    "op": "replace",
+    "path": "/runtime/reference_calibration/output_directory",
+    "value": "results/model2/A1_10h/urban_calibration"
+  },
+  {
+    "op": "replace",
+    "path": "/cache_mappo/training_feature_statistics_path",
+    "value": "results/model2/A1_10h/urban_calibration/cache_statistics.json"
+  },
+  {
+    "op": "replace",
+    "path": "/runtime/data/feature_statistics_id",
+    "value": "ae56f4668bc7ac54e3c1423b0c246faf8c94909d62d2de41d405e84bbfc4524e"
+  },
+  {
+    "op": "replace",
+    "path": "/uav_control/forward_evaluation/task_reference/by_service_s",
+    "value": {
+      "1": 2.850851016086091,
+      "2": 2.5444510493782397,
+      "3": 2.194270710182294,
+      "4": 1.8616843927985172,
+      "5": 1.5611407176158651,
+      "6": 1.3005004999830083,
+      "7": 5.68662085918746,
+      "8": 4.196275746678602,
+      "9": 2.794514297275819,
+      "10": 1.351147843571413
+    }
+  },
+  {
+    "op": "add",
+    "path": "/cache_mappo/state_feature_mode",
+    "value": "communication_quality_45"
+  },
+  {
+    "op": "add",
+    "path": "/cache_mappo/trigger/supply_gap_threshold",
+    "value": 0.011271100731059374
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/0/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/1/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/2/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/3/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/4/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/5/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/6/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/7/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/rsu/nodes/8/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/uav/nodes/0/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/uav/nodes/1/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "replace",
+    "path": "/network/node_groups/uav/nodes/2/communication/uplink_noise_power_w",
+    "value": 4.013389186937506e-13
+  },
+  {
+    "op": "add",
+    "path": "/runtime/synthetic_request_prewarm",
+    "value": true
+  },
+  {
+    "op": "replace",
+    "path": "/cache_mappo/trigger/hit_threshold",
+    "value": 0.7788194728644293
+  },
+  {
+    "op": "add",
+    "path": "/cache_mappo/trigger/rising_edge_only",
+    "value": true
+  },
+  {
+    "op": "replace",
+    "path": "/uav_control/control/load_imbalance_threshold",
+    "value": 1.937066666666667
+  }
+]
