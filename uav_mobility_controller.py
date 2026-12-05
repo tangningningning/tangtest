@@ -48,7 +48,8 @@ def inside(point,bounds):
     return len(point)==2 and all(math.isfinite(float(v)) for v in point) and all(bounds[0][i]<=point[i]<=bounds[1][i] for i in (0,1))
 
 
-def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_targets,horizon,*,track_cache=None):
+def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_targets,horizon,*,track_cache=None,
+                     diagnostic=None):
     """返回可行标记、原因、全部离散位置及区间速度。
     
     新目标受预测时域可达距离限制；原目标仅豁免该项，所有目标均检查直到T的各端点。
@@ -56,16 +57,34 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
     parameters.validate(positions)
     if set(targets)!=set(positions):raise MotionUnavailable('Incomplete joint UAV target')
     if not 1<=current_slot<=total_slots:raise MotionUnavailable('Invalid motion time index')
+    if diagnostic is not None:
+        diagnostic.update(safe_spacing=None, speed_and_reach=None, inside_bounds=None, motion_feasible=False, failure_step=None)
     for node,target in targets.items():
-        if not inside(target,parameters.bounds_xy_m):return False,'target_out_of_bounds',(),()
+        if not inside(target,parameters.bounds_xy_m):
+            if diagnostic is not None:
+                diagnostic['inside_bounds'] = False
+            return False,'target_out_of_bounds',(),()
         if old_targets is None or target!=old_targets.get(node):
             if math.dist(positions[node],target)>parameters.max_speed_by_node[node]*horizon*parameters.slot_duration_s+1e-9:
+                if diagnostic is not None:
+                    diagnostic['speed_and_reach'] = False
                 return False,'new_target_outside_prediction_reach',(),()
+    if diagnostic is not None:
+        diagnostic['speed_and_reach'] = True
     path=[dict(positions)];velocities=[]
     def valid(points):
         ids=sorted(points)
         return all(inside(p,parameters.bounds_xy_m) for p in points.values()) and all(math.dist(points[a],points[b])+1e-9>=parameters.minimum_separation_m for i,a in enumerate(ids) for b in ids[i+1:])
-    if not valid(path[0]):return False,'current_joint_position_infeasible',(),()
+    def record_failed_endpoint(points, step):
+        if diagnostic is not None:
+            ids = sorted(points)
+            diagnostic.update(failure_step=step,
+                inside_bounds=all(inside(p,parameters.bounds_xy_m) for p in points.values()),
+                safe_spacing=all(math.dist(points[a],points[b])+1e-9>=parameters.minimum_separation_m
+                                 for i,a in enumerate(ids) for b in ids[i+1:]))
+    if not valid(path[0]):
+        record_failed_endpoint(path[0],0)
+        return False,'current_joint_position_infeasible',(),()
     if parameters.no_fly_by_node:
         from urban_propagation import flight_segment_blocked
         if any(flight_segment_blocked(p, p, parameters.no_fly_by_node.get(n, ())) for n,p in positions.items()):
@@ -94,11 +113,17 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
         else:
             new={n:tracks[n][step][0] for n in positions}
             speeds={n:tracks[n][step][1] for n in positions}
-        if not valid(new):return False,'remaining_discrete_trajectory_infeasible',(),()
+        if not valid(new):
+            record_failed_endpoint(new,step+1)
+            return False,'remaining_discrete_trajectory_infeasible',(),()
         if parameters.no_fly_by_node and any(flight_segment_blocked(path[-1][n], point,
                 parameters.no_fly_by_node.get(n, ())) for n,point in new.items()):
+            if diagnostic is not None:
+                diagnostic['failure_step'] = step+1
             return False,'trajectory_crosses_building_clearance',(),()
         velocities.append(speeds);path.append(new)
+    if diagnostic is not None:
+        diagnostic.update(safe_spacing=True, inside_bounds=True, motion_feasible=True)
     return True,'feasible',tuple(path),tuple(velocities)
 
 
@@ -201,6 +226,8 @@ class UAVMobilityController:
                                 if r.initial_targets[n] != c.targets[n])
                                 for c in r.screening.finalists if not c.exact_score_cached]}
                            for r in rounds]}
+            if trace is not None and getattr(trace, 'diagnostic', None) is not None:
+                lookahead['diagnostic'] = trace.diagnostic
         else:targets=self.targets
         feasible,reason,path,vel=joint_trajectory(positions,targets,self.total_slots,slot.slot,self.parameters,self.targets,horizon)
         if not feasible:raise MotionUnavailable(reason)

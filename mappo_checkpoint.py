@@ -1,6 +1,7 @@
 """MAPPO 完整批次边界的保存和恢复。"""
 
 from dataclasses import dataclass, field
+import json
 import math
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ class TrainingProgress:
     stage: str = 'between_batches'
 
 
-def training_identity(settings, source_files):
+def training_identity(settings, source_files, rollout_workers):
     root = settings['root']
     return {
         'inputs': {path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path): digest
@@ -35,7 +36,8 @@ def training_identity(settings, source_files):
         'batch_size': settings['documents']['cache']['complete_episodes_per_batch'],
         'schedule': vars(settings['training_schedule']),
         'runtime': {'numpy': np.__version__, 'torch': str(torch.__version__),
-                    'torch_cpu_threads': torch.get_num_threads()},
+                    'torch_cpu_threads': torch.get_num_threads(), 'rollout_workers': rollout_workers,
+                    'ppo_epochs': settings['ppo'].epochs},
     }
 
 
@@ -49,7 +51,7 @@ def _random_state():
 def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=None):
     """先持久化同目录临时文件，再原子替换前一完整边界。"""
     payload = {
-        'schema_version': 1, 'kind': 'model2_mappo_training_boundary', 'identity': identity,
+        'schema_version': 2, 'kind': 'model2_mappo_training_boundary', 'identity': identity,
         'progress': vars(progress),
         'networks': trainer.networks.state_dict(), 'policy_fingerprint': trainer.networks.fingerprint(),
         'actor_optimizers': {node: opt.state_dict() for node, opt in trainer.actor_optimizers.items()},
@@ -69,11 +71,41 @@ def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=
             pending.unlink(missing_ok=True)
 
 
-def restore_training_checkpoint(path, identity, trainer):
+def _verify_legacy_migration(path, payload, identity, compatibility):
+    """一次性核对列明的旧检查点与诊断改动，未列字段逐项保持严格一致。"""
+    original = payload['identity']
+    snapshot = json.loads((path.parent/'configuration_snapshot.json').read_text(encoding='utf-8'))
+    previous_code = {key: val['sha256'] for key,val in snapshot['source_files'].items() if key.startswith('code:')}
+    if (compatibility['kind'] != 'model2_mappo_checkpoint_diagnostic_migration'
+            or path.parent.name != compatibility['source_run_id']
+            or snapshot['experiment_version']['git']['commit'] != compatibility['source_git_commit']
+            or payload['log_boundary']['run_id'] != path.parent.name
+            or payload['progress']['completed_episodes'] != compatibility['source_completed_episodes']
+            or payload['policy_fingerprint'] != compatibility['source_policy_fingerprint']
+            or previous_code != original['code']):
+        raise ValueError('旧检查点、原始日志与已审核的迁移范围不一致')
+    runtime = dict(original['runtime'], rollout_workers=snapshot['rollout_workers'],
+                   ppo_epochs=snapshot['configurations']['cache']['ppo']['epochs'])
+    if runtime != identity['runtime'] or original['batch_size'] != snapshot['configurations']['cache']['complete_episodes_per_batch']:
+        raise ValueError('检查点运行环境与原始 Worker、Torch 线程或 PPO 批次设置不一致')
+    code = dict(original['code'])
+    for key, entry in compatibility['code_changes'].items():
+        if (code.get(key) != entry['before'] or identity['code'].get(key) != entry['after']
+                or not entry['reason']):
+            raise ValueError(f'迁移代码未通过逐文件绑定 {key}')
+        code[key] = entry['after']
+    if dict(original, code=code, runtime=runtime) != identity:
+        raise ValueError('迁移范围外的代码、冻结清单、输入或运行身份发生变化')
+
+
+def restore_training_checkpoint(path, identity, trainer, *, compatibility=None):
     """严格核对冻结输入与边界账目，然后还原网络、优化器及随机状态。"""
     payload = torch.load(path, map_location='cpu', weights_only=True)
-    if (payload.get('kind') != 'model2_mappo_training_boundary' or payload.get('schema_version') != 1
-            or payload.get('identity') != identity):
+    if payload.get('kind') != 'model2_mappo_training_boundary':
+        raise ValueError('Training checkpoint differs from the current code, configuration, frozen jobs or runtime')
+    if payload.get('schema_version') == 1 and compatibility is not None:
+        _verify_legacy_migration(path, payload, identity, compatibility)
+    elif (payload.get('schema_version') != 2 or compatibility is not None or payload.get('identity') != identity):
         raise ValueError('Training checkpoint differs from the current code, configuration, frozen jobs or runtime')
     progress = TrainingProgress(**payload['progress'])
     size, count = identity['batch_size'], len(identity['jobs'])

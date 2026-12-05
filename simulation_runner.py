@@ -254,6 +254,8 @@ class IntegratedSystem:
             from urban_adaptation import motion_for_scene
             motion = motion_for_scene(p['motion'], env.uavs, urban)
             optimizer = optimizer_type(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'])
+            if isinstance(optimizer, GreedyUAVTargetOptimizer) and self.mode == 'train':
+                optimizer.record_diagnostics = True
             controller = UAVMobilityController(motion, uav['control']['load_imbalance_threshold'], env.num_slots)
             return EpisodeComponents(env, collector, controller, RecordedPredictor(p['predictor']),
                                      optimizer, p['communication'], None, p['ga'], p['ga_reference_policy'],
@@ -335,7 +337,8 @@ class SlotTrace:
             'cache_event': cache['triggered'], 'cache_changed_nodes': changed,
             **({'cache_signal': cache['signal']} if cache.get('signal') is not None else {}),
             'uav_event': motion.triggered, 'uav_control_status': motion.status,
-            'uav_lookahead': motion.lookahead,
+            'uav_lookahead': ({k:v for k,v in motion.lookahead.items() if k != 'diagnostic'}
+                              if motion.lookahead else None),
             'uav_current_positions': motion.current_positions, 'uav_targets': motion.targets,
             'previous_actual_velocities': cache['previous_velocities'],
             'interval_velocities': motion.velocities, 'interval_displacements': motion.interval_displacements,
@@ -371,6 +374,18 @@ class SlotTrace:
             'cpu_by_task': result.evaluation.cpu_by_task, 'system_utility': utility,
             'anomalies': slot.coordinate_anomalies, 'completed_phases': list(self.payloads)}
         self.log.write('slots', row)
+        if motion.lookahead and motion.lookahead.get('diagnostic') is not None:
+            from uav_mobility_controller import movement_cost
+            velocities = motion.velocities or {}
+            self.log.write('uav_candidates', dict(episode_id=self.episode_id, slot=slot.slot,
+                source_time_s=slot.source_time_s, uav_event=motion.triggered,
+                actual_distance_m={node:math.hypot(*delta) for node,delta in motion.interval_displacements.items()},
+                next_actual_positions=motion.next_positions,
+                actual_interval_movement_cost=movement_cost(velocities,self.components.controller.parameters),
+                previous_interval_movement_cost=motion.previous_interval_cost,
+                target_equals_current={node:motion.targets[node]==position
+                                       for node,position in motion.current_positions.items()},
+                **motion.lookahead['diagnostic']))
         return row
 
 
@@ -587,7 +602,7 @@ def configuration_snapshot(system):
                  'uav_screening_proxy.py', 'informer_predictor.py', 'network_topology.py',
                  'rsu_service_popularity.py',
                  'parameter_initialization.py', 'prepare_task_arrivals.py', 'project_configuration.py',
-                 'solve_snapshot.py'):
+                 'solve_snapshot.py', 'request_prewarm.py', 'urban_propagation.py', 'urban_adaptation.py'):
         paths['code:'+name] = p['root']/name
     archive = p.get('task_arrival_archive')
     return {'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
@@ -771,7 +786,7 @@ def publish_selected_policy(system, directory, candidate):
 
 
 def train_complete_batches(system, log, identity, *, max_train_batches=None, resume_train_checkpoint=None,
-                           on_committed_boundary=None, workers=None):
+                           on_committed_boundary=None, workers=None, resume_compatibility=None):
     """仅在完整采集、PPO 和应做的模型选择全部结算后提交批次。"""
     p = system.settings
     size, jobs, schedule = identity['batch_size'], p['jobs'], p['training_schedule']
@@ -784,7 +799,12 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
         progress = TrainingProgress(trained=bool(initial.get('trained')),
                                     training_split_ids=sorted(initial.get('training_split_ids', ())))
     else:
-        progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer)
+        progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer,
+                                               compatibility=resume_compatibility)
+        if resume_compatibility is not None:
+            log.write('checkpoint_migration',dict(source_checkpoint=resume_train_checkpoint, resumed_after=progress.completed_episodes,
+                                                  previous_updates=progress.ppo_updates,runtime=identity['runtime'],
+                                                  compatibility=resume_compatibility))
     def save_boundary():
         log.sync()
         save_training_checkpoint(checkpoint_path, identity, trainer, progress, log_boundary={
@@ -869,7 +889,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
 
 
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
-                   auto_plot=True, rollout_workers=1):
+                   auto_plot=True, rollout_workers=1, resume_compatibility=None):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
     system = IntegratedSystem(validation, joint_trial=joint_trial)
     p = system.settings
@@ -903,11 +923,11 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                     plotter = TrainingPlotUpdates(log.directory)
                 except Exception as error:
                     _plot_warning(log, f'Could not initialize training plotting: {error}')
-            identity = training_identity(p, snapshot['source_files'])
+            identity = training_identity(p, snapshot['source_files'], rollout_workers)
             summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
                                              resume_train_checkpoint=resume_train_checkpoint,
                                              on_committed_boundary=plotter.request if plotter else None,
-                                             workers=workers)
+                                             workers=workers, resume_compatibility=resume_compatibility)
             summary.update(mode=system.mode, output_directory=str(log.directory))
         else:
             batch = FrozenCollectionBatch(system.networks)
@@ -975,12 +995,15 @@ def main(argv=None):
     parser.add_argument('--static-initial-cache', action='store_true')
     parser.add_argument('--max-train-batches', type=int)
     parser.add_argument('--resume-train-checkpoint', type=Path)
+    parser.add_argument('--resume-compatibility-record', type=Path)
     parser.add_argument('--no-auto-plot', action='store_true', help='Disable automatic MAPPO training figures')
     parser.add_argument('--rollout-workers', type=int, default=1,
                         help='Independent CPU processes collecting frozen MAPPO episodes')
     args = parser.parse_args(argv)
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
+    if args.resume_compatibility_record is not None and args.resume_train_checkpoint is None:
+        parser.error('A compatibility record requires an explicit training checkpoint')
     if args.mode != 'train' and args.no_auto_plot:
         parser.error('--no-auto-plot requires train mode')
     if args.rollout_workers < 1 or (args.mode != 'train' and args.rollout_workers != 1):
@@ -1010,9 +1033,12 @@ def main(argv=None):
             return 2
         print(json.dumps(json_value(result), ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if result['result'].evaluation is not None else 1
+    compatibility = (json.loads(args.resume_compatibility_record.read_text(encoding='utf-8'))
+                     if args.resume_compatibility_record is not None else None)
     result = execute_system(validation, max_train_batches=args.max_train_batches,
                             resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial',
-                            auto_plot=not args.no_auto_plot, rollout_workers=args.rollout_workers)
+                            auto_plot=not args.no_auto_plot, rollout_workers=args.rollout_workers,
+                            resume_compatibility=compatibility)
     print(json.dumps(json_value(result), ensure_ascii=False, indent=2))
     return 0 if result['status'] in ('completed', 'paused') else 1
 

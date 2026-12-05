@@ -63,7 +63,7 @@ def predicted_demand(slot,forecast,total_slots):
     return PredictedDemand(expected,tuple(inside_steps),tuple(region_steps),all(bool(p) for p in inside_steps))
 
 
-def candidate_targets(slot,demand,motion,old_targets):
+def candidate_targets(slot,demand,motion,old_targets, *, origins=None):
     if not demand.evaluation_feasible:raise ValueError('Do not generate candidates when e_eval=0')
     candidates={}
     for u in sorted(slot.uavs,key=lambda u:u.node_id):
@@ -80,8 +80,13 @@ def candidate_targets(slot,demand,motion,old_targets):
         # 相同坐标保留需求最高的来源，同需求按固定来源顺序处理。
         ordered=sorted(entries,key=lambda entry:(-entry[1],entry[2]))
         unique=[]
-        for point,_,_ in ordered:
-            if point not in unique:unique.append(point)
+        for point,_,source in ordered:
+            if point not in unique:
+                unique.append(point)
+                if origins is not None:
+                    kind = 'current_position' if source == (-2,) else 'previous_target' if source == (-1,) else 'demand_center_projection'
+                    origins.setdefault(u.node_id, []).append(dict(point=point, source=kind,
+                        projection=None if len(source)==1 else dict(step=source[0], region=source[1], reach_budget_steps=source[2])))
         candidates[u.node_id]=tuple(unique)
     return candidates
 

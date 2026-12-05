@@ -128,6 +128,7 @@ class GreedyForwardEvaluator(ForwardEvaluator):
         self.geometry_cache = {}
         self.gain_cache = {}
         self.screening_proxy = None
+        self.evaluation_details = None
 
     def prepare(self):
         super().prepare()
@@ -135,10 +136,11 @@ class GreedyForwardEvaluator(ForwardEvaluator):
         self.references_by_step = {key: self.reference_provider.resolve(tasks, lookahead=True)
                                    for key, tasks in self.tasks.items()}
 
-    def trajectory(self, targets):
+    def trajectory(self, targets, *, diagnostic=None):
         positions = {node.node_id: node.position_xy_m for node in self.slot.uavs}
         return joint_trajectory(positions, targets, self.total_slots, self.slot.slot, self.motion,
-                                self.old_targets, self.demand.horizon, track_cache=self.track_cache)
+                                self.old_targets, self.demand.horizon, track_cache=self.track_cache,
+                                diagnostic=diagnostic)
 
     def state(self, path, tau, tasks):
         return super().state(path, tau, tasks, link_geometry_cache=self.geometry_cache)
@@ -154,9 +156,11 @@ class GreedyForwardEvaluator(ForwardEvaluator):
         p = self.parameters
         warm = [dict(self.previous_labels) for _ in range(p.scenario_count)]
         score = 0.
+        detail = [] if self.evaluation_details is not None else None
         for step in range(1, self.demand.horizon + 1):
             geometry = self.state(path, step, ())
             delays = []
+            completion_seconds = []
             for scenario in range(p.scenario_count):
                 future = replace(geometry, tasks=self.tasks[(scenario, step)])
                 context = dict(p.ga_identity_context or {})
@@ -185,6 +189,8 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                 try:
                     result = solve_greedy_snapshot(snapshot, self.greedy_work)
                     delays.append(result.objective_value)
+                    if detail is not None:
+                        completion_seconds.append(result.mean_completion_delay_s)
                 except OffloadingUnavailable as error:
                     raise EvaluationUnavailable(error.issues) from error
                 warm[scenario] = {task.vehicle_id: result.assignments[task.task_id] for task in future.tasks}
@@ -192,7 +198,22 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                     observe(step, scenario, snapshot, result)
             expected, _ = hit_rates(replace(geometry,tasks=self.tasks[(0,step)]),communication=p.communication_model)
             weights = p.utility_weights
-            score += (weights.alpha_hit * expected - weights.alpha_delay * sum(delays) / p.scenario_count
-                      - weights.beta_movement * movement_cost(velocities[step - 1], self.motion))
+            hit_term = weights.alpha_hit * expected
+            delay_term = weights.alpha_delay * sum(delays) / p.scenario_count
+            interval_cost = movement_cost(velocities[step - 1], self.motion)
+            move_term = weights.beta_movement * interval_cost
+            score += (hit_term - delay_term - move_term)
+            if detail is not None:
+                detail.append(dict(step=step, expected_hit=expected, normalized_delay=sum(delays)/p.scenario_count,
+                    forecast_completion_delay_s=sum(completion_seconds)/p.scenario_count,
+                    weighted_hit=hit_term, weighted_delay=delay_term, weighted_cache_cost=0.,
+                    movement_cost=interval_cost, weighted_movement_cost=move_term))
+        if detail is not None:
+            self.evaluation_details[key] = dict(steps=detail,
+                mean_forecast_completion_delay_s=math.fsum(row['forecast_completion_delay_s'] for row in detail)/len(detail),
+                cumulative_movement_cost=math.fsum(row['movement_cost'] for row in detail),
+                weighted_hit=math.fsum(row['weighted_hit'] for row in detail),
+                weighted_delay=math.fsum(row['weighted_delay'] for row in detail),
+                weighted_cache_cost=0., weighted_movement_cost=math.fsum(row['weighted_movement_cost'] for row in detail))
         self.cache[key] = score
         return score

@@ -53,6 +53,7 @@ class TopKSelection:
     old_target_utility: float | None
     rounds: tuple[ExactRound, ...]
     greedy_work: GreedyWork | None = None
+    diagnostic: dict | None = None
 
 
 def _validate_top_k(value):
@@ -114,7 +115,7 @@ def optimistic_target_utility(evaluator, path, velocities):
     return score
 
 
-def screen_coordinate_round(evaluator, current, candidates, *, top_k):
+def screen_coordinate_round(evaluator, current, candidates, *, top_k, diagnostic=None):
     """全局选出 K 个尚未复评的新目标，保留可直接复用的精确分数。"""
     _validate_top_k(top_k)
     positions = {u.node_id: u.position_xy_m for u in evaluator.slot.uavs}
@@ -124,20 +125,31 @@ def screen_coordinate_round(evaluator, current, candidates, *, top_k):
     if accelerated and evaluator.screening_proxy is None:
         evaluator.screening_proxy = PreparedProxy(evaluator)
 
-    def trajectory(trial):
+    def trajectory(trial, checks=None):
         if accelerated:
-            return evaluator.trajectory(trial)
+            return evaluator.trajectory(trial, diagnostic=checks)
         return joint_trajectory(positions, trial, evaluator.total_slots, evaluator.slot.slot,
-                                evaluator.motion, evaluator.old_targets, evaluator.demand.horizon)
+                                evaluator.motion, evaluator.old_targets, evaluator.demand.horizon, diagnostic=checks)
 
+    records = {} if diagnostic is not None else None
     for node in sorted(candidates):
-        for target in candidates[node]:
+        for candidate_index, target in enumerate(candidates[node], 1):
             trial = {**current, node: target}
             key = _joint_target_key(trial)
+            row = None
+            if records is not None:
+                row = dict(id=f'{node}:{candidate_index}', uav_id=node, target=target,
+                           feasible=None, proxy_score=None, top_k_rank=None, checks=None, status='duplicate_joint_target')
+                diagnostic['screening'].append(row)
             if key in seen:
                 continue
             seen.add(key)
-            feasible, _, path, velocities = trajectory(trial)
+            checks = {} if row is not None else None
+            feasible, reason, path, velocities = trajectory(trial, checks)
+            if row is not None:
+                records[key] = row
+                row.update(feasible=feasible, reason=reason, checks=checks,
+                           status='feasible' if feasible else 'infeasible')
             if not feasible:
                 continue
             index = len(known) + len(new)
@@ -168,6 +180,15 @@ def screen_coordinate_round(evaluator, current, candidates, *, top_k):
     ranked = [(index, replace(candidate, proxy_rank=rank))
               for rank, (index, candidate) in enumerate(shortlist, 1)]
     finalists = tuple(candidate for _, candidate in sorted(known + ranked, key=lambda entry: entry[0]))
+    if diagnostic is not None:
+        for _, candidate in ordered:
+            records[_joint_target_key(candidate.targets)]['proxy_score'] = candidate.ranking_utility
+        for candidate in finalists:
+            records[_joint_target_key(candidate.targets)].update(
+                top_k_rank=candidate.proxy_rank, exact_score_reused=candidate.exact_score_cached)
+        diagnostic.update(generated=len(diagnostic['screening']), distinct=len(records),
+                          feasible=len(known)+len(new), proxy_evaluated=len(new), top_k=len(shortlist),
+                          exact_reused=len(known))
     return ScreenedRound(len(known) + len(new), len(new), finalists)
 
 
@@ -195,17 +216,34 @@ def _select_top_k(optimizer, slot, forecast, old_targets, top_k, evaluator_type)
                                optimizer.previous_labels, old_targets)
     rounds = []
     position_score = old_score = None
+    diagnostic = None
+    if getattr(optimizer, 'record_diagnostics', False) and isinstance(evaluator, GreedyForwardEvaluator):
+        evaluator.evaluation_details = {}
+        diagnostic = dict(current_positions=positions, previous_targets=old_targets, candidates={}, rounds=[],
+            generated_by_uav=dict.fromkeys(positions,0),
+            active_vehicles=len(slot.active_vehicle_ids), predicted_vehicles=len(forecast.positions_by_vehicle) if forecast else 0,
+            forecast_status=forecast.status if forecast else None)
 
     def result(targets, status, score):
         selection = TargetSelection(dict(targets), status, score, evaluator.ga_calls, len(evaluator.cache),
                                     evaluator.ga_seconds)
+        if diagnostic is not None:
+            for round_log in diagnostic['rounds']:
+                for entry in round_log['exact']:
+                    entry['matches_final_targets'] = entry['targets'] == targets
+            diagnostic.update(final_targets=targets, final_utility=score, status=status,
+                              current_position_utility=position_score, previous_target_utility=old_score)
         return TopKSelection(selection, position_score, old_score, tuple(rounds),
-                             getattr(evaluator, 'greedy_work', None))
+                             getattr(evaluator, 'greedy_work', None), diagnostic)
 
     def fallback(status):
         targets = old_targets if old_targets is not None and feasible(old_targets) else positions
         if not feasible(targets):
             raise MotionUnavailable('Current joint geometry is infeasible; no safe fallback can be declared')
+        if diagnostic is not None:
+            history_short = forecast is not None and forecast.status == 'insufficient_history_or_terminal'
+            diagnostic.update(reason='insufficient_history' if history_short else status,
+                action='retain_previous_target' if targets == old_targets else 'initial_position_fallback')
         return result(targets, status, None)
 
     if not demand.evaluation_feasible:
@@ -216,7 +254,10 @@ def _select_top_k(optimizer, slot, forecast, old_targets, top_k, evaluator_type)
             return fallback('coordination_budget_missing')
         if not feasible(positions):
             raise MotionUnavailable('Current joint positions violate the model constraints')
-        candidates = candidate_targets(slot, demand, motion, old_targets)
+        candidates = candidate_targets(slot, demand, motion, old_targets,
+                                       origins=diagnostic['candidates'] if diagnostic is not None else None)
+        if diagnostic is not None:
+            diagnostic['generated_by_uav'] = {node:len(points) for node,points in candidates.items()}
         position_score = evaluator.evaluate(positions)
         current, score = positions, position_score
         if old_targets is not None and feasible(old_targets):
@@ -225,8 +266,12 @@ def _select_top_k(optimizer, slot, forecast, old_targets, top_k, evaluator_type)
                 current, score = dict(old_targets), old_score
 
         for _ in range(optimizer.rounds):
+            round_log = None
+            if diagnostic is not None:
+                round_log = dict(initial_targets=current, baseline_utility=score, screening=[], exact=[])
+                diagnostic['rounds'].append(round_log)
             started = perf_counter()
-            screening = screen_coordinate_round(evaluator, current, candidates, top_k=top_k)
+            screening = screen_coordinate_round(evaluator, current, candidates, top_k=top_k, diagnostic=round_log)
             proxy_seconds = perf_counter() - started
             started = perf_counter()
             exact = []
@@ -236,11 +281,32 @@ def _select_top_k(optimizer, slot, forecast, old_targets, top_k, evaluator_type)
                 exact.append(ExactCandidate(candidate, value))
                 if value > best_score:
                     best_target, best_score = candidate.targets, value
+            if round_log is not None:
+                details = evaluator.evaluation_details
+                base_detail = details[_joint_target_key(current)]
+                for item in exact:
+                    trial = item.screened
+                    detail = details[_joint_target_key(trial.targets)]
+                    round_log['exact'].append(dict(targets=trial.targets, top_k_rank=trial.proxy_rank,
+                        reused=trial.exact_score_cached, baseline_utility=score, utility=item.utility,
+                        net_gain=item.utility-score, accepted=trial.targets==best_target,
+                        forecast_completion_delay_delta_s=detail['mean_forecast_completion_delay_s']
+                            -base_detail['mean_forecast_completion_delay_s'],
+                        actual_completion_delay_delta_s=None,
+                        actual_delay_reason='候选尚未执行，既有评价只求解预测任务',
+                        components=detail))
+                round_log.update(baseline_components=base_detail, exact_evaluated=len(exact)-round_log['exact_reused'])
             rounds.append(ExactRound(current, score, screening, proxy_seconds, perf_counter() - started,
                                      tuple(exact), best_target))
             if best_target is None:
                 break
             current, score = best_target, best_score
+        if diagnostic is not None:
+            changed = current != (old_targets if old_targets is not None else positions)
+            diagnostic.update(reason='selected_new_target' if changed else
+                'no_positive_gain' if any(item['feasible'] for item in diagnostic['rounds']) else 'no_feasible_candidate',
+                action='selected_new_target' if changed else 'retain_previous_target' if old_targets is not None
+                else 'retain_current_position')
         return result(current, 'coordinated_target_selected', score)
     except EvaluationUnavailable as error:
         return fallback(str(error))
@@ -256,6 +322,7 @@ class GreedyUAVTargetOptimizer:
         self.rounds = coordination_rounds
         self.previous_labels = {}
         self.last_selection = None
+        self.record_diagnostics = False
 
     def select(self, slot, forecast, old_targets):
         self.last_selection = select_greedy_top3(self, slot, forecast, old_targets)

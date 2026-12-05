@@ -1,0 +1,54 @@
+{
+  "kind": "model2_mappo_checkpoint_diagnostic_migration",
+  "source_run_id": "20261205T085614Z-f666ad03",
+  "source_git_commit": "c18c1a5dee04a4468880e5fe7a37ee3c91f4c170",
+  "source_completed_episodes": 8,
+  "source_policy_fingerprint": "790b3c3a6e794cca7614ecc5be7d7c0ab1c5b8da539095a4f957cb5d188b5bee",
+  "code_changes": {
+    "code:mappo_checkpoint.py": {
+      "before": "f0f9b72dd0484000166b50939685f2e42ebd0bc04ca547ce2959c9a845632449",
+      "after": "1b8cf2cd88c7f2662a694a4109261fbe4b58a9e366b6e725a6727ce18152f659",
+      "reason": "逐文件迁移、扩展运行身份与保持边界恢复"
+    },
+    "code:request_prewarm.py": {
+      "before": null,
+      "after": "600aef8da430a0e81329a6ba9e6aab0999e8ce6e8195165c868fb946544e782b",
+      "reason": "与首批 Git 基线一致，补录依赖"
+    },
+    "code:simulation_runner.py": {
+      "before": "58b2f98e1c08241129d3e0035ea1be1ffc6538c65eb4cfc062efe97c29cb772b",
+      "after": "6e6e4e949d67d9f166a06922afec78ae02ebd683956cd1edf71ac6a7c24a3537",
+      "reason": "记录候选与迁移来源，传递运行身份"
+    },
+    "code:uav_candidate_screening.py": {
+      "before": "3169c2ed8fc8ed515193c59962b30b1071a0a929b151090b836b4d4d7c7d05ae",
+      "after": "e72a1f34f2c5f7b6c22cf14c1d14644971a5a4dac9a34772ec98b347a4312e44",
+      "reason": "在原轮次的可行性、排序与复评中采集字段"
+    },
+    "code:uav_mobility_controller.py": {
+      "before": "b0a7dc237a3b254fe851146e7115dc4f2ffc4a226048a76108117f87154778a9",
+      "after": "b810e4a7066b96f09914c5c413793fd91d93babf1b2eba9ca1a54887bbb889e3",
+      "reason": "记录运动约束与控制结果"
+    },
+    "code:uav_predictive_greedy.py": {
+      "before": "9f5a7a47ce2eba8f9704a02d0326c2439adc009095275a2d50d1a1cdfa9aa30e",
+      "after": "38bc3494f7408ce5753f22551eb9cbb1d23a543c140e495a997818d99dd21041",
+      "reason": "保存原评价已算出的效用分量"
+    },
+    "code:uav_target_optimizer.py": {
+      "before": "81a016c0effc5020e6ab4ed691420bff61b3972793eeb57550e8437268275e76",
+      "after": "635061424d100a423280dc8c8aff2e479ae512f6c33e54b7d63e17e5a5c01448",
+      "reason": "原候选去重循环内保存来源"
+    },
+    "code:urban_adaptation.py": {
+      "before": null,
+      "after": "b85a1db3d0c61dc5a69d48c8d33e97a9071c7cc3f495e968f10b6a9ddb037ffe",
+      "reason": "与首批 Git 基线一致，补录依赖"
+    },
+    "code:urban_propagation.py": {
+      "before": null,
+      "after": "9e123cdf4621646a74429fc955e55dffbdfde35c63a12125db0b191ec8247dda",
+      "reason": "与首批 Git 基线一致，补录依赖"
+    }
+  }
+}

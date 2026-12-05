@@ -373,6 +373,73 @@ def write_results(run_dir, train, development, window=20, notice=print):
     return count
 
 
+def write_batch_diagnostics(run_dir, train, development):
+    """沿正式提交边界绘制训练、损失、缓存及运动诊断。"""
+    import matplotlib
+    matplotlib.use('Agg')
+    from matplotlib import pyplot as plt
+
+    figures = Path(run_dir)/'figures'
+    figures.mkdir(exist_ok=True)
+    updates, movement, gains, changes = [], {}, {}, {}
+    for directory, _, start, end, size in _lineage(Path(run_dir).resolve()):
+        episode_numbers = {f'batch-{completed//size}-episode-{i}':completed-size+i
+                           for completed in range(start+size, end+1, size) for i in range(1,size+1)}
+        for entry in _jsonl(directory/'training.jsonl'):
+            if all(eid in episode_numbers for eid in entry['episode_ids']):
+                updates.extend(entry['metrics'].get('epochs', ()))
+        for entry in _jsonl(directory/'episodes.jsonl'):
+            if entry['episode_id'] in episode_numbers:
+                changes[episode_numbers[entry['episode_id']]] = entry['cache_configuration_changes']
+        for slot in _jsonl(directory/'slots.jsonl'):
+            if slot['episode_id'] in episode_numbers:
+                n = episode_numbers[slot['episode_id']]
+                distance = math.fsum(math.hypot(*d) for d in (slot['interval_displacements'] or {}).values())
+                movement[n] = movement.get(n,0.) + distance
+        for item in _jsonl(directory/'uav_candidates.jsonl'):
+            if item['episode_id'] in episode_numbers:
+                n = episode_numbers[item['episode_id']]
+                values = [c['net_gain'] for round_ in item['rounds'] for c in round_['exact']]
+                if values:
+                    gains[n] = max(gains.get(n,-math.inf),max(values))
+    numbers = [r['episode'] for r in train]
+
+    def save(name, panels, xlabel):
+        fig, axes = plt.subplots(len(panels),1,sharex=True,figsize=(7, 4+len(panels)),layout='constrained',squeeze=False)
+        try:
+            for ax,(label,series) in zip(axes[:,0],panels,strict=True):
+                for x,y,legend in series:
+                    if any(value is not None for value in y):
+                        ax.plot(x,y,marker='o',markersize=3,label=legend)
+                ax.set_ylabel(label)
+                ax.grid(alpha=.25)
+                if ax.get_legend_handles_labels()[0]:
+                    ax.legend(loc='best',frameon=False)
+            axes[-1,0].set_xlabel(xlabel)
+            _save_figure(fig,figures,name)
+        finally:
+            plt.close(fig)
+
+    with plt.rc_context({'font.family':'serif','pdf.fonttype':42,'axes.spines.top':False,'axes.spines.right':False}):
+        save('01_batch_utility',[('Mean utility',[
+            (numbers,[r['mean_system_utility'] for r in train],'Training'),
+            ([r['training_episodes'] for r in development],[r['mean_system_utility'] for r in development],'Development')])],
+            'Training episode')
+        epochs = list(range(1,len(updates)+1))
+        save('02_batch_ppo_losses',[
+            ('Actor loss',[(epochs,[math.fsum(u['actor_losses'].values())/len(u['actor_losses']) for u in updates],'Node mean')]),
+            ('Critic loss',[(epochs,[u['critic_loss'] for u in updates],'Shared critic')])],'PPO epoch')
+        save('03_batch_cache_and_hits',[
+            ('Cache changes',[(numbers,[changes.get(n) for n in numbers],'Actual change slots')]),
+            ('Hit rate (%)',[(numbers,[100*r['mean_actual_hit_rate'] for r in train],'Actual'),
+                              (numbers,[100*r['mean_expected_hit_rate'] for r in train],'Expected')])],'Training episode')
+        save('04_batch_uav',[
+            ('UAV events',[(numbers,[r['uav_control_count'] for r in train],'Load triggers')]),
+            ('Distance (m)',[(numbers,[movement.get(n) for n in numbers],'Actual movement')]),
+            ('Forecast gain',[(numbers,[gains.get(n) for n in numbers],'Best evaluated alternative')])],'Training episode')
+    return 4
+
+
 class TrainingPlotUpdates:
     """单一后台工作者更新图表，训练进程无需导入 Matplotlib。"""
 
@@ -412,6 +479,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Plot committed MAPPO training and development results.')
     parser.add_argument('--run-dir', type=Path, required=True)
     parser.add_argument('--smooth-window', type=int, default=20)
+    parser.add_argument('--batch-diagnostics', action='store_true', help='Plot four committed-batch diagnostic figures')
     args = parser.parse_args(argv)
     if args.smooth_window < 1:
         parser.error('--smooth-window must be positive')
@@ -423,6 +491,9 @@ def main(argv=None):
             print(f'No formal MAPPO training data in {args.run_dir} (mode: {mode or "unknown"}).')
             return 0
         train, development = read_training_curves(args.run_dir, notice=lambda message: print(message, file=sys.stderr))
+        if args.batch_diagnostics:
+            print(f'Wrote {write_batch_diagnostics(args.run_dir, train, development)} batch diagnostic figures (PDF and PNG).')
+            return 0
         count = write_results(args.run_dir, train, development, args.smooth_window)
     except (ValueError, KeyError, TypeError, OSError, ImportError) as error:
         print(f'Could not plot training results: {error}', file=sys.stderr)
