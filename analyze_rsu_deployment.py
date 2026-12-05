@@ -332,7 +332,7 @@ class DelayDiagnostic:
         labels = {n.node_id: n.kind for n in nodes} | {topo.cloud.node_id: 'cloud'}
         by_class = {k: sum(labels[n] == k for n in outcome.assignments.values())/len(tasks)
                     for k in ('rsu', 'uav', 'cloud')}
-        expected, actual = hit_rates(env)
+        expected, actual = hit_rates(env,communication=self.comm)
         w = self.weights
         utility = (w['alpha_hit']*expected - w['alpha_delay']*outcome.fitness
                    - w['beta_cache']*cache_cost - w['beta_movement']*motion_cost)

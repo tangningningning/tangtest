@@ -169,6 +169,7 @@ class CommunicationParameters:
     noise_power_w_by_node: Mapping[str, float | None] | None = None
     noise_power_spectral_density_w_per_hz: float | None = None
     urban: object | None = None
+    max_spectral_efficiency_bps_hz: float | None = None
 
     def __post_init__(self) -> None:
         for field, legacy in (("edge_bandwidth_hz_by_node", "edge_bandwidth_hz"),
@@ -216,6 +217,9 @@ class CommunicationParameters:
             _positive_scalar_or_mapping(self.noise_power_w, "noise_power_w", key_kind="link"),
         )
         density = self.noise_power_spectral_density_w_per_hz
+        if self.max_spectral_efficiency_bps_hz is not None:
+            object.__setattr__(self, 'max_spectral_efficiency_bps_hz',
+                               _positive_number(self.max_spectral_efficiency_bps_hz, 'max_spectral_efficiency_bps_hz'))
         if density is not None:
             object.__setattr__(self, "noise_power_spectral_density_w_per_hz",
                                _positive_number(density, "noise_power_spectral_density_w_per_hz"))
@@ -740,6 +744,18 @@ class CommunicationModel:
         }
         return MappingProxyType(results)
 
+    def potential_solo_rates(self, slot, gains=None):
+        """每条几何及无线合格链路的独占速率，独立于缓存和卸载人数。"""
+        gains = self.precompute_channel_gains(slot) if gains is None else gains
+        nodes = {n.node_id:n for n in (*slot.rsus,*slot.uavs)}
+        result = {}
+        for (vehicle, node), link in gains.items():
+            if slot.reachability_by_vehicle[vehicle].within_coverage[node] is True:
+                gain = self._raise_for_gain(link)
+                if self.qualifies(vehicle,node,gain):
+                    result[vehicle,node] = self.solo_edge_rate_bps(nodes[node],vehicle,link.distance_m,channel_gain=gain)
+        return result
+
     def link_distances_m(
         self, slot: EnvironmentSlot
     ) -> Mapping[LinkKey, float | None]:
@@ -964,19 +980,21 @@ class CommunicationModel:
             data_bits=row.data_bits,
         )
 
-    @staticmethod
-    def _orthogonal_rate(signal, density, bandwidth, count):
+    def _orthogonal_rate(self, signal, density, bandwidth, count):
         bandwidth_per_vehicle = bandwidth / count
         if bandwidth_per_vehicle * count > bandwidth:
             bandwidth_per_vehicle = math.nextafter(bandwidth_per_vehicle, 0.0)
         noise = _positive_number(density * bandwidth_per_vehicle, "allocated_band_noise_w")
         sinr = signal / noise
+        cap = self.parameters.max_spectral_efficiency_bps_hz
         if isinstance(sinr, np.ndarray):
-            rate = bandwidth_per_vehicle * (np.log1p(sinr) / math.log(2.0))
+            eta = np.log1p(sinr) / math.log(2.0)
+            rate = bandwidth_per_vehicle * (np.minimum(eta, cap) if cap is not None else eta)
             if np.any(~np.isfinite(rate) | (rate <= 0)):
                 raise LinkCalculationError('Invalid orthogonal uplink SINR or rate')
             return bandwidth_per_vehicle, noise, sinr, rate
-        rate = bandwidth_per_vehicle * (math.log1p(sinr) / math.log(2.0))
+        eta = math.log1p(sinr) / math.log(2.0)
+        rate = bandwidth_per_vehicle * (min(eta, cap) if cap is not None else eta)
         if not math.isfinite(sinr) or sinr < 0.0 or not math.isfinite(rate) or rate <= 0.0:
             raise LinkCalculationError("Invalid orthogonal uplink SINR or rate")
         return bandwidth_per_vehicle, noise, sinr, rate

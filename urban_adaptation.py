@@ -17,8 +17,10 @@ def motion_for_scene(motion, uavs, urban):
     return replace(motion, no_fly_by_node={node: boxes for node, boxes in restricted.items() if boxes})
 
 
-def request_history(frames, *, start_s, split, rsus, window=120):
+def request_history(frames, *, source_identity, episode_identity, start_s, split, rsus, window=120):
     """只从已保存请求提取同一划分的紧邻历史后缀，缺一槽就停止回溯。"""
+    if (not source_identity or len(source_identity) != 4 or source_identity != episode_identity):
+        return ()
     split_first, split_last = split
     if not split_first <= start_s <= split_last or not 1 <= window <= 120:
         raise ValueError('回合起点或历史窗口不符')
@@ -56,7 +58,8 @@ def quality_features(slot, communication, reference_by_service, previous_loads):
     features = {}
     for node in (*slot.rsus, *slot.uavs):
         rows = [(t, gains[t.vehicle_id, node.node_id]) for t in slot.tasks]
-        covered = [(t, gain) for t, gain in rows if gain.status == 'computed']
+        covered = [(t,gain) for t,gain in rows if gain.status=='computed'
+                   and communication.qualifies(t.vehicle_id,node.node_id,gain.channel_gain)]
         service = {}
         for f in TASK_TYPES:
             relevant = [(t, gain) for t, gain in covered if t.service_type == f]
@@ -95,6 +98,31 @@ def coordination_signals(current_slot, previous_feedback, node_features, ema_del
         by_node={n:dict(covered_nlos_fraction=None if f['los_fraction'] is None else 1-f['los_fraction'],
             qualified_los_cache_gap=sum(s['qualified_los_cache_gap'] for s in f['by_service'].values()),
             previous_normalized_load=f['previous_normalized_load']) for n,f in node_features.items()})
+
+
+def service_supply_gap(slot, potential_rates):
+    """仅对已命中服务测量由缓存而非传播引起的独占上传代价增量。"""
+    seconds = dict.fromkeys(TASK_TYPES,0.)
+    no_radio = unavailable = degraded = 0
+    for task in slot.tasks:
+        rates = {n: potential_rates[task.vehicle_id,n] for n in slot.cache_state
+                 if (task.vehicle_id,n) in potential_rates}
+        if not rates:
+            no_radio += 1
+            continue
+        present = [r for n,r in rates.items() if slot.cache_state[n].service_instances[task.service_type]]
+        if not present:
+            unavailable += 1
+            continue
+        difference = task.data_bits * (1/max(present)-1/max(rates.values()))
+        seconds[task.service_type] += difference
+        degraded += difference > 0
+    return seconds, dict(no_radio=no_radio, unavailable=unavailable, degraded=degraded)
+
+
+def supply_gap_value(slot, potential_rates, references):
+    seconds,_ = service_supply_gap(slot,potential_rates)
+    return math.fsum(value/references[f] for f,value in seconds.items())/len(slot.tasks)
 
 
 def coordination_values(evaluator, proposed_cache_state, old_targets, proposed_targets, cache_cost):

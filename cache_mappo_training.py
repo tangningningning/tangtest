@@ -20,6 +20,7 @@ from task_generation import TASK_TYPES
 class TriggerParameters:
     ema_delta: float
     hit_threshold: float
+    supply_gap_threshold: float | None = None
 
     def __post_init__(self):
         if (any(not isinstance(v, (int, float)) or isinstance(v, bool)
@@ -27,6 +28,9 @@ class TriggerParameters:
             or not math.isfinite(self.ema_delta) or not math.isfinite(self.hit_threshold)
             or not 0 <= self.ema_delta < 1 or not 0 <= self.hit_threshold <= 1):
             raise ValueError('Need delta in [0,1) and H_th in [0,1]')
+        gap = self.supply_gap_threshold
+        if gap is not None and (isinstance(gap,bool) or not isinstance(gap,(int,float)) or not math.isfinite(gap) or gap < 0):
+            raise ValueError('Supply gap threshold must be finite and nonnegative')
 
 
 @dataclass
@@ -63,13 +67,15 @@ class FrozenCollectionBatch:
             parameter.requires_grad_(False)
 
     def episode(self, environment, service_sizes_bit, statistics, trigger, weights,
-                backhaul_rate_bps, cache_reference_times_s):
+                backhaul_rate_bps, cache_reference_times_s, *, communication=None, service_references=None):
         return CacheEpisodeRunner(self, environment, service_sizes_bit, statistics,
-                                  trigger, weights, backhaul_rate_bps, cache_reference_times_s)
+                                  trigger, weights, backhaul_rate_bps, cache_reference_times_s,
+                                  communication=communication,service_references=service_references)
 
 
 class CacheEpisodeRunner:
-    def __init__(self, batch, environment, sizes, statistics, trigger, weights, rate, cost_references):
+    def __init__(self, batch, environment, sizes, statistics, trigger, weights, rate, cost_references,
+                 *, communication=None, service_references=None):
         self.batch, self.environment = batch, environment
         self.networks = batch.networks
         self.sizes = dict(sizes)
@@ -92,6 +98,14 @@ class CacheEpisodeRunner:
         self.states = {n: actor.zero_state() for n, actor in self.networks.actors.items()}
         self.loads = {n: 0. for n in self.networks.node_ids}
         self.ema = None
+        self.gap_ema = None
+        self.communication = communication
+        self.service_references = service_references
+        self.channel_observation = (trigger.supply_gap_threshold is not None
+            or any('upload_mean' in stat for stat in self.statistics.values())
+            or (communication is not None and communication.quality_gate))
+        if self.channel_observation and (communication is None or service_references is None):
+            raise ValueError('Communication-aware observation requires the active channel and per-service references')
         self.pending = None
         self.record = CacheEpisode(batch.fingerprint,
             {n: [] for n in self.networks.node_ids}, {n: [] for n in self.networks.node_ids})
@@ -106,13 +120,17 @@ class CacheEpisodeRunner:
             raise ValueError('Slots must be sequential and each preceding slot must be finished')
         if slot.slot != self.environment.current_slot:
             raise ValueError('Need the current actual environment snapshot')
-        inputs = slot_local_inputs(slot, self.loads, self.statistics)
+        potential = self.communication.potential_solo_rates(slot) if self.channel_observation else None
+        inputs = slot_local_inputs(slot, self.loads, self.statistics,
+                                   potential_rates=potential,references=self.service_references)
         with torch.no_grad():
             for node, actor in self.networks.actors.items():
                 self.states[node] = actor.encode(inputs[node], self.states[node])
                 self.record.local_inputs[node].append(inputs[node])
                 self.record.hidden_states[node].append(tuple(t.detach().cpu().clone() for t in self.states[node]))
-        triggered = slot.slot >= 2 and self.ema < self.trigger.hit_threshold
+        gap_threshold = self.trigger.supply_gap_threshold
+        triggered = slot.slot >= 2 and (self.ema < self.trigger.hit_threshold
+            or (gap_threshold is not None and self.gap_ema > gap_threshold))
         cost = 0.
         if triggered:
             global_state = global_features(slot, self.networks, self.loads, self.ema, previous_uav_velocities)
@@ -131,7 +149,7 @@ class CacheEpisodeRunner:
             if dict(actual_added) != added:
                 raise ValueError('Collector service sizes differ from CacheManager sizes')
             self.record.events.append(CacheEvent(slot.slot, global_state, actions, logps, masks, old_value))
-        self.pending = (slot, cost)
+        self.pending = (slot, cost, potential)
         return slot, triggered, cost
 
     def finish_slot(self, normalized_mean_delay, normalized_previous_movement_cost, node_loads):
@@ -140,11 +158,15 @@ class CacheEpisodeRunner:
             raise ValueError('No unfinished current slot')
         if set(node_loads) != set(self.loads) or any(v is None or not math.isfinite(float(v)) or v < 0 for v in node_loads.values()):
             raise ValueError('Need actual finite nonnegative demand loads for every node')
-        slot, cost = self.pending
+        slot, cost, potential = self.pending
         utility, actual_hit = system_utility(slot, normalized_mean_delay, cost,
-                                             normalized_previous_movement_cost, self.weights)
+                                             normalized_previous_movement_cost, self.weights,potential_rates=potential)
         self.record.rewards.append(float(utility))
         self.ema = actual_hit if self.ema is None else self.trigger.ema_delta * self.ema + (1-self.trigger.ema_delta)*actual_hit
+        if self.trigger.supply_gap_threshold is not None:
+            from urban_adaptation import supply_gap_value
+            gap = supply_gap_value(slot,potential,self.service_references)
+            self.gap_ema = gap if self.gap_ema is None else self.trigger.ema_delta*self.gap_ema + (1-self.trigger.ema_delta)*gap
         self.loads = dict(node_loads)
         self.pending = None
         return utility

@@ -75,7 +75,7 @@ class _ProxyStep:
                               for i in indices], dtype=np.float64)
             values = self.bits[:, indices] / rates + self.cycles[:, indices] / node.compute_capacity_cycle_per_s
             cost[:, indices] = np.where(legal[:, indices], values, np.inf)
-        return cost, np.where(covered, service_mask, 0)
+        return cost, np.where(admitted, service_mask, 0)
 
     def aggregate(self, uavs, positions):
         cost = self.fixed_cost.copy()

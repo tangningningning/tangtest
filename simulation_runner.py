@@ -221,7 +221,14 @@ class IntegratedSystem:
         else:
             task_source = None
         urban = p['communication'].parameters.urban
-        request_history = p.get('request_history_by_episode', {}).get(episode_identity(job), ())
+        request_history = ()
+        registered = p.get('request_history_by_episode', {}).get(episode_identity(job))
+        if registered is not None:
+            source = registered['source_identity']
+            expected = (p['documents']['system']['data']['dataset_id'],job['split_id'],job['task_seed'],episode_identity(job))
+            if tuple(source) != expected:
+                raise ConfigurationError('Request prewarm source is not the current frozen task realization')
+            request_history = registered['counts']
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
             observation_window_time_s=window, frozen_task_source=task_source,
             history_split_start_time_s=split['start_time_s'] if p['episode_plan_path'] is not None else None,
@@ -231,7 +238,8 @@ class IntegratedSystem:
             cache, uav = p['documents']['cache'], p['documents']['uav']
             collector = batch.episode(env, p['sizes'], cache['training_feature_statistics_by_node'],
                 p['trigger'], p['weights'], cache['cache_cost']['backhaul_rate_bps'],
-                p['topology'].cache_reference_times_s_by_node)
+                p['topology'].cache_reference_times_s_by_node, communication=p['communication'],
+                service_references=p['reference_provider'].service_reference_times_s)
             forward = uav['forward_evaluation']
             dataset_id = archive['manifest']['dataset_id'] if archive else p['documents']['system']['data']['dataset_id']
             identity_context = {'dataset_id': dataset_id,
@@ -314,7 +322,7 @@ class SlotTrace:
         normalized = math.fsum(d['normalized_completion_delay'] for d in tasks.values())/len(tasks)
         if not math.isclose(normalized, result.best_fitness, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError('Actual normalized delay and GA fitness disagree')
-        expected, actual = hit_rates(slot)
+        expected, actual = hit_rates(slot,communication=self.components.communication)
         before = self.payloads['environment']['snapshot']
         changed = [n for n in slot.cache_state if before.cache_state[n].service_instances != slot.cache_state[n].service_instances]
         row = {'topology_id': self.components.environment.topology_id, 'episode_id': self.episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
@@ -642,7 +650,9 @@ def solve_ga_snapshot(validation, slot, episode_id, previous_by_vehicle=None, *,
            or slot.cache_state[node].used_capacity_bit != state.used_capacity_bit
            or slot.cache_state[node].capacity_bit != state.capacity_bit for node, state in checked_cache.items()):
         raise ConfigurationError('Snapshot cache capacity or usage is inconsistent')
-    reachability = {vehicle: calculate_vehicle_reachability(state, nodes) for vehicle, state in slot.vehicles.items()}
+    urban = prepared['communication'].parameters.urban
+    reachability = {vehicle: calculate_vehicle_reachability(state,nodes,
+                    vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.) for vehicle,state in slot.vehicles.items()}
     if set(reachability) != set(slot.active_vehicle_ids) or reachability != slot.reachability_by_vehicle:
         raise ConfigurationError('Snapshot coverage differs from current vehicle and node coordinates')
     archive = prepared.get('task_arrival_archive')
@@ -683,6 +693,7 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
     split = manifest['source_split']
     with Model2Environment.from_project(p['root'], frozen_task_source=FrozenTaskSource(archive),
             observation_window_time_s=(split['start_time_s'], split['end_time_s']),
+            urban_propagation=p['communication'].parameters.urban,
             **p['environment_kwargs']) as env:
         for _ in range(selected_slot):
             slot = env.step()
@@ -692,8 +703,9 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
     normalized_delay = normalized_fitness_for_system(result)
     weights = p['weights']
     # 静态初始基准无缓存更新或实际运动。
-    utility, actual_hit = system_utility(snapshot.environment, normalized_delay, snapshot.cache_update_cost, 0., weights)
-    expected_hit, _ = hit_rates(snapshot.environment)
+    utility, actual_hit = system_utility(snapshot.environment,normalized_delay,snapshot.cache_update_cost,0.,weights,
+                                        communication=p['communication'])
+    expected_hit, _ = hit_rates(snapshot.environment,communication=p['communication'])
     return {'status': result.status, 'dataset_id': manifest['dataset_id'], 'cache_basis': 'static_c0',
             'topology_id': slot.topology_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
             'solve_snapshot': snapshot.to_record(), 'result': result,

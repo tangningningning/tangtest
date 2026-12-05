@@ -34,7 +34,7 @@ def _freeze(value):
 
 def _json_value(value):
     if is_dataclass(value):
-        optional = ('urban',) if isinstance(value, CommunicationParameters) else (
+        optional = ('urban', 'max_spectral_efficiency_bps_hz') if isinstance(value, CommunicationParameters) else (
             ('is_los', 'path_loss_db') if isinstance(value, LinkGainResult) else ())
         return {field.name: _json_value(getattr(value, field.name)) for field in fields(value)
                 if field.name not in optional or getattr(value, field.name) is not None}

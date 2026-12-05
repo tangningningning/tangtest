@@ -23,7 +23,7 @@ from rsu_service_popularity import RSUServicePopularity, NEAREST_COVERED_RSU
 from simulation_environment import CacheManager, VehicleManager
 from task_generation import TASK_TYPES, ZIPF_PROBABILITIES, task_parameters
 from uav_candidate_screening import GreedyUAVTargetOptimizer
-from uav_mobility_controller import MotionParameters, load_imbalance
+from uav_mobility_controller import MotionParameters, load_imbalance, movement_cost
 from uav_predictive_greedy import GreedyForwardEvaluator
 from uav_target_optimizer import ForwardEvaluationParameters, predicted_demand
 from urban_adaptation import coordination_signals, coordination_values, motion_for_scene, quality_features, request_history
@@ -303,7 +303,10 @@ def run_diagnostic(root, args):
     split = inputs['splits']['train_6h']; window=(split['start_time_s'],split['end_time_s'])
     for episode in list(train.values())[:3]:
         f=episode[0]
-        history=request_history(train_frames,start_s=int(f[1]),split=window,rsus=edges[:9])
+        # 首批各回合的任务种子独立，不能用相邻其他回合填历史。
+        identity = ('first_batch', split['id'], str(f[1]), f[1])
+        history=request_history(episode,source_identity=identity,episode_identity=identity,
+                                start_s=int(f[1]),split=window,rsus=edges[:9])
         ledger=RSUServicePopularity(120,1.,strategy=NEAREST_COVERED_RSU)
         ledger.seed_history(history,int(f[1]),edges[:9])
         observation=ledger.advance(diag.snapshot(f,edges,original_cache,'preload-check').environment)
@@ -342,7 +345,7 @@ def verify_buildings(scene, lanes, nodes, grid):
         raise ValueError('建筑物平面范围相互重叠')
 
 
-def forecast_probe(root, inputs, diag, edges, frames, focal, original, diverse, switch_cost):
+def forecast_probe(root, inputs, diag, edges, frames, focal, original, diverse, switch_cost, *, compare_paths=False):
     docs=inputs['docs']; control=docs['uav']; info=control['informer']; top=diag.topology
     predictor=InformerPredictor(InformerParameters(**info['architecture']),root/info['weights_path'],
                                root/info['training_statistics_path'],info['scene_id'])
@@ -370,12 +373,16 @@ def forecast_probe(root, inputs, diag, edges, frames, focal, original, diverse, 
     result=optimizer.last_selection
     evaluator=GreedyForwardEvaluator(slot,predicted_demand(slot,forecast,total_slots),motion,total_slots,p,{},initial)
     evaluator.prepare()
-    edited=CacheManager(edges,initial_cache_by_node=diverse,service_sizes_bit=top.service_sizes_bit).snapshot(slot.slot)
     movement = selection.targets
     if movement == initial:
         alternatives = [c for round_ in result.rounds for c in round_.exact_candidates if c.screened.targets != initial]
         if alternatives:
             movement = max(alternatives, key=lambda c:c.utility).screened.targets
+    if compare_paths:
+        return dict(source_time_s=focal[1],prediction_horizon=forecast.horizon,forecast_vehicles=len(forecast.positions_by_vehicle),
+                    rounds=len(result.rounds),candidate_budget=3,scenarios=p.scenario_count,accepted=selection.targets,
+                    movement_candidate=movement,hold=measure_paths(evaluator,initial),move=measure_paths(evaluator,movement))
+    edited=CacheManager(edges,initial_cache_by_node=diverse,service_sizes_bit=top.service_sizes_bit).snapshot(slot.slot)
     values=coordination_values(evaluator,edited,initial,movement,switch_cost)
     refs=diag.provider.service_reference_times_s
     features=quality_features(slot,diag.comm,refs,{})
@@ -384,6 +391,36 @@ def forecast_probe(root, inputs, diag, edges, frames, focal, original, diverse, 
         rounds=len(result.rounds),proxy_candidates=sum(r.screening.proxy_evaluations for r in result.rounds),
         ga_calls=selection.ga_calls, diagnostic_movement_candidate=movement, coordination=values,
         features=features, signals=coordination_signals(slot.slot,(),features,docs['cache']['trigger']['ema_delta']))
+
+
+def measure_paths(evaluator, targets):
+    rows=[]
+    model=evaluator.parameters.communication_model
+
+    def observe(step,scenario,snapshot,result):
+        slot=snapshot.environment
+        air={n.node_id:n for n in slot.uavs}
+        gains=model.precompute_channel_gains(slot,gain_cache=evaluator.gain_cache)
+        links=[g for (_,n),g in gains.items() if n in air and g.status=='computed']
+        rates=[model.solo_edge_rate_bps(air[g.node_id],g.vehicle_id,g.distance_m,channel_gain=g.channel_gain)/1e6
+               for g in links]
+        loads=node_demand_loads(slot,result.assignments,1.)
+        eligible=sum(any(n in air for n in domain) for domain in snapshot.legal.nodes_by_task.values())
+        assigned=[l.rate_bps/1e6 for l in result.links_by_task.values() if l.node_id in air]
+        rows.append(dict(step=step,scenario=scenario,los=sum(g.is_los for g in links),links=len(links),
+            median_solo_uav_mbps=float(np.median(rates)) if rates else None,eligible_uav_tasks=eligible,
+            uav_tasks=len(assigned),uav_shared_rate_mbps=float(np.mean(assigned)) if assigned else None,
+            peak_rsu_load=max(loads[n.node_id] for n in slot.rsus), normalized_delay=result.fitness))
+
+    score=evaluator.evaluate(targets,observe=observe)
+    _,_,path,vel=evaluator.trajectory(targets)
+    horizon=evaluator.demand.horizon
+    return dict(utility=score,final_reached_positions=path[horizon],
+        movement_cost=math.fsum(movement_cost(v,evaluator.motion) for v in vel[:horizon]),
+        los_links=sum(r['los'] for r in rows), uav_geometric_links=sum(r['links'] for r in rows),
+        eligible_uav_tasks=sum(r['eligible_uav_tasks'] for r in rows),uav_executed_tasks=sum(r['uav_tasks'] for r in rows),
+        mean_normalized_delay=fmean(r['normalized_delay'] for r in rows),mean_peak_rsu_load=fmean(r['peak_rsu_load'] for r in rows),
+        rows=rows)
 
 
 if __name__ == '__main__':

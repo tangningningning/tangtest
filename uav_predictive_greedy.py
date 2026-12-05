@@ -143,9 +143,9 @@ class GreedyForwardEvaluator(ForwardEvaluator):
     def state(self, path, tau, tasks):
         return super().state(path, tau, tasks, link_geometry_cache=self.geometry_cache)
 
-    def evaluate(self, targets):
+    def evaluate(self, targets, *, observe=None):
         key = tuple((node, tuple(targets[node])) for node in sorted(targets))
-        if key in self.cache:
+        if key in self.cache and observe is None:
             return self.cache[key]
         feasible, reason, path, velocities = self.trajectory(targets)
         if not feasible:
@@ -188,7 +188,9 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                 except OffloadingUnavailable as error:
                     raise EvaluationUnavailable(error.issues) from error
                 warm[scenario] = {task.vehicle_id: result.assignments[task.task_id] for task in future.tasks}
-            expected, _ = hit_rates(replace(geometry, tasks=self.tasks[(0, step)]))
+                if observe is not None:
+                    observe(step, scenario, snapshot, result)
+            expected, _ = hit_rates(replace(geometry,tasks=self.tasks[(0,step)]),communication=p.communication_model)
             weights = p.utility_weights
             score += (weights.alpha_hit * expected - weights.alpha_delay * sum(delays) / p.scenario_count
                       - weights.beta_movement * movement_cost(velocities[step - 1], self.motion))

@@ -253,6 +253,10 @@ def verify_reference_artifacts(root, project_path, topology_id):
             or project['cache_mappo']['trigger']['hit_threshold'] != event['hit_threshold']['value']
             or project['uav_control']['control']['load_imbalance_threshold'] != event['load_imbalance_threshold']['value']):
         raise ConfigurationError('Formal reference seconds or event thresholds differ from the calibration artifacts')
+    if project['cache_mappo'].get('state_feature_mode') == 'communication_quality_45':
+        gap = event.get('supply_gap_threshold', {}).get('value')
+        if gap is None or project['cache_mappo']['trigger'].get('supply_gap_threshold') != gap:
+            raise ConfigurationError('Supply-gap threshold differs from the urban calibration artifact')
     return (manifest_path, reference_path, task_path)
 
 
@@ -280,14 +284,15 @@ def feature_statistics_provenance(statistics, *, topology_id, dataset_id, split_
 
 
 def validate_feature_statistics(statistics, provenance, *, node_ids, topology_id,
-                                dataset_id, split_ids, source_hashes, statistics_id):
+                                dataset_id, split_ids, source_hashes, statistics_id, quality_basis=None):
     """锁定训练来源、节点集合、列形状及统计内容，训练和推理共用该映射。"""
     prefix = 'cache.training_feature_statistics_by_node'
     if not isinstance(statistics, dict) or set(statistics) != set(node_ids):
         return [f'{prefix}: exact node IDs required']
     issues = []
     for node, values in statistics.items():
-        keys = ('data_mean', 'data_scale', 'cycles_mean', 'cycles_scale')
+        prefix_feature = 'upload' if quality_basis is not None else 'data'
+        keys = (prefix_feature+'_mean',prefix_feature+'_scale','cycles_mean','cycles_scale')
         if not isinstance(values, dict) or set(values) != set(keys):
             issues.append(f'{prefix}.{node}: exact statistics keys required')
             continue
@@ -300,11 +305,23 @@ def validate_feature_statistics(statistics, provenance, *, node_ids, topology_id
     if issues:
         return issues
     collection = provenance.get('collection') if isinstance(provenance, dict) else None
+    if quality_basis is not None and (not isinstance(collection, dict)
+            or collection.get('quality_basis') != quality_basis):
+        issues.append('cache.training_feature_statistics_provenance: channel or reference times changed')
     expected = feature_statistics_provenance(statistics, topology_id=topology_id, dataset_id=dataset_id,
         split_ids=split_ids, source_hashes=source_hashes, collection=collection)
     if provenance != expected or statistics_id != expected['sha256']:
         issues.append('cache.training_feature_statistics_provenance: training identity/content fingerprint mismatch')
     return issues
+
+
+def quality_statistics_basis(communication, references):
+    """记录直接决定通信代价统计的传播与归一化输入。"""
+    channel = communication.parameters
+    return dict(scenario=channel.urban.fingerprint,
+                noise_density_w_per_hz=channel.noise_power_spectral_density_w_per_hz,
+                spectral_efficiency_cap=channel.max_spectral_efficiency_bps_hz,
+                reference_times_s={str(service): value for service, value in references.items()})
 
 
 def load_rsu_popularity_settings(system):
@@ -351,11 +368,12 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                                   or not math.isfinite(value) or (value < 0 if zero else value <= 0)):
             issues.append(f'{name}: invalid numeric value')
 
-    def construct(cls, values, prefix):
+    def construct(cls, values, prefix, *, optional=()):
         values = values if isinstance(values, dict) else {}
         before = len(issues)
         for item in fields(cls):
-            require(values.get(item.name), f'{prefix}.{item.name}')
+            if item.name not in optional:
+                require(values.get(item.name), f'{prefix}.{item.name}')
         if len(issues) != before:
             return None
         try:
@@ -382,7 +400,8 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
     if not standalone and cache.get('training_semantics') != CACHE_TRAINING_SEMANTICS:
         issues.append('cache.training_semantics: event-GAE schema required')
     network = None if standalone else construct(NetworkParameters, cache.get('network'), 'cache.network')
-    trigger = None if standalone else construct(TriggerParameters, cache.get('trigger'), 'cache.trigger')
+    trigger = None if standalone else construct(TriggerParameters,cache.get('trigger'),'cache.trigger',
+                                                optional=('supply_gap_threshold',))
     weights = construct(UtilityWeights, cache.get('utility'), 'cache.utility')
     seed = cache.get('torch_random_seed')
     fresh_training = mode == 'train' and system.get('policy', {}).get('checkpoint_path') is None
@@ -476,7 +495,7 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
         node_ids = tuple(n.node_id for n in topology.edge_nodes)
         uav_ids = tuple(n.node_id for n in topology.uavs)
         try:
-            communication = CommunicationModel(topology.communication_parameters(system.get('communication', {})))
+            communication = CommunicationModel(topology.communication_parameters(system.get('communication', {}), project_root=root))
             for n in topology.edge_nodes:
                 issues.extend(f'system.communication.{field}' for field in communication.parameters.missing_gain_parameters(n))
         except (ValueError, TypeError, KeyError) as error:
@@ -564,6 +583,13 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
             except (OSError, ValueError, TypeError, KeyError) as error:
                 issues.append(f'execution.episode_plan_path: {error}')
         if not standalone:
+            quality_basis = None
+            if cache.get('state_feature_mode') == 'communication_quality_45':
+                references = reference_provider.service_reference_times_s if reference_provider is not None else None
+                if communication is None or communication.parameters.urban is None or references is None:
+                    issues.append('cache.state_feature_mode: calibrated urban channel and by-service references required')
+                else:
+                    quality_basis = quality_statistics_basis(communication, references)
             statistics_file = cache.get('training_feature_statistics_path')
             if statistics_file is not None:
                 try:
@@ -598,7 +624,8 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run')
                 cache.get('training_feature_statistics_provenance'), node_ids=node_ids,
                 topology_id=topology.topology_id, dataset_id=data.get('dataset_id'),
                 split_ids=data.get('feature_statistics_training_split_ids'),
-                source_hashes=source_hashes, statistics_id=data.get('feature_statistics_id')))
+                source_hashes=source_hashes, statistics_id=data.get('feature_statistics_id'),
+                quality_basis=quality_basis))
         jobs = execution.get('episodes_by_mode', {}).get(mode)
         if standalone:
             jobs = []

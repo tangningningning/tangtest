@@ -239,7 +239,7 @@ class ForwardEvaluator:
         score=0.
         for tau,values in enumerate(averages,1):
             future=self.state(path,tau,self.tasks[(0,tau)])
-            expected,_=hit_rates(future)
+            expected,_=hit_rates(future,communication=p.communication_model)
             score+=p.utility_weights.alpha_hit*expected-p.utility_weights.alpha_delay*sum(values)/p.scenario_count-p.utility_weights.beta_movement*movement_cost(velocities[tau-1],self.motion)
         # 前瞻冻结当前有效缓存，未来缓存更新成本为零。
         self.cache[key]=score

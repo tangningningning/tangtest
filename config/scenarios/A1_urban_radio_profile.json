@@ -1,0 +1,7 @@
+{
+  "status": "candidate_only",
+  "reference_temperature_k": 290,
+  "receiver_noise_figure_db": 7,
+  "max_spectral_efficiency_bps_hz": 7.40625,
+  "assumption": "单空间流 PUSCH 256-QAM，3GPP TS 38.214 V17.6.0 §6.1.4.1 调用表 5.1.3.1-2，MCS 27，Qm=8，R×1024=948。7 dB 为接收机仿真假设。"
+}

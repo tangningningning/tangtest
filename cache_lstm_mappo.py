@@ -126,7 +126,7 @@ def service_report_totals(reports):
     return counts, data, cycles
 
 
-def local_features(node, own_cache, reports, total_vehicles, previous_load, bounds, statistics):
+def local_features(node, own_cache, reports, total_vehicles, previous_load, bounds, statistics, *, upload_costs=None):
     """式(56)—(61)，仅使用自身缓存及车辆直接上报的任务。
     
     statistics含固定训练集的data_mean/data_scale/cycles_mean/cycles_scale，各10项；零方差尺度取1。
@@ -149,14 +149,16 @@ def local_features(node, own_cache, reports, total_vehicles, previous_load, boun
     if reports:
         rho = [value / len(reports) for value in rho]
     standardized = []
-    for values, prefix in ((data, 'data'), (cycles, 'cycles')):
+    first = (data, 'data') if upload_costs is None else (upload_costs, 'upload')
+    for values, prefix in (first, (cycles, 'cycles')):
         means, scales = statistics[prefix + '_mean'], statistics[prefix + '_scale']
         if len(means) != 10 or len(scales) != 10:
             raise ValueError('Training feature statistics must each have 10 entries')
         for value, mean, scale in zip(values, means, scales):
             if not math.isfinite(float(mean)) or not math.isfinite(float(scale)) or scale < 0:
                 raise ValueError('Invalid fixed training feature statistics')
-            standardized.append((value - mean) / (scale if scale != 0 else 1))
+            # 无此服务请求时均值填充，由同服务的零请求比例区分缺失。
+            standardized.append(0. if value is None else (value - mean) / (scale if scale != 0 else 1))
     result = ([own_cache.service_instances[f] for f in TASK_TYPES]
               + [n / total_vehicles for n in counts] + standardized + rho
               + [node.position_xy_m[0] / lx, node.position_xy_m[1] / ly, float(previous_load)])
@@ -165,7 +167,7 @@ def local_features(node, own_cache, reports, total_vehicles, previous_load, boun
     return tuple(result)
 
 
-def slot_local_reports(slot):
+def slot_local_reports(slot, *, potential_rates=None):
     """复用式(48)的真实可达上报集合，供运行观测和训练集统计使用。"""
     reports = {node.node_id: [] for node in (*slot.rsus, *slot.uavs)}
     vehicle_ids = {t.vehicle_id for t in slot.tasks}
@@ -180,18 +182,29 @@ def slot_local_reports(slot):
             coverage = relation.within_coverage.get(node)
             if coverage is None:
                 raise ValueError(f'Local reporting coverage unknown: {task.vehicle_id}->{node}')
-            if coverage:
+            if coverage and (potential_rates is None or (task.vehicle_id,node) in potential_rates):
                 reports[node].append((slot.vehicles[task.vehicle_id], task))
     return reports
 
 
-def slot_local_inputs(slot, previous_loads, statistics):
+def service_upload_costs(node, reports, potential_rates, references):
+    totals, counts = [0.] * 10, [0] * 10
+    for _, task in reports:
+        i = task.service_type - 1
+        totals[i] += task.data_bits / (potential_rates[task.vehicle_id,node] * references[task.service_type])
+        counts[i] += 1
+    return [total/n if n else None for total,n in zip(totals,counts)]
+
+
+def slot_local_inputs(slot, previous_loads, statistics, *, potential_rates=None, references=None):
     """仅向每个可达节点传递当前上报的任务描述。"""
-    reports = slot_local_reports(slot)
+    reports = slot_local_reports(slot, potential_rates=potential_rates)
     if set(statistics) != set(reports) or set(previous_loads) != set(reports):
         raise ValueError('Need fixed statistics and historical load for every node')
     return {node.node_id: local_features(node, slot.cache_state[node.node_id], reports[node.node_id],
-        len(slot.active_vehicle_ids), previous_loads[node.node_id], slot.region_bounds_xy_m, statistics[node.node_id])
+        len(slot.active_vehicle_ids), previous_loads[node.node_id], slot.region_bounds_xy_m, statistics[node.node_id],
+        upload_costs=service_upload_costs(node.node_id,reports[node.node_id],potential_rates,references)
+        if 'upload_mean' in statistics[node.node_id] else None)
         for node in (*slot.rsus, *slot.uavs)}
 
 
@@ -224,10 +237,12 @@ def global_features(slot, networks, previous_loads, previous_ema, previous_uav_v
     return tuple(values)
 
 
-def hit_rates(slot):
+def hit_rates(slot, *, communication=None, potential_rates=None):
     """分别计算式(33)预期命中率和式(39)动作后的实际采样命中率。"""
     if not slot.tasks:
         raise ValueError('Model 2 hit rates require V(t)>0')
+    if potential_rates is None and communication is not None and communication.quality_gate:
+        potential_rates = communication.potential_solo_rates(slot)
     expected, actual = 0., 0.
     for task in slot.tasks:
         relation = slot.reachability_by_vehicle[task.vehicle_id]
@@ -236,7 +251,7 @@ def hit_rates(slot):
             coverage = relation.within_coverage.get(node.node_id)
             if coverage is None:
                 raise ValueError('Hit rate cannot be evaluated with unknown coverage')
-            if coverage:
+            if coverage and (potential_rates is None or (task.vehicle_id,node.node_id) in potential_rates):
                 cache = slot.cache_state[node.node_id].service_instances
                 if cache is None:
                     raise ValueError('Hit rate cannot be evaluated with unknown cache')
@@ -287,13 +302,14 @@ class UtilityWeights:
             raise ValueError('Utility weights must satisfy Model 2 (37)')
 
 
-def system_utility(slot, normalized_mean_delay, normalized_cache_cost, normalized_previous_movement_cost, weights):
+def system_utility(slot, normalized_mean_delay, normalized_cache_cost, normalized_previous_movement_cost, weights,
+                   *, communication=None, potential_rates=None):
     components = (normalized_mean_delay, normalized_cache_cost, normalized_previous_movement_cost)
     if any(v is None or not math.isfinite(float(v)) or v < 0 for v in components):
         raise ValueError('Need finite actual delay and normalized costs; missing values are not zero')
     if slot.slot == 1 and (normalized_cache_cost != 0 or normalized_previous_movement_cost != 0):
         raise ValueError('First-slot cache/movement cost must be zero')
-    expected, actual = hit_rates(slot)
+    expected, actual = hit_rates(slot,communication=communication,potential_rates=potential_rates)
     utility = (weights.alpha_hit * expected - weights.alpha_delay * normalized_mean_delay
                - weights.beta_cache * normalized_cache_cost - weights.beta_movement * normalized_previous_movement_cost)
     return utility, actual

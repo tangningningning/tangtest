@@ -78,9 +78,10 @@ def optimistic_target_utility(evaluator, path, velocities):
         edges = {node.node_id: node for node in (*base.rsus, *base.uavs)}
         solo_rates = {}
         scenario_means = []
-        expected, _ = hit_rates(replace(base, tasks=evaluator.tasks[(0, tau)]))
         model = p.communication_model
         gains = model.precompute_channel_gains(base) if model.parameters.urban else None
+        expected, _ = hit_rates(replace(base,tasks=evaluator.tasks[(0,tau)]),
+            potential_rates=model.potential_solo_rates(base,gains) if model.quality_gate else None)
         for scenario in range(p.scenario_count):
             future = replace(base, tasks=evaluator.tasks[(scenario, tau)])
             legal = build_legal_node_sets(future, communication=model, gains=gains)
