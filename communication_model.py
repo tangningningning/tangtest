@@ -12,6 +12,8 @@ import math
 from types import MappingProxyType
 from typing import TypeAlias
 
+import numpy as np
+
 from simulation_environment import (
     EnvironmentSlot,
     RSUState,
@@ -166,6 +168,7 @@ class CommunicationParameters:
     edge_bandwidth_hz_by_node: Mapping[str, float | None] | None = None
     noise_power_w_by_node: Mapping[str, float | None] | None = None
     noise_power_spectral_density_w_per_hz: float | None = None
+    urban: object | None = None
 
     def __post_init__(self) -> None:
         for field, legacy in (("edge_bandwidth_hz_by_node", "edge_bandwidth_hz"),
@@ -273,6 +276,8 @@ class CommunicationParameters:
         return float(value), None
 
     def missing_gain_parameters(self, node: RSUState | UAVState) -> tuple[str, ...]:
+        if self.urban is not None:
+            return ()
         fields = ("beta_g", "alpha_g") if isinstance(node, RSUState) else (
             "beta_L", "alpha_L", "beta_N", "alpha_N", "eta_1", "eta_2"
         )
@@ -315,6 +320,8 @@ class LinkGainResult:
     missing_parameters: tuple[str, ...] = ()
     detail: str | None = None
     calculation_signature: tuple[float, ...] = ()
+    is_los: bool | None = None
+    path_loss_db: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,7 +421,7 @@ class CommunicationModel:
                 False,
                 tuple(missing_geometry),
             )
-        if relation.distances_m.get(node_id) == 0.0:
+        if self.parameters.urban is None and relation.distances_m.get(node_id) == 0.0:
             return ParameterReadiness(
                 vehicle_id, node_id, "zero_distance", False, False, ()
             )
@@ -487,9 +494,8 @@ class CommunicationModel:
                 f"{node.node_id} maximum 3D range must exceed fixed altitude"
             )
 
-    @staticmethod
     def _link_geometry(
-        slot: EnvironmentSlot, vehicle_id: str, node_id: str
+        self, slot: EnvironmentSlot, vehicle_id: str, node_id: str
     ) -> tuple[VehicleState, RSUState | UAVState, float | None, bool | None]:
         try:
             vehicle = slot.vehicles[vehicle_id]
@@ -499,10 +505,14 @@ class CommunicationModel:
         relation = slot.reachability_by_vehicle.get(vehicle_id)
         if relation is None:
             return vehicle, node, None, None
+        distance = relation.distances_m.get(node_id)
+        urban = self.parameters.urban
+        if distance is not None and urban is not None and isinstance(node, RSUState):
+            distance = math.hypot(distance, urban.rsu_antenna_m-urban.vehicle_antenna_m)
         return (
             vehicle,
             node,
-            relation.distances_m.get(node_id),
+            distance,
             relation.within_coverage.get(node_id),
         )
 
@@ -619,7 +629,7 @@ class CommunicationModel:
                 slot.slot, vehicle_id, node_id, None, None, None, None,
                 "coordinate_missing", ("distance_m",),
             )
-        if distance == 0.0:
+        if distance == 0.0 and self.parameters.urban is None:
             return LinkGainResult(
                 slot.slot, vehicle_id, node_id, 0.0, None, None, None,
                 "zero_distance", (), "Distance-dependent channel formula is undefined at zero distance.",
@@ -632,8 +642,13 @@ class CommunicationModel:
                 slot.slot, vehicle_id, node_id, distance, None, None, None,
                 "missing_parameters", tuple(dict.fromkeys(missing_gain)),
             )
+        is_los = loss_db = None
         try:
-            gain, p_los, p_nlos = self._edge_gain(node, distance, gain_cache)
+            if self.parameters.urban is not None:
+                gain, is_los, loss_db = self.urban_measurements(node, [vehicle.position_xy_m], gain_cache)[0]
+                p_los = p_nlos = None
+            else:
+                gain, p_los, p_nlos = self._edge_gain(node, distance, gain_cache)
         except MissingCommunicationParametersError as error:
             return LinkGainResult(
                 slot.slot, vehicle_id, node_id, distance, None, None, None,
@@ -658,10 +673,13 @@ class CommunicationModel:
             p_los,
             p_nlos,
             "computed",
-            calculation_signature=self._gain_signature(node),
+            calculation_signature=self._gain_signature(node, vehicle), is_los=is_los, path_loss_db=loss_db,
         )
 
-    def _gain_signature(self, node: RSUState | UAVState) -> tuple[float, ...]:
+    def _gain_signature(self, node: RSUState | UAVState, vehicle=None) -> tuple:
+        if self.parameters.urban is not None:
+            return (self.parameters.urban.fingerprint, vehicle.position_xy_m, node.position_xy_m,
+                    getattr(node, 'fixed_altitude_m', None))
         if isinstance(node, RSUState):
             return (float(self.parameters.beta_g), float(self.parameters.alpha_g))
         return (
@@ -674,14 +692,48 @@ class CommunicationModel:
             float(node.fixed_altitude_m),
         )
 
+    def urban_measurements(self, node, positions, cache=None):
+        """按节点批量计算，预测复用未变化的精确坐标和场景。"""
+        cache = {} if cache is None else cache
+        urban = self.parameters.urban
+        keys = [('urban', urban.fingerprint, node.kind, node.position_xy_m,
+                 getattr(node, 'fixed_altitude_m', None), tuple(point)) for point in positions]
+        missing = list(dict.fromkeys(key for key in keys if key not in cache))
+        if missing:
+            _, los, losses, gains = urban.links([key[-1] for key in missing], node)
+            cache.update((key, (float(gain), bool(line), float(loss)))
+                         for key, gain, line, loss in zip(missing, gains, los, losses))
+        return [cache[key] for key in keys]
+
+    @property
+    def quality_gate(self):
+        urban = self.parameters.urban
+        return urban is not None and urban.minimum_full_band_snr_db is not None
+
+    def full_band_snr(self, vehicle_id, node_id, gain):
+        key = vehicle_id, node_id
+        return (self._resolve_parameter('vehicle_transmit_power_w', vehicle_id) * gain
+                / (self._resolve_parameter('noise_power_spectral_density_w_per_hz', key)
+                   * self._resolve_parameter('edge_bandwidth_hz', key)))
+
+    def qualifies(self, vehicle_id, node_id, gain):
+        return not self.quality_gate or self.full_band_snr(vehicle_id, node_id, gain) >= (
+            10**(self.parameters.urban.minimum_full_band_snr_db/10))
+
     def precompute_channel_gains(
-        self, slot: EnvironmentSlot
+        self, slot: EnvironmentSlot, *, gain_cache=None
     ) -> Mapping[LinkKey, LinkGainResult]:
         """预计算当前车辆与边缘节点之间的时隙内增益及状态。"""
 
+        if self.parameters.urban is not None:
+            gain_cache = {} if gain_cache is None else gain_cache
+            for node in (*slot.rsus, *slot.uavs):
+                positions = [slot.vehicles[v].position_xy_m for v in slot.active_vehicle_ids
+                             if slot.reachability_by_vehicle[v].within_coverage[node.node_id] is True]
+                self.urban_measurements(node, positions, gain_cache)
         results = {
             (vehicle_id, node.node_id): self.compute_link_gain(
-                slot, vehicle_id, node.node_id
+                slot, vehicle_id, node.node_id, gain_cache=gain_cache
             )
             for vehicle_id in slot.active_vehicle_ids
             for node in (*slot.rsus, *slot.uavs)
@@ -805,7 +857,7 @@ class CommunicationModel:
                     f"Coverage is unknown for {vehicle_id}->{node_id} in slot {slot.slot}"
                 )
             if table[key].status == "computed":
-                expected_signature = self._gain_signature(node)
+                expected_signature = self._gain_signature(node, vehicle)
                 same_distance = (
                     distance is not None
                     and table[key].distance_m is not None
@@ -919,21 +971,29 @@ class CommunicationModel:
             bandwidth_per_vehicle = math.nextafter(bandwidth_per_vehicle, 0.0)
         noise = _positive_number(density * bandwidth_per_vehicle, "allocated_band_noise_w")
         sinr = signal / noise
+        if isinstance(sinr, np.ndarray):
+            rate = bandwidth_per_vehicle * (np.log1p(sinr) / math.log(2.0))
+            if np.any(~np.isfinite(rate) | (rate <= 0)):
+                raise LinkCalculationError('Invalid orthogonal uplink SINR or rate')
+            return bandwidth_per_vehicle, noise, sinr, rate
         rate = bandwidth_per_vehicle * (math.log1p(sinr) / math.log(2.0))
         if not math.isfinite(sinr) or sinr < 0.0 or not math.isfinite(rate) or rate <= 0.0:
             raise LinkCalculationError("Invalid orthogonal uplink SINR or rate")
         return bandwidth_per_vehicle, noise, sinr, rate
 
-    def solo_edge_rate_bps(self, node, vehicle_id, distance_m, *, gain_cache=None):
+    def solo_edge_rate_bps(self, node, vehicle_id, distance_m, *, gain_cache=None, channel_gain=None):
         """对已经判定覆盖的链路，复用正式增益和正交速率内核。"""
-        if distance_m == 0.0:
-            raise ZeroDistanceError(f"Distance-dependent gain is undefined for {vehicle_id}->{node.node_id}")
-        gain, _, _ = self._edge_gain(node, distance_m, gain_cache)
+        if channel_gain is None:
+            if self.parameters.urban is not None:
+                raise LinkCalculationError('Urban solo rate requires position-specific channel gain')
+            if distance_m == 0.0:
+                raise ZeroDistanceError(f"Distance-dependent gain is undefined for {vehicle_id}->{node.node_id}")
+            channel_gain, _, _ = self._edge_gain(node, distance_m, gain_cache)
         link = (vehicle_id, node.node_id)
         power = self._resolve_parameter("vehicle_transmit_power_w", vehicle_id)
         bandwidth = self._resolve_parameter("edge_bandwidth_hz", link)
         density = self._resolve_parameter("noise_power_spectral_density_w_per_hz", link)
-        return self._orthogonal_rate(power * gain, density, bandwidth, 1)[-1]
+        return self._orthogonal_rate(power * channel_gain, density, bandwidth, 1)[-1]
 
     def evaluate_assignment(
         self,
@@ -968,10 +1028,6 @@ class CommunicationModel:
                 continue
             link = (vehicle_id, node_id)
             gain_result = table[link]
-            gain = self._raise_for_gain(gain_result)
-            transmit_power = self._resolve_parameter(
-                "vehicle_transmit_power_w", vehicle_id
-            )
             total_bandwidth = self._resolve_parameter("edge_bandwidth_hz", link)
             if node_totals.setdefault(node_id, total_bandwidth) != total_bandwidth:
                 raise ParameterValidationError(f"Edge links disagree on node bandwidth for {node_id}")
@@ -981,43 +1037,43 @@ class CommunicationModel:
             if edge_rate_cache is not None and rate_key in edge_rate_cache:
                 result[vehicle_id] = edge_rate_cache[rate_key]
                 continue
-            density = self._resolve_parameter("noise_power_spectral_density_w_per_hz", link)
-            signal = transmit_power * gain
-            try:
-                bandwidth, noise, sinr, rate = self._orthogonal_rate(signal, density, total_bandwidth, count)
-            except LinkCalculationError as error:
-                raise LinkCalculationError(f"{error} for {vehicle_id}->{node_id}") from error
-            delay = float(task.data_bits) / rate
-            if not math.isfinite(delay) or delay < 0.0:
-                raise LinkCalculationError(
-                    f"Invalid upload delay for {vehicle_id}->{node_id}: {delay}"
-                )
-            result[vehicle_id] = LinkRateResult(
-                slot=slot.slot,
-                vehicle_id=vehicle_id,
-                node_id=node_id,
-                distance_m=gain_result.distance_m,
-                channel_gain=gain,
-                interference_w=0.0,
-                sinr=sinr,
-                rate_bps=rate,
-                upload_delay_s=delay,
-                status="computed_edge",
-                los_probability=gain_result.los_probability,
-                nlos_probability=gain_result.nlos_probability,
-                link_type="vehicle_to_rsu" if isinstance(self._edge_node(slot, node_id), RSUState)
-                else "vehicle_to_uav",
-                transmit_power_w=transmit_power,
-                signal_power_w=signal,
-                noise_power_w=noise,
-                bandwidth_hz=bandwidth,
-                data_bits=task.data_bits,
-                node_total_bandwidth_hz=total_bandwidth,
-                node_vehicle_count=count,
-            )
+            result[vehicle_id] = self._edge_rate(task, self._edge_node(slot, node_id), gain_result, total_bandwidth, count)
             if edge_rate_cache is not None:
                 edge_rate_cache[rate_key] = result[vehicle_id]
         return MappingProxyType(result)
+
+    def _edge_rate(self, task, node, gain_result, total_bandwidth, count):
+        vehicle_id, node_id = gain_result.vehicle_id, node.node_id
+        gain = self._raise_for_gain(gain_result)
+        power = self._resolve_parameter('vehicle_transmit_power_w', vehicle_id)
+        density = self._resolve_parameter('noise_power_spectral_density_w_per_hz', (vehicle_id,node_id))
+        signal = power * gain
+        try:
+            bandwidth, noise, sinr, rate = self._orthogonal_rate(signal, density, total_bandwidth, count)
+        except LinkCalculationError as error:
+            raise LinkCalculationError(f'{error} for {vehicle_id}->{node_id}') from error
+        delay = float(task.data_bits) / rate
+        if not math.isfinite(delay) or delay < 0:
+            raise LinkCalculationError(f'Invalid upload delay for {vehicle_id}->{node_id}: {delay}')
+        return LinkRateResult(slot=task.slot, vehicle_id=vehicle_id, node_id=node_id,
+            distance_m=gain_result.distance_m, channel_gain=gain, interference_w=0., sinr=sinr, rate_bps=rate,
+            upload_delay_s=delay, status='computed_edge', los_probability=gain_result.los_probability,
+            nlos_probability=gain_result.nlos_probability,
+            link_type='vehicle_to_rsu' if isinstance(node, RSUState) else 'vehicle_to_uav',
+            transmit_power_w=power, signal_power_w=signal, noise_power_w=noise, bandwidth_hz=bandwidth,
+            data_bits=task.data_bits, node_total_bandwidth_hz=total_bandwidth, node_vehicle_count=count)
+
+    def precompute_edge_rates(self, slot, legal, gains):
+        """从确定的合法域预建每条边缘链路与可能承载人数的速率表。"""
+        table = {}
+        for node in (*slot.rsus, *slot.uavs):
+            tasks = [task for task in slot.tasks if node.node_id in legal.nodes_by_task[task.task_id]]
+            for task in tasks:
+                link = task.vehicle_id, node.node_id
+                bandwidth = self._resolve_parameter('edge_bandwidth_hz', link)
+                for count in range(1, len(tasks)+1):
+                    table[link,count] = self._edge_rate(task, node, gains[link], bandwidth, count)
+        return table
 
     def evaluate_edge_node(self, slot, node_id, tasks, channel_gains, *, edge_rate_cache=None):
         """复用已有计算核心，重新评价同一边缘接收端的全部成员。

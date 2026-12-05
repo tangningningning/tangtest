@@ -1,0 +1,13 @@
+{
+  "status": "candidate_only",
+  "buildings_path": "config/scenarios/A1_urban_buildings.json",
+  "carrier_hz": 2400000000,
+  "rsu_antenna_m": 10.0,
+  "vehicle_antenna_m": 1.5,
+  "los_excess_db": 1.0,
+  "nlos_excess_db": 20.0,
+  "flight_clearance_m": 5.0,
+  "rsu_radii_m": [300, 250, 200],
+  "minimum_full_band_snr_db": 0.0,
+  "access_assumption": "0 dB at full per-node bandwidth gives a Shannon ceiling of 1 bit/s/Hz before multiplexing. An illustrative receiver link budget, not an MCS or measured sensitivity."
+}

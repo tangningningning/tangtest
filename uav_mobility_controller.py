@@ -22,6 +22,7 @@ class MotionParameters:
     max_speed_by_node: dict
     energy_j_per_meter_by_node: dict
     energy_reference_j_by_node: dict
+    no_fly_by_node: dict | None = None
 
     def validate(self,node_ids):
         positive(self.slot_duration_s,'delta_t')
@@ -65,6 +66,10 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
         ids=sorted(points)
         return all(inside(p,parameters.bounds_xy_m) for p in points.values()) and all(math.dist(points[a],points[b])+1e-9>=parameters.minimum_separation_m for i,a in enumerate(ids) for b in ids[i+1:])
     if not valid(path[0]):return False,'current_joint_position_infeasible',(),()
+    if parameters.no_fly_by_node:
+        from urban_propagation import flight_segment_blocked
+        if any(flight_segment_blocked(p, p, parameters.no_fly_by_node.get(n, ())) for n,p in positions.items()):
+            return False,'current_position_within_building_clearance',(),()
     steps = total_slots-current_slot
     tracks = None
     if track_cache is not None:
@@ -90,6 +95,9 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
             new={n:tracks[n][step][0] for n in positions}
             speeds={n:tracks[n][step][1] for n in positions}
         if not valid(new):return False,'remaining_discrete_trajectory_infeasible',(),()
+        if parameters.no_fly_by_node and any(flight_segment_blocked(path[-1][n], point,
+                parameters.no_fly_by_node.get(n, ())) for n,point in new.items()):
+            return False,'trajectory_crosses_building_clearance',(),()
         velocities.append(speeds);path.append(new)
     return True,'feasible',tuple(path),tuple(velocities)
 

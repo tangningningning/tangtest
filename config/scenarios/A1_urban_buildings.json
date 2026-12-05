@@ -1,0 +1,17 @@
+{
+  "scenario_version": "A1-urban-rectangles-v1",
+  "coordinate_frame": "model2_xy_m",
+  "sumo_to_model2_shift_m": [3.5, 3.5],
+  "basis": "人工仿真场景。每个260米街区设两栋矩形建筑，保留道路退让、内部空地及楼间距。高度为低层到中层假设。",
+  "random_seed": null,
+  "buildings": [
+    {"id":"B00A", "lower_xy_m":[27,29], "upper_xy_m":[120,231], "base_m":0, "roof_m":18},
+    {"id":"B00B", "lower_xy_m":[146,31], "upper_xy_m":[237,232], "base_m":0, "roof_m":28},
+    {"id":"B01A", "lower_xy_m":[287,29], "upper_xy_m":[380,232], "base_m":0, "roof_m":32},
+    {"id":"B01B", "lower_xy_m":[407,34], "upper_xy_m":[497,233], "base_m":0, "roof_m":22},
+    {"id":"B10A", "lower_xy_m":[29,290], "upper_xy_m":[121,497], "base_m":0, "roof_m":34},
+    {"id":"B10B", "lower_xy_m":[148,291], "upper_xy_m":[236,496], "base_m":0, "roof_m":24},
+    {"id":"B11A", "lower_xy_m":[287,291], "upper_xy_m":[380,496], "base_m":0, "roof_m":20},
+    {"id":"B11B", "lower_xy_m":[409,288], "upper_xy_m":[496,497], "base_m":0, "roof_m":36}
+  ]
+}

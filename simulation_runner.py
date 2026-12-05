@@ -220,9 +220,12 @@ class IntegratedSystem:
             task_source = FrozenTaskSource(archive)
         else:
             task_source = None
+        urban = p['communication'].parameters.urban
+        request_history = p.get('request_history_by_episode', {}).get(episode_identity(job), ())
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
             observation_window_time_s=window, frozen_task_source=task_source,
             history_split_start_time_s=split['start_time_s'] if p['episode_plan_path'] is not None else None,
+            urban_propagation=urban, request_history=request_history,
             **deepcopy(p['environment_kwargs']))
         try:
             cache, uav = p['documents']['cache'], p['documents']['uav']
@@ -238,8 +241,10 @@ class IntegratedSystem:
                 p['weights'], forward['scenario_count'], forward['random_seed'], p['ga_reference_policy'],
                 p['ga_randomness'], identity_context, p['reference_provider'], provenance)
             optimizer_type = GreedyUAVTargetOptimizer if self.uav_solver_mode == 'greedy_kkt_top3' else UAVTargetOptimizer
-            optimizer = optimizer_type(p['motion'], env.num_slots, evaluation, uav['control']['coordination_rounds'])
-            controller = UAVMobilityController(p['motion'], uav['control']['load_imbalance_threshold'], env.num_slots)
+            from urban_adaptation import motion_for_scene
+            motion = motion_for_scene(p['motion'], env.uavs, urban)
+            optimizer = optimizer_type(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'])
+            controller = UAVMobilityController(motion, uav['control']['load_imbalance_threshold'], env.num_slots)
             return EpisodeComponents(env, collector, controller, RecordedPredictor(p['predictor']),
                                      optimizer, p['communication'], None, p['ga'], p['ga_reference_policy'],
                                      p['ga_randomness'], identity_context, p['reference_provider'], provenance)

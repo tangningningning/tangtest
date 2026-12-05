@@ -182,6 +182,28 @@ class RSUServicePopularity:
         self._rsu_ids = None
         self._last_slot = 0
         self._last_time = None
+        self._preloaded = 0
+
+    def seed_history(self, timed_counts, episode_start_s, rsus):
+        """仅初始化正式首槽之前的连续只读需求计数。"""
+        if self._last_slot or self._last_time is not None or self.window_slots is None:
+            raise ValueError('需求历史只能在已配置窗口的回合开始前导入一次')
+        history = tuple(timed_counts)
+        if len(history) > self.window_slots:
+            raise ValueError('需求历史超过统计窗口')
+        ids = tuple(n.node_id for n in rsus)
+        for i, (time, counts) in enumerate(history):
+            expected = episode_start_s - (len(history)-i)*self.slot_duration_s
+            if time != expected or any(node not in ids or f not in TASK_TYPES or type(count) is not int or count < 0
+                                       for (node, f), count in counts.items()):
+                raise ValueError('需求历史时刻、归属或请求计数无效')
+        for _, counts in history:
+            self._history.append((Counter(counts), Counter()))
+            self._counts.update(counts)
+        if history:
+            self._last_time = history[-1][0]
+            self._rsu_ids = ids
+            self._preloaded = len(history)
 
     def configuration_metadata(self, rsu_count: int):
         """运行配置和每槽输出共用同一组实际参数。"""
@@ -191,6 +213,7 @@ class RSUServicePopularity:
             'base_slot_duration_s': self.slot_duration_s,
             'window_duration_s': self.window_slots * self.slot_duration_s if self.window_slots is not None else None,
             'rsu_count': rsu_count,
+            **({'preloaded_request_slots': self._preloaded} if self._preloaded else {}),
         }
 
     def advance(self, slot: EnvironmentSlot, association_by_vehicle=None) -> RSUPopularitySnapshot:

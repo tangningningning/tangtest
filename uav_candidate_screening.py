@@ -79,9 +79,11 @@ def optimistic_target_utility(evaluator, path, velocities):
         solo_rates = {}
         scenario_means = []
         expected, _ = hit_rates(replace(base, tasks=evaluator.tasks[(0, tau)]))
+        model = p.communication_model
+        gains = model.precompute_channel_gains(base) if model.parameters.urban else None
         for scenario in range(p.scenario_count):
             future = replace(base, tasks=evaluator.tasks[(scenario, tau)])
-            legal = build_legal_node_sets(future)
+            legal = build_legal_node_sets(future, communication=model, gains=gains)
             if not legal.complete:
                 raise EvaluationUnavailable(tuple(issue for issues in legal.unresolved_tasks.values() for issue in issues))
             reference_s = evaluator.reference_provider.resolve(future.tasks, lookahead=True)
@@ -95,8 +97,7 @@ def optimistic_target_utility(evaluator, path, velocities):
                     else:
                         link = task.vehicle_id, node_id
                         if link not in solo_rates:
-                            model = p.communication_model
-                            gain = model.compute_link_gain(future, *link)
+                            gain = gains[link] if gains is not None else model.compute_link_gain(future, *link)
                             result = model.evaluate_edge_node(future, node_id, (task,), {link: gain})
                             solo_rates[link] = result[task.vehicle_id].rate_bps
                         rate = solo_rates[link]

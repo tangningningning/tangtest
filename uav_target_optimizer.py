@@ -177,7 +177,9 @@ class ForwardEvaluator:
         slot=self.slot;future_slot=slot.slot+tau
         vehicles={v:VehicleState(v,future_slot,slot.source_time_s+tau,*xy,None,None) for v,xy in self.demand.inside_by_step[tau-1].items()}
         uavs=tuple(replace(u,position_xy_m=path[tau][u.node_id],fixed_position=False) for u in slot.uavs)
-        reach={v:calculate_vehicle_reachability(vehicle,(*slot.rsus,*uavs),link_geometry_cache=link_geometry_cache)
+        urban=self.parameters.communication_model.parameters.urban
+        reach={v:calculate_vehicle_reachability(vehicle,(*slot.rsus,*uavs),link_geometry_cache=link_geometry_cache,
+               vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.)
                for v,vehicle in vehicles.items()}
         caches={n:replace(c,applies_to_slot=future_slot) for n,c in slot.cache_state.items()}
         return replace(slot,slot=future_slot,source_time_s=slot.source_time_s+tau,

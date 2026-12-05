@@ -9,7 +9,7 @@ import math
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from communication_model import CommunicationModel, CommunicationParameters
+from communication_model import CommunicationModel, CommunicationParameters, LinkGainResult
 from cloud_kkt import CloudAllocation, allocate_cloud
 from cpu_kkt import CPUParameterValidationError, ReferenceTimePolicy, check_cpu_parameters, reference_context
 from simulation_environment import EnvironmentSlot, calculate_vehicle_reachability
@@ -34,7 +34,10 @@ def _freeze(value):
 
 def _json_value(value):
     if is_dataclass(value):
-        return {field.name: _json_value(getattr(value, field.name)) for field in fields(value)}
+        optional = ('urban',) if isinstance(value, CommunicationParameters) else (
+            ('is_los', 'path_loss_db') if isinstance(value, LinkGainResult) else ())
+        return {field.name: _json_value(getattr(value, field.name)) for field in fields(value)
+                if field.name not in optional or getattr(value, field.name) is not None}
     if isinstance(value, Mapping):
         result = {}
         for key, item in value.items():
@@ -121,7 +124,7 @@ class SolveSnapshot:
         return ids
 
 
-def _candidate_links(slot, model, legal, link_cache=None, gain_cache=None):
+def _candidate_links(slot, model, legal, link_cache=None, gain_cache=None, precomputed=None):
     links, issues = {}, []
     parameters = model.parameters
     nodes = {node.node_id: node for node in (*slot.rsus, *slot.uavs)} if link_cache is not None else {}
@@ -138,7 +141,8 @@ def _candidate_links(slot, model, legal, link_cache=None, gain_cache=None):
                 readiness, gain = link_cache[cache_key]
             else:
                 readiness = model.check_parameters(slot, vehicle, node)
-                gain = model.compute_link_gain(slot, vehicle, node, gain_cache=gain_cache)
+                gain = precomputed[key] if precomputed is not None else model.compute_link_gain(
+                    slot, vehicle, node, gain_cache=gain_cache)
                 if cache_key is not None:
                     link_cache[cache_key] = readiness, gain
             links[key] = MappingProxyType({
@@ -183,17 +187,20 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
     # 求解期间只使用当槽状态，预测与训练历史仍由环境管理。
     slot = _freeze(replace(slot, position_history_by_vehicle={}, history_eligible_vehicle_ids=(),
                            rsu_popularity=None, uav_rsu_demand=None))
-    legal = build_legal_node_sets(slot)
     issues = []
     if not slot.tasks:
         issues.append('no_active_tasks')
-    issues.extend(i for group in legal.unresolved_tasks.values() for i in group)
     nodes = (*slot.rsus, *slot.uavs)
+    urban = communication.parameters.urban
     if set(slot.reachability_by_vehicle) != set(slot.active_vehicle_ids) or any(
             slot.reachability_by_vehicle.get(vehicle) != calculate_vehicle_reachability(
-                state, nodes, link_geometry_cache=lookahead_geometry_cache)
+                state, nodes, link_geometry_cache=lookahead_geometry_cache,
+                vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.)
             for vehicle, state in slot.vehicles.items()):
         raise OffloadingInputError(f'slot_id={slot.slot}: reachability does not match current actual coordinates')
+    precomputed = communication.precompute_channel_gains(slot, gain_cache=lookahead_gain_cache) if urban else None
+    legal = build_legal_node_sets(slot, communication=communication, gains=precomputed)
+    issues.extend(i for group in legal.unresolved_tasks.values() for i in group)
     edge_ids = {node.node_id for node in nodes}
     for label, cache_state in (('current', slot.cache_state), ('before', original_cache)):
         if set(cache_state) != edge_ids or any(
@@ -249,7 +256,7 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
             issues.append(f'edge_cpu_cycle_per_s[{node_id}] unavailable')
     parameters = communication.parameters
     candidate_links, link_issues = _candidate_links(slot, CommunicationModel(parameters), legal,
-                                                    lookahead_link_cache, lookahead_gain_cache)
+                                                    lookahead_link_cache, lookahead_gain_cache, precomputed)
     issues.extend(link_issues)
 
     if mode in FORMAL_MODES:

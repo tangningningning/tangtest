@@ -90,31 +90,33 @@ def training_geometry(inputs):
     return np.asarray(rows)
 
 
-def training_records(run, inputs):
+def training_records(run, inputs, *, development=False):
     def lines(stream):
         return (json.loads(line) for line in stream)
 
-    with (run/'training_boundaries.jsonl').open(encoding='utf-8') as stream:
-        boundary = list(lines(stream))[-1]
-    completed = boundary['completed_episodes']
+    boundary_file = 'model_selection' if development else 'training_boundaries'
+    with (run/f'{boundary_file}.jsonl').open(encoding='utf-8') as stream:
+        boundaries = list(lines(stream))
+    completed = sum(row['evaluation_episodes'] for row in boundaries) if development else boundaries[-1]['completed_episodes']
+    prefix = 'selection-' if development else 'batch-'
     with (run/'episodes.jsonl').open(encoding='utf-8') as stream:
         declared = {r['episode_id']: r['slots'] for r in lines(stream)
-                    if r['status'] == 'completed' and r['episode_id'].startswith('batch-')}
+                    if r['status'] == 'completed' and r['episode_id'].startswith(prefix)}
     if len(declared) != completed:
         raise ValueError('训练记录须来自已结算的完整批次')
-    train_split = inputs['splits']['train_6h']
+    split = inputs['splits']['development_1h' if development else 'train_6h']
     episodes = {key: [] for key in declared}
     controls = []
     with (run/'snapshots.jsonl').open(encoding='utf-8') as snapshots, (run/'slots.jsonl').open(encoding='utf-8') as records:
         for snap, log in zip(lines(snapshots), lines(records)):
             episode = snap['episode_id']
             if episode not in episodes:
-                break
+                continue
             slot, time = snap['slot'], snap['source_time_s']
             if (episode, slot, time, snap['snapshot_content_hash']) != (
                     log['episode_id'], log['slot'], log['source_time_s'], log['snapshot_content_hash']):
                 raise ValueError('训练快照与逐槽日志未对齐')
-            if not train_split['start_time_s'] <= time <= train_split['end_time_s'] or log['status'] != 'completed':
+            if not split['start_time_s'] <= time <= split['end_time_s'] or log['status'] != 'completed':
                 raise ValueError('训练快照越界或未完成')
             ev = snap['solve_snapshot']['environment']
             vehicles = {v: VehicleState(**fields) for v, fields in ev['vehicles'].items()}
@@ -304,20 +306,27 @@ class DelayDiagnostic:
         self.provenance = dict(configuration_sha256=inputs['fingerprints'][inputs['root']/DEFAULT_PROJECT_CONFIG],
             dataset_sha256=inputs['fingerprints'][inputs['manifest_path']], purpose='rsu_deployment_diagnostic')
 
-    def evaluate(self, frame, nodes, cache, name, cache_cost=0., motion_cost=0.):
+    def snapshot(self, frame, nodes, cache, name, *, mode='lookahead'):
         slot, time, vehicles, tasks = frame
         rsus = tuple(n for n in nodes if n.kind == 'rsu')
         uavs = tuple(n for n in nodes if n.kind == 'uav')
         topo = self.topology
         manager = CacheManager(nodes, initial_cache_by_node=cache, service_sizes_bit=topo.service_sizes_bit)
         identity = content_hash((topo.topology_id, nodes, cache))
-        reach = {key: calculate_vehicle_reachability(v, nodes) for key, v in vehicles.items()}
+        urban = self.comm.parameters.urban
+        reach = {key: calculate_vehicle_reachability(v, nodes,
+                 vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.) for key, v in vehicles.items()}
         env = EnvironmentSlot(slot, float(time), tuple(sorted(vehicles)), vehicles, (), (), tasks, rsus, uavs,
             topo.cloud, manager.snapshot(slot), reach, {}, (), (), topo.bounds_xy_m, topology_id=identity)
-        snapshot = build_solve_snapshot(env, self.comm, mode='lookahead', reference_policy=self.policy,
+        return build_solve_snapshot(env, self.comm, mode=mode, reference_policy=self.policy,
             reference_provider=self.provider, provenance=self.provenance, identity=ga_snapshot_identity(env,
                 dict(dataset_id=self.dataset, topology_id=identity, episode_id=name)),
             ga_parameters=self.ga, ga_randomness=self.protocol)
+
+    def evaluate(self, frame, nodes, cache, name, cache_cost=0., motion_cost=0.):
+        snapshot = self.snapshot(frame, nodes, cache, name)
+        env = snapshot.environment
+        slot, time, tasks, rsus, topo = env.slot, env.source_time_s, env.tasks, env.rsus, self.topology
         outcome = solve_greedy_snapshot(snapshot, GreedyWork())
         loads = node_demand_loads(env, outcome.assignments, 1.)
         labels = {n.node_id: n.kind for n in nodes} | {topo.cloud.node_id: 'cloud'}

@@ -191,7 +191,7 @@ def validate_current_tasks(slot):
     return tasks
 
 
-def build_legal_node_sets(slot: EnvironmentSlot) -> LegalNodeSets:
+def build_legal_node_sets(slot: EnvironmentSlot, *, communication=None, gains=None) -> LegalNodeSets:
     tasks = validate_current_tasks(slot)
     edges = (*slot.rsus, *slot.uavs)
     ids = [node.node_id for node in edges] + [slot.cloud.node_id]
@@ -213,6 +213,13 @@ def build_legal_node_sets(slot: EnvironmentSlot) -> LegalNodeSets:
                 raise OffloadingInputError('Cache entries must be binary')
             if reachable is False or cached == 0:
                 continue
+            if reachable is True and communication is not None and communication.quality_gate:
+                link = gains[task.vehicle_id, node.node_id]
+                if link.channel_gain is None:
+                    issues.append(f'接入质量未确定 {task.vehicle_id}->{node.node_id}')
+                    continue
+                if not communication.qualifies(task.vehicle_id, node.node_id, link.channel_gain):
+                    continue
             possible.append(node.node_id)
             if reachable is not True:
                 issues.append(f'reachability[{task.vehicle_id},{node.node_id}]')
@@ -448,7 +455,8 @@ class FitnessEvaluator:
         self.prepare()
         self._validate(assignments)
         vehicle_assignment = {task.vehicle_id: assignments[t] for t, task in self.tasks.items()}
-        rates = self.communication.evaluate_assignment(self.slot, vehicle_assignment, self.gains, cloud_links=self.cloud_links)
+        rates = self.communication.evaluate_assignment(self.slot, vehicle_assignment, self.gains,
+            cloud_links=self.cloud_links, edge_rate_cache=self.edge_rate_cache if self.communication.parameters.urban else None)
         cpu = solve_snapshot_kkt(self.snapshot, assignments)
         delays = self._assemble(self.tasks, rates, cpu.task_results)
         nodes = {node: self._node_summary(node, ids, rates, cpu.node_results, cpu.task_results)
@@ -485,7 +493,8 @@ class _CachedActualEvaluator(FitnessEvaluator):
 
     def __init__(self, snapshot):
         super().__init__(snapshot)
-        self.edge_rate_cache = {}
+        self.edge_rate_cache = (self.communication.precompute_edge_rates(self.slot, self.legal, self.gains)
+                                if snapshot.ready_for_solve and self.communication.parameters.urban else {})
         self.node_cache = OrderedDict()
         self.assignment_cache = OrderedDict()
         self.roots, self.powers = {}, {}
@@ -769,7 +778,8 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
         ga_parameters=None, previous_by_vehicle=None,
         edge_cpu_frequency_hz=None, cloud_cpu_frequency_hz=None,
         *, reference_policy=None, randomness=None, snapshot_identity=None, reuse_actual_evaluations=True):
-    if (reuse_actual_evaluations and isinstance(slot, SolveSnapshot) and slot.mode == 'dynamic_joint'
+    if (reuse_actual_evaluations and isinstance(slot, SolveSnapshot) and (slot.mode == 'dynamic_joint'
+            or (slot.mode == 'static_initial' and slot.communication_parameters.urban is not None))
             and not slot.reference_policy.raw and all(v is None for v in (
                 communication_model, reference_times_s, edge_cpu_frequency_hz, cloud_cpu_frequency_hz, reference_policy))):
         evaluator = _CachedActualEvaluator(slot)

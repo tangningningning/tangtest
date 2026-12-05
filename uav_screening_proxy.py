@@ -47,19 +47,31 @@ class _ProxyStep:
 
     def node(self, node):
         services, service_mask = self.cache[node.node_id]
-        relations = [calculate_vehicle_reachability(v, (node,), link_geometry_cache=self.geometry_cache)
+        urban = self.model.parameters.urban
+        relations = [calculate_vehicle_reachability(v, (node,), link_geometry_cache=self.geometry_cache,
+                     vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.)
                      for v in self.vehicles_at_step]
         distances = np.array([r.distances_m[node.node_id] for r in relations], dtype=np.float64)
         known_coverage = [r.within_coverage[node.node_id] for r in relations]
         if any(value is None for value in known_coverage):
             raise EvaluationUnavailable(('proxy_coverage_unavailable',))
         covered = np.array(known_coverage, dtype=np.bool_)
-        legal = covered & services[self.services]
+        gains = {}
+        if urban:
+            covered_ids = np.flatnonzero(covered)
+            observations = self.model.urban_measurements(node,
+                [self.vehicles_at_step[i].position_xy_m for i in covered_ids], self.gain_cache)
+            gains = {i: row[0] for i, row in zip(covered_ids, observations)}
+        admitted = covered.copy()
+        if self.model.quality_gate:
+            for i, gain in gains.items():
+                admitted[i] = self.model.qualifies(self.vehicles[i], node.node_id, gain)
+        legal = admitted & services[self.services]
         cost = np.full(self.bits.shape, np.inf)
         indices = np.flatnonzero(legal.any(axis=0))
         if len(indices):
             rates = np.array([self.model.solo_edge_rate_bps(node, self.vehicles[i], distances[i],
-                              gain_cache=self.gain_cache)
+                              gain_cache=self.gain_cache, channel_gain=gains.get(i))
                               for i in indices], dtype=np.float64)
             values = self.bits[:, indices] / rates + self.cycles[:, indices] / node.compute_capacity_cycle_per_s
             cost[:, indices] = np.where(legal[:, indices], values, np.inf)

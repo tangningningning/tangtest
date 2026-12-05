@@ -704,6 +704,7 @@ def calculate_vehicle_reachability(
     edge_nodes: Sequence[EdgeNodeState],
     *,
     link_geometry_cache=None,
+    vehicle_antenna_height_m=0.,
 ) -> VehicleReachability:
     """返回全部已知几何链路，未知输入不能当作超出范围。"""
 
@@ -713,7 +714,7 @@ def calculate_vehicle_reachability(
     reachable: list[str] = []
     unknown: list[str] = []
     for node in edge_nodes:
-        cache_key = (position, node) if link_geometry_cache is not None else None
+        cache_key = (position, node, vehicle_antenna_height_m) if link_geometry_cache is not None else None
         if cache_key is not None and cache_key in link_geometry_cache:
             distance, is_covered = link_geometry_cache[cache_key]
         elif position is None:
@@ -723,9 +724,9 @@ def calculate_vehicle_reachability(
             distance = math.hypot(position[0] - node.position_xy_m[0], position[1] - node.position_xy_m[1])
             is_covered = distance <= node.communication_radius_m
         else:
-            # 使用 UAV 的三维位置接口；平面地图中的车辆按地面高度 0 计算。
+            # 基线使用地面高度，城市候选使用车辆天线高度。
             position_xyz = node.position_xyz_m
-            distance = math.dist((*position, 0.0), position_xyz) if position_xyz is not None else None
+            distance = math.dist((*position, vehicle_antenna_height_m), position_xyz) if position_xyz is not None else None
             maximum_range = node.max_3d_communication_distance_m
             is_covered = distance <= maximum_range if distance is not None and maximum_range is not None else None
         if cache_key is not None:
@@ -764,6 +765,8 @@ class Model2Environment:
         rsu_request_association_strategy: str = VERIFIED_ASSOCIATION_ONLY,
         rsu_association_provider: Callable[[EnvironmentSlot], Mapping[str, str | None]] | None = None,
         frozen_task_source=None,
+        urban_propagation=None,
+        request_history=(),
     ) -> None:
         if (task_generator is None) == (frozen_task_source is None):
             raise EnvironmentConfigurationError('Configure exactly one current task source')
@@ -777,6 +780,7 @@ class Model2Environment:
         self._reader = reader
         self._task_generator = task_generator
         self._frozen_task_source = frozen_task_source
+        self.urban_propagation = urban_propagation
         self._vehicle_manager = VehicleManager()
         self.preloaded_history_slots = reader.history_slots if isinstance(reader, ObservationWindowReplay) else 0
         if self.preloaded_history_slots:
@@ -791,6 +795,8 @@ class Model2Environment:
         self.step_length_s = reader.step_length_s
         self._rsu_popularity = RSUServicePopularity(
             popularity_window_slots, self.step_length_s, strategy=rsu_request_association_strategy)
+        if request_history:
+            self._rsu_popularity.seed_history(request_history, reader.start_time_s, self.rsus)
         if rsu_request_association_strategy == NEAREST_COVERED_RSU and rsu_association_provider is not None:
             raise EnvironmentConfigurationError('Nearest covered RSU statistics cannot use an external provider')
         self._rsu_association_provider = rsu_association_provider
@@ -823,8 +829,12 @@ class Model2Environment:
         rsu_request_association_strategy: str = VERIFIED_ASSOCIATION_ONLY,
         rsu_association_provider: Callable[[EnvironmentSlot], Mapping[str, str | None]] | None = None,
         frozen_task_source=None,
+        urban_propagation=None,
+        request_history=(),
     ) -> "Model2Environment":
         root = Path(project_root).resolve()
+        if request_history and (history_split_start_time_s is None or request_history[0][0] < history_split_start_time_s):
+            raise EnvironmentConfigurationError('需求预热必须位于本回合所在的既有数据划分')
         scenario_root = root / "data" / "sumo" / scenario_name
         network_config = _read_json(scenario_root / "config" / "network_config.json")
         traffic_root = scenario_root / "traffic" / traffic_name
@@ -903,6 +913,8 @@ class Model2Environment:
                 rsu_request_association_strategy=rsu_request_association_strategy,
                 rsu_association_provider=rsu_association_provider,
                 frozen_task_source=frozen_task_source,
+                urban_propagation=urban_propagation,
+                request_history=request_history,
             )
         except BaseException:
             reader.close()
@@ -926,7 +938,8 @@ class Model2Environment:
         else:
             tasks = self._frozen_task_source.read_slot(slot, source_time_s, vehicles)
         reachability = {
-            vehicle_id: calculate_vehicle_reachability(vehicles[vehicle_id], self.edge_nodes)
+            vehicle_id: calculate_vehicle_reachability(vehicles[vehicle_id], self.edge_nodes,
+                vehicle_antenna_height_m=self.urban_propagation.vehicle_antenna_m if self.urban_propagation else 0.)
             for vehicle_id in active_ids
         }
         anomalies = tuple(
@@ -1007,6 +1020,10 @@ class Model2Environment:
                 raise EnvironmentConfigurationError('UAV endpoint exceeds maximum interval displacement')
             if any(not self.region_bounds_xy_m[0][i] <= point[i] <= self.region_bounds_xy_m[1][i] for i in (0,1)):
                 raise EnvironmentConfigurationError('UAV endpoint outside flight bounds')
+            if self.urban_propagation is not None:
+                from urban_propagation import flight_segment_blocked
+                if flight_segment_blocked(u.position_xy_m, point, self.urban_propagation.flight_boxes(u.fixed_altitude_m)):
+                    raise EnvironmentConfigurationError('UAV 连续飞行区间进入建筑净空区')
             updated.append(replace(u, position_xy_m=point, fixed_position=False))
         for i, a in enumerate(updated):
             for b in updated[i+1:]:
