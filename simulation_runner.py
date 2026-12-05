@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from time import perf_counter
 import uuid
 
@@ -82,19 +83,39 @@ class ExperimentLog:
         if not snapshot.ready_for_solve or snapshot.mode != 'dynamic_joint':
             raise ValueError('Actual input log requires a ready dynamic joint snapshot')
         slot = snapshot.environment
-        key = (episode_id, slot.slot)
+        record = {'episode_id': episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
+                  'snapshot_content_hash': snapshot.snapshot_content_hash, 'solve_snapshot': snapshot.to_record(),
+                  'task_columns': ['task_id', 'vehicle_id', 'slot', 'service_type', 'data_bits', 'cpu_cycles'],
+                  'tasks': task_record_rows(slot.slot, slot.tasks)}
+        self._write_snapshot_record(record)
+
+    def _write_snapshot_record(self, record):
+        key = (record['episode_id'], record['slot'])
         if key in self.snapshot_ids:
             raise ValueError(f'Duplicate snapshot: {key}')
-        content = task_record_rows(slot.slot, slot.tasks)
-        self.write('snapshots', {
-            'episode_id': episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
-            'snapshot_content_hash': snapshot.snapshot_content_hash, 'solve_snapshot': snapshot.to_record(),
-            'task_columns': ['task_id', 'vehicle_id', 'slot', 'service_type', 'data_bits', 'cpu_cycles'],
-            'tasks': content})
+        content = record['tasks']
+        self.write('snapshots', record)
         for row in content:
             self.task_digest.update((json.dumps(row, ensure_ascii=False, separators=(',', ':'))+'\n').encode('utf-8'))
         self.task_count += len(content)
         self.snapshot_ids.add(key)
+
+    def merge_episode_logs(self, directory):
+        """按冻结回合顺序追加工作进程日志与原始任务摘要。"""
+        for path in sorted(directory.glob('*.jsonl')):
+            with path.open(encoding='utf-8') as stream:
+                for line in stream:
+                    record = json.loads(line)
+                    if path.stem == 'snapshots':
+                        self._write_snapshot_record(record)
+                    else:
+                        self.write(path.stem, record)
+
+    def sync(self, kind=None):
+        streams = self.streams.values() if kind is None else (self.streams[kind],)
+        for stream in streams:
+            stream.flush()
+            os.fsync(stream.fileno())
 
     def write_manifest(self, status):
         """新运行目录只写一次清单，中断产物明确标记状态。"""
@@ -421,29 +442,35 @@ def run_complete_episode(components, log, episode_id):
         env.close()
 
 
-def collect_training_batch(system, jobs, log, batch_id, trainer):
+def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None):
     """同一旧策略完整采集后才调用原PPO；任一中断使本批不更新。"""
-    batch = FrozenCollectionBatch(system.networks)
-    outcomes = []
-    for index, job in enumerate(jobs):
-        if system.networks.fingerprint() != batch.fingerprint:
-            raise ValueError('Policy changed during frozen collection')
-        torch.manual_seed(job['torch_seed'])
-        episode_id = f'{batch_id}-episode-{index+1}'
-        try:
-            components = system.new_episode(batch, job)
-        except (Exception, KeyboardInterrupt) as error:
-            diagnostic = {'episode_id': episode_id, 'status': 'interrupted',
-                          'phase': 'initialization', 'reason': str(error), 'ppo_eligible': False}
-            log.write('diagnostics', diagnostic)
-            log.write('episodes', diagnostic)
-            outcomes.append(EpisodeOutcome(episode_id, 'interrupted', None, diagnostic))
+    fingerprint = system.networks.fingerprint()
+    episode_ids = [f'{batch_id}-episode-{i+1}' for i in range(len(jobs))]
+    if workers is None:
+        batch = FrozenCollectionBatch(system.networks)
+        outcomes = []
+        for job, episode_id in zip(jobs, episode_ids, strict=True):
+            if system.networks.fingerprint() != fingerprint:
+                raise ValueError('Policy changed during frozen collection')
+            torch.manual_seed(job['torch_seed'])
+            try:
+                components = system.new_episode(batch, job)
+            except (Exception, KeyboardInterrupt) as error:
+                diagnostic = {'episode_id': episode_id, 'status': 'interrupted',
+                              'phase': 'initialization', 'reason': str(error), 'ppo_eligible': False}
+                log.write('diagnostics', diagnostic)
+                log.write('episodes', diagnostic)
+                outcomes.append(EpisodeOutcome(episode_id, 'interrupted', None, diagnostic))
+                return outcomes, None
+            outcome = run_complete_episode(components, log, episode_id)
+            outcomes.append(outcome)
+            if outcome.status != 'completed':
+                return outcomes, None
+    else:
+        outcomes = workers.collect(system, jobs, episode_ids, log, batch_id, keep_record=True)
+        if any(outcome.status != 'completed' for outcome in outcomes):
             return outcomes, None
-        outcome = run_complete_episode(components, log, episode_id)
-        outcomes.append(outcome)
-        if outcome.status != 'completed':
-            return outcomes, None
-    if system.networks.fingerprint() != batch.fingerprint:
+    if system.networks.fingerprint() != fingerprint:
         raise ValueError('Policy changed before collection completed')
     if not outcomes or any(o.record is None or not o.record.terminal for o in outcomes):
         raise ValueError('Only nonempty complete-episode batches can reach PPO')
@@ -452,27 +479,35 @@ def collect_training_batch(system, jobs, log, batch_id, trainer):
     metrics = (trainer.update([o.record for o in outcomes]) if len(outcomes) == batch_size
                else {'skipped': True, 'reason': 'training_budget_remainder'})
     log.write('training', {'batch_id': batch_id, 'episode_ids': [o.episode_id for o in outcomes],
-                           'ppo_seconds': perf_counter()-started, 'metrics': metrics})
+                           'ppo_seconds': perf_counter()-started, 'metrics': metrics,
+                           'collection_policy_fingerprint': fingerprint,
+                           'updated_policy_fingerprint': system.networks.fingerprint()})
     return outcomes, metrics
 
 
-def evaluate_model_selection(system, log, training_episodes):
+def evaluate_model_selection(system, log, training_episodes, workers=None):
     """用独立开发回合评价固定策略，隔离评估采样对训练随机状态的影响。"""
     jobs = system.settings['selection_jobs']
     schedule = system.settings['training_schedule']
     if len(jobs) != schedule.evaluation_episodes:
         raise ConfigurationError('Model selection requires the configured number of development episodes')
-    policy = FrozenCollectionBatch(system.networks)
-    utilities = []
+    episode_ids = [f'selection-{training_episodes}-episode-{i+1}' for i in range(len(jobs))]
     with torch.random.fork_rng():
-        for index, job in enumerate(jobs, 1):
-            torch.manual_seed(job['torch_seed'])
-            episode_id = f'selection-{training_episodes}-episode-{index}'
-            outcome = run_complete_episode(system.new_episode(policy, job), log, episode_id)
-            if outcome.status != 'completed':
-                raise ConfigurationError(f'Model-selection episode interrupted: {episode_id}')
-            utilities.append(outcome.summary['cumulative_utility'] / outcome.summary['slots'])
-    return math.fsum(utilities) / len(utilities)
+        if workers is None:
+            policy = FrozenCollectionBatch(system.networks)
+            outcomes = []
+            for job, episode_id in zip(jobs, episode_ids, strict=True):
+                torch.manual_seed(job['torch_seed'])
+                outcome = run_complete_episode(system.new_episode(policy, job), log, episode_id)
+                if outcome.status != 'completed':
+                    raise ConfigurationError(f'Model-selection episode interrupted: {episode_id}')
+                outcomes.append(outcome)
+        else:
+            outcomes = workers.collect(system, jobs, episode_ids, log, f'selection-{training_episodes}', keep_record=False)
+    interrupted = next((o.episode_id for o in outcomes if o.status != 'completed'), None)
+    if interrupted is not None:
+        raise ConfigurationError(f'Model-selection episode interrupted: {interrupted}')
+    return math.fsum(o.summary['cumulative_utility']/o.summary['slots'] for o in outcomes)/len(outcomes)
 
 
 def experiment_version(prepared):
@@ -529,7 +564,8 @@ def configuration_snapshot(system):
     if p['policy_path'] is not None:
         paths['cache_policy'] = p['policy_path']
     for name in ('simulation_runner.py', 'system_configuration.py', 'simulation_environment.py',
-                 'cache_lstm_mappo.py', 'cache_mappo_training.py', 'mappo_checkpoint.py', 'offloading_ga.py', 'cpu_kkt.py',
+                 'cache_lstm_mappo.py', 'cache_mappo_training.py', 'mappo_checkpoint.py',
+                 'training_rollout_workers.py', 'offloading_ga.py', 'cpu_kkt.py',
                  'communication_model.py', 'task_generation.py', 'uav_mobility_controller.py',
                  'uav_target_optimizer.py', 'uav_candidate_screening.py', 'uav_predictive_greedy.py',
                  'uav_screening_proxy.py', 'informer_predictor.py', 'network_topology.py',
@@ -715,7 +751,7 @@ def publish_selected_policy(system, directory, candidate):
 
 
 def train_complete_batches(system, log, identity, *, max_train_batches=None, resume_train_checkpoint=None,
-                           on_committed_boundary=None):
+                           on_committed_boundary=None, workers=None):
     """仅在完整采集、PPO 和应做的模型选择全部结算后提交批次。"""
     p = system.settings
     size, jobs, schedule = identity['batch_size'], p['jobs'], p['training_schedule']
@@ -729,7 +765,14 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                                     training_split_ids=sorted(initial.get('training_split_ids', ())))
     else:
         progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer)
-    save_training_checkpoint(checkpoint_path, identity, trainer, progress)
+    def save_boundary():
+        log.sync()
+        save_training_checkpoint(checkpoint_path, identity, trainer, progress, log_boundary={
+            'run_id': log.directory.name, 'completed_episodes': progress.completed_episodes,
+            'snapshot_count': len(log.snapshot_ids), 'local_log_files': sorted(log.streams),
+        })
+
+    save_boundary()
     starting_episode = progress.completed_episodes
     log.write('training_boundaries', {'completed_episodes': starting_episode, 'ppo_updates': progress.ppo_updates,
                                      'stage': progress.stage, 'resumed_from': resume_train_checkpoint,
@@ -742,7 +785,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
         for start in range(starting_episode, end, size):
             batch_jobs = jobs[start:start+size]
             batch_id = f'batch-{start//size+1}'
-            collected, metrics = collect_training_batch(system, batch_jobs, log, batch_id, trainer)
+            collected, metrics = collect_training_batch(system, batch_jobs, log, batch_id, trainer, workers)
             if metrics is None or len(collected) != size:
                 raise ConfigurationError(f'{batch_id} interrupted before a complete rollout batch; see diagnostics')
             if not metrics['skipped']:
@@ -753,7 +796,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
             completed = start+size
             if completed % schedule.evaluation_interval_episodes == 0:
                 started = perf_counter()
-                score = evaluate_model_selection(system, log, completed)
+                score = evaluate_model_selection(system, log, completed, workers)
                 if not math.isfinite(score):
                     raise ConfigurationError('Model selection requires a finite score')
                 progress.selection_count += 1
@@ -784,10 +827,11 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                 progress.stage = 'early_stopped'
             elif completed == len(jobs):
                 progress.stage = 'completed'
-            save_training_checkpoint(checkpoint_path, identity, trainer, progress)
+            save_boundary()
             log.write('training_boundaries', {'completed_episodes': completed, 'ppo_updates': progress.ppo_updates,
                 'stage': progress.stage, 'selection_count': progress.selection_count,
                 'policy_fingerprint': system.networks.fingerprint()})
+            log.sync('training_boundaries')
             if on_committed_boundary is not None:
                 on_committed_boundary()
             if progress.stage != 'between_batches':
@@ -805,7 +849,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
 
 
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
-                   auto_plot=True):
+                   auto_plot=True, rollout_workers=1):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
     system = IntegratedSystem(validation, joint_trial=joint_trial)
     p = system.settings
@@ -814,6 +858,8 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     if resume_train_checkpoint is not None:
         resume_train_checkpoint = Path(resume_train_checkpoint).resolve()
     snapshot['resume_training_checkpoint'] = resume_train_checkpoint
+    if system.mode == 'train':
+        snapshot['rollout_workers'] = rollout_workers
     jobs = p['jobs'][:1] if joint_trial else p['jobs']
     if joint_trial:
         job = jobs[0]
@@ -825,8 +871,12 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     outcomes = []
     status = 'interrupted'
     plotter = None
+    workers = None
     try:
         if system.mode == 'train':
+            if rollout_workers > 1:
+                from training_rollout_workers import EpisodeWorkers
+                workers = EpisodeWorkers(p, rollout_workers, torch.get_num_threads())
             if auto_plot:
                 try:
                     from plot_training_results import TrainingPlotUpdates
@@ -836,7 +886,8 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
             identity = training_identity(p, snapshot['source_files'])
             summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
                                              resume_train_checkpoint=resume_train_checkpoint,
-                                             on_committed_boundary=plotter.request if plotter else None)
+                                             on_committed_boundary=plotter.request if plotter else None,
+                                             workers=workers)
             summary.update(mode=system.mode, output_directory=str(log.directory))
         else:
             batch = FrozenCollectionBatch(system.networks)
@@ -869,6 +920,8 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
         return {'status': 'interrupted', 'output_directory': str(log.directory), 'reason': str(error),
                 'training_checkpoint': checkpoint if checkpoint.is_file() else resume_train_checkpoint}
     finally:
+        if workers is not None:
+            workers.close()
         if plotter is not None:
             try:
                 for message in plotter.finish():
@@ -903,11 +956,19 @@ def main(argv=None):
     parser.add_argument('--max-train-batches', type=int)
     parser.add_argument('--resume-train-checkpoint', type=Path)
     parser.add_argument('--no-auto-plot', action='store_true', help='Disable automatic MAPPO training figures')
+    parser.add_argument('--rollout-workers', type=int, default=1,
+                        help='Independent CPU processes collecting frozen MAPPO episodes')
     args = parser.parse_args(argv)
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
     if args.mode != 'train' and args.no_auto_plot:
         parser.error('--no-auto-plot requires train mode')
+    if args.rollout_workers < 1 or (args.mode != 'train' and args.rollout_workers != 1):
+        parser.error('--rollout-workers must be positive and parallel rollout requires train mode')
+    if args.rollout_workers > 1:
+        for key in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
+            os.environ[key] = '1'
+        torch.set_num_threads(1)
     if args.max_train_batches is not None and args.max_train_batches < 1:
         parser.error('--max-train-batches must be positive')
     if args.mode == 'ga-snapshot' and args.snapshot_slot is None:
@@ -931,7 +992,7 @@ def main(argv=None):
         return 0 if result['result'].evaluation is not None else 1
     result = execute_system(validation, max_train_batches=args.max_train_batches,
                             resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial',
-                            auto_plot=not args.no_auto_plot)
+                            auto_plot=not args.no_auto_plot, rollout_workers=args.rollout_workers)
     print(json.dumps(json_value(result), ensure_ascii=False, indent=2))
     return 0 if result['status'] in ('completed', 'paused') else 1
 

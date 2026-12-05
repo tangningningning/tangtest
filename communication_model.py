@@ -941,6 +941,7 @@ class CommunicationModel:
         assignments: Mapping[str, str],
         channel_gains: Mapping[LinkKey, LinkGainResult] | None = None,
         *, cloud_links: Mapping[str, LinkRateResult] | None = None,
+        edge_rate_cache=None,
     ) -> Mapping[str, LinkRateResult]:
         """为给定完整候选分配计算上传速率与时延。
         
@@ -975,6 +976,11 @@ class CommunicationModel:
             if node_totals.setdefault(node_id, total_bandwidth) != total_bandwidth:
                 raise ParameterValidationError(f"Edge links disagree on node bandwidth for {node_id}")
             count = node_counts[node_id]
+            # 调用方只在同一不可变求解快照内共享此表。
+            rate_key = (link, count)
+            if edge_rate_cache is not None and rate_key in edge_rate_cache:
+                result[vehicle_id] = edge_rate_cache[rate_key]
+                continue
             density = self._resolve_parameter("noise_power_spectral_density_w_per_hz", link)
             signal = transmit_power * gain
             try:
@@ -1009,9 +1015,11 @@ class CommunicationModel:
                 node_total_bandwidth_hz=total_bandwidth,
                 node_vehicle_count=count,
             )
+            if edge_rate_cache is not None:
+                edge_rate_cache[rate_key] = result[vehicle_id]
         return MappingProxyType(result)
 
-    def evaluate_edge_node(self, slot, node_id, tasks, channel_gains):
+    def evaluate_edge_node(self, slot, node_id, tasks, channel_gains, *, edge_rate_cache=None):
         """复用已有计算核心，重新评价同一边缘接收端的全部成员。
         
         这是当前时隙的计算视图，不产生新仿真时隙；支持式(106)，不评价无关接收端。
@@ -1025,5 +1033,5 @@ class CommunicationModel:
             uavs=(node,) if isinstance(node, UAVState) else (),
         )
         return self.evaluate_assignment(
-            view, {str(task.vehicle_id): node_id for task in tasks}, channel_gains
+            view, {str(task.vehicle_id): node_id for task in tasks}, channel_gains, edge_rate_cache=edge_rate_cache
         )

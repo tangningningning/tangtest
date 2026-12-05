@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, replace
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from types import MappingProxyType
 import math
@@ -374,6 +374,8 @@ class FitnessEvaluator:
                              if link['gain'] is not None and link['gain'].status == 'computed'})
         self.full_evaluations = 0
         self.delta_evaluations = 0
+        self.full_cache_hits = self.node_cache_hits = 0
+        self.edge_rate_cache = None
 
     def parameter_issues(self):
         return self.snapshot.readiness_issues
@@ -463,11 +465,89 @@ class FitnessEvaluator:
         if not tasks:
             return self._empty_node(node_id), {}, {}, {}
         assignments = {task.task_id: node_id for task in tasks}
-        rates = self.communication.evaluate_edge_node(self.slot, node_id, tasks, self.gains)
+        rates = self.communication.evaluate_edge_node(self.slot, node_id, tasks, self.gains,
+                                                      edge_rate_cache=self.edge_rate_cache)
         cpu = solve_snapshot_kkt(self.snapshot, assignments, task_ids=task_ids, edge_node_id=node_id)
         summary = self._node_summary(node_id, task_ids, rates, cpu.node_results, cpu.task_results)
         links = {task.task_id: rates[task.vehicle_id] for task in tasks}
         return summary, self._assemble(task_ids, rates, cpu.task_results), cpu.task_results, links
+
+    def task_root(self, task_id, *, normalized=False):
+        cycles = self.tasks[task_id].cpu_cycles
+        return math.sqrt(cycles / self.references[task_id] if normalized else cycles)
+
+    def link_power(self, task_id, node_id):
+        return self.communication.received_link_power_w(self.tasks[task_id].vehicle_id, node_id, self.gains)
+
+
+class _CachedActualEvaluator(FitnessEvaluator):
+    """实际时隙缓存精确评价，保留成员次序与原数值口径。"""
+
+    def __init__(self, snapshot):
+        super().__init__(snapshot)
+        self.edge_rate_cache = {}
+        self.node_cache = OrderedDict()
+        self.assignment_cache = OrderedDict()
+        self.roots, self.powers = {}, {}
+        self.fixed_cloud_result = None
+
+    def task_root(self, task_id, *, normalized=False):
+        key = task_id, normalized
+        if key not in self.roots:
+            self.roots[key] = super().task_root(task_id, normalized=normalized)
+        return self.roots[key]
+
+    def link_power(self, task_id, node_id):
+        key = task_id, node_id
+        if key not in self.powers:
+            self.powers[key] = super().link_power(task_id, node_id)
+        return self.powers[key]
+
+    def evaluate(self, assignments):
+        self.prepare()
+        self._validate(assignments)
+        key = tuple(assignments[t] for t in self.tasks)
+        if key in self.assignment_cache:
+            self.assignment_cache.move_to_end(key)
+            self.full_cache_hits += 1
+            self.full_evaluations += 1
+            return self.assignment_cache[key]
+        if self.fixed_cloud_result is None:
+            state = super().evaluate(assignments)
+            self.fixed_cloud_result = tuple({t: group[t] for t in self.legal.fixed_cloud_tasks}
+                                            for group in (state.task_delays, state.cpu_by_task, state.links_by_task))
+        else:
+            by_node = {n: [] for n in self.edge_frequency}
+            for task_id, node in zip(self.tasks, key):
+                if node in by_node:
+                    by_node[node].append(task_id)
+            delays, cpus, links = (dict(group) for group in self.fixed_cloud_result)
+            nodes = {}
+            for node, ids in by_node.items():
+                summary, node_delays, node_cpu, node_links = self.node_evaluation(node, tuple(ids))
+                nodes[node] = summary
+                delays.update(node_delays)
+                cpus.update(node_cpu)
+                links.update(node_links)
+            state = _fitness_state(assignments, delays, nodes, self.cloud_cost, cpus, self.cloud_raw_cost_s,
+                                   'normalized_mean_completion_delay', links, self.snapshot.snapshot_content_hash)
+            self.full_evaluations += 1
+        self.assignment_cache[key] = state
+        if len(self.assignment_cache) > 128:
+            self.assignment_cache.popitem(last=False)
+        return state
+
+    def node_evaluation(self, node_id, task_ids):
+        key = node_id, task_ids
+        if key in self.node_cache:
+            self.node_cache.move_to_end(key)
+            self.node_cache_hits += 1
+            return self.node_cache[key]
+        value = super().node_evaluation(node_id, task_ids)
+        self.node_cache[key] = value
+        if len(self.node_cache) > 2048:
+            self.node_cache.popitem(last=False)
+        return value
 
 
 def _fitness_state(assignments, delays, nodes, cloud_cost, cpu, cloud_raw, scale, links, snapshot_hash):
@@ -510,14 +590,13 @@ def evaluate_directed_mutation_delta(evaluator, state, task_id, target_node):
         links.update(node_links)
     # 式(104)—(105)：重建节点汇总，避免重复相减累积舍入误差；
     # 同时用这些恒等式核对缓存聚合量的一致性。
-    vehicle = evaluator.tasks[task_id].vehicle_id
-    raw_weight = math.sqrt(evaluator.tasks[task_id].cpu_cycles)
+    raw_weight = evaluator.task_root(task_id)
     for node, sign in ((source, -1), (target_node, 1)):
-        expected_power = state.nodes[node].received_power_w + sign * evaluator.communication.received_link_power_w(vehicle, node, evaluator.gains)
+        expected_power = state.nodes[node].received_power_w + sign * evaluator.link_power(task_id, node)
         if not math.isclose(nodes[node].received_power_w, expected_power, rel_tol=1e-10, abs_tol=1e-12):
             raise OffloadingInputError('Stale node aggregates in mutation state')
         if not evaluator.policy.raw:
-            weight = math.sqrt(evaluator.tasks[task_id].cpu_cycles / evaluator.references[task_id])
+            weight = evaluator.task_root(task_id, normalized=True)
             expected_A = state.nodes[node].A_m + sign * weight
             valid = math.isclose(nodes[node].A_m, expected_A, rel_tol=1e-10, abs_tol=1e-10)
         elif evaluator.uniform_reference_time_s is not None:
@@ -609,6 +688,8 @@ class GAResult:
     snapshot_content_hash: str | None = None
     best_individual_id: str | None = None
     best_link_records: Mapping = field(default_factory=lambda: frozen({}))
+    full_cache_hits: int = 0
+    node_cache_hits: int = 0
 
     @property
     def best_objective_value(self):
@@ -687,8 +768,13 @@ def _best_link_records(snapshot, state):
 def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=None,
         ga_parameters=None, previous_by_vehicle=None,
         edge_cpu_frequency_hz=None, cloud_cpu_frequency_hz=None,
-        *, reference_policy=None, randomness=None, snapshot_identity=None):
-    evaluator = FitnessEvaluator(slot, communication_model, reference_times_s,
+        *, reference_policy=None, randomness=None, snapshot_identity=None, reuse_actual_evaluations=True):
+    if (reuse_actual_evaluations and isinstance(slot, SolveSnapshot) and slot.mode == 'dynamic_joint'
+            and not slot.reference_policy.raw and all(v is None for v in (
+                communication_model, reference_times_s, edge_cpu_frequency_hz, cloud_cpu_frequency_hz, reference_policy))):
+        evaluator = _CachedActualEvaluator(slot)
+    else:
+        evaluator = FitnessEvaluator(slot, communication_model, reference_times_s,
                                   edge_cpu_frequency_hz, cloud_cpu_frequency_hz,
                                   reference_policy=reference_policy)
     snapshot = evaluator.snapshot
@@ -719,7 +805,8 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
             effective_random_seed=effective_seed,
             snapshot_identity=frozen(snapshot_identity) if isinstance(snapshot_identity, Mapping) else None,
             snapshot_content_hash=snapshot.snapshot_content_hash, best_individual_id=best_id,
-            best_link_records=link_records)
+            best_link_records=link_records, full_cache_hits=evaluator.full_cache_hits,
+            node_cache_hits=evaluator.node_cache_hits)
     if not snapshot.ready_for_solve:
         return result('snapshot_not_ready', missing=evaluator.parameter_issues() or ('formal_solve_snapshot_required',))
     issues = evaluator.parameter_issues()

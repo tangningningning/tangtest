@@ -46,7 +46,7 @@ def _random_state():
             'torch_cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else []}
 
 
-def save_training_checkpoint(path, identity, trainer, progress):
+def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=None):
     """先持久化同目录临时文件，再原子替换前一完整边界。"""
     payload = {
         'schema_version': 1, 'kind': 'model2_mappo_training_boundary', 'identity': identity,
@@ -54,7 +54,7 @@ def save_training_checkpoint(path, identity, trainer, progress):
         'networks': trainer.networks.state_dict(), 'policy_fingerprint': trainer.networks.fingerprint(),
         'actor_optimizers': {node: opt.state_dict() for node, opt in trainer.actor_optimizers.items()},
         'critic_optimizer': trainer.critic_optimizer.state_dict(),
-        'random_state': _random_state(),
+        'random_state': _random_state(), 'log_boundary': log_boundary,
     }
     pending = None
     try:
