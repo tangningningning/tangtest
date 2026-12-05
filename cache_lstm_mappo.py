@@ -74,6 +74,27 @@ class NodeCacheActor(nn.Module):
         return tuple(prefix), torch.stack(terms).sum(), tuple(masks)
 
 
+@torch.no_grad()
+def cache_action_distribution(actor, hidden, sizes, capacity):
+    """枚举容量掩码允许的动作联合分布，供监控和离线确定性评价。"""
+    prefixes = hidden.new_empty((1, 0))
+    remaining = torch.full((1,), capacity, dtype=torch.long, device=hidden.device)
+    scores = hidden.new_zeros(1)
+    choices = torch.tensor([0, 1], device=hidden.device)
+    for service, head in zip(TASK_TYPES, actor.service_heads, strict=True):
+        inputs = torch.cat((hidden.expand(len(prefixes), -1), prefixes), dim=1)
+        mask = remaining[:, None] >= sizes[service] * choices
+        logits = head(inputs)
+        if not torch.isfinite(logits).all():
+            raise ValueError('Actor输出包含非有限值')
+        child_scores = scores[:, None] + logits.masked_fill(~mask, -torch.inf).log_softmax(-1)
+        parent, bit = mask.nonzero(as_tuple=True)
+        prefixes = torch.cat((prefixes[parent], bit[:, None].to(hidden.dtype)), dim=1)
+        scores = child_scores[parent, bit]
+        remaining = remaining[parent] - sizes[service] * bit
+    return prefixes, scores
+
+
 class CentralCritic(nn.Module):
     def __init__(self, input_size, hidden_size):
         super().__init__()

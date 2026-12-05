@@ -13,6 +13,7 @@ from statistics import median
 from types import SimpleNamespace
 
 from analyze_archived_uav_candidates import json_lines
+from cache_lstm_mappo import cache_action_distribution as action_distribution
 
 
 _SYSTEM = _POLICY = None
@@ -21,28 +22,6 @@ SLOT_FIELDS = (
     'cache_by_node', 'actual_hit_rate', 'expected_hit_rate', 'system_utility',
     'cache_update_cost', 'mean_completion_delay_s', 'normalized_mean_delay', 'uav_event',
 )
-
-
-def action_distribution(actor, hidden, sizes, capacity):
-    import torch
-    from task_generation import TASK_TYPES
-
-    prefixes = hidden.new_empty((1, 0))
-    remaining = torch.full((1,), capacity, dtype=torch.long, device=hidden.device)
-    scores = hidden.new_zeros(1)
-    choices = torch.tensor([0, 1], device=hidden.device)
-    for service, head in zip(TASK_TYPES, actor.service_heads, strict=True):
-        inputs = torch.cat((hidden.expand(len(prefixes), -1), prefixes), dim=1)
-        mask = remaining[:, None] >= sizes[service] * choices
-        logits = head(inputs)
-        if not torch.isfinite(logits).all():
-            raise ValueError('Actor输出包含非有限值')
-        child_scores = scores[:, None] + logits.masked_fill(~mask, -torch.inf).log_softmax(-1)
-        parent, bit = mask.nonzero(as_tuple=True)
-        prefixes = torch.cat((prefixes[parent], bit[:, None].to(hidden.dtype)), dim=1)
-        scores = child_scores[parent, bit]
-        remaining = remaining[parent] - sizes[service] * bit
-    return prefixes, scores
 
 
 def mode_configuration(actor, hidden, sizes, capacity):

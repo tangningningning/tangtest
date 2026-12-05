@@ -12,10 +12,13 @@ import hashlib
 import json
 import math
 import os
+import random
+import shutil
 from time import perf_counter
 import uuid
 
 import torch
+import numpy as np
 
 from system_configuration import (validate_configuration, ConfigurationError,
                                   load_policy, file_hash, episode_identity, episode_window,
@@ -25,6 +28,7 @@ from simulation_environment import Model2Environment, CacheManager, calculate_ve
 from cache_lstm_mappo import CacheNetworks, hit_rates, system_utility, CACHE_TRAINING_SEMANTICS
 from cache_mappo_training import FrozenCollectionBatch, CachePPOTrainer
 from mappo_checkpoint import TrainingProgress, restore_training_checkpoint, save_training_checkpoint, training_identity
+from mappo_monitoring import episode_monitoring, slot_monitoring
 from informer_predictor import extract_histories
 from uav_mobility_controller import UAVMobilityController, run_joint_slot
 from uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
@@ -63,6 +67,9 @@ class ExperimentLog:
         with (self.directory / 'configuration_snapshot.json').open('x', encoding='utf-8') as stream:
             json.dump(json_value(snapshot), stream, ensure_ascii=False, indent=2, allow_nan=False)
         self.streams = {}
+        self.training_monitoring = snapshot.get('mode') in ('train', 'rollout-worker')
+        self.training_stream = ((self.directory/'training.log').open('x', encoding='utf-8')
+                                if snapshot.get('mode') == 'train' else None)
         self.snapshot_ids = set()
         self.task_digest = hashlib.sha256()
         self.task_count = 0
@@ -73,10 +80,18 @@ class ExperimentLog:
         stream = self.streams[kind]
         stream.write(json.dumps(json_value(record), ensure_ascii=False, allow_nan=False)+'\n')
         stream.flush()
+        if self.training_stream is not None and kind in {
+            'run', 'training_boundaries', 'episodes', 'training', 'model_selection', 'diagnostics', 'monitoring_warnings'
+        }:
+            stamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
+            self.training_stream.write(f'{stamp} {kind} {json.dumps(json_value(record), ensure_ascii=False)}\n')
+            self.training_stream.flush()
 
     def close(self):
         for stream in self.streams.values():
             stream.close()
+        if self.training_stream is not None:
+            self.training_stream.close()
 
     def capture_snapshot(self, episode_id, snapshot):
         """记录实际 GA 的原始求解快照，并保留既有任务规范摘要。"""
@@ -116,6 +131,9 @@ class ExperimentLog:
         for stream in streams:
             stream.flush()
             os.fsync(stream.fileno())
+        if self.training_stream is not None:
+            self.training_stream.flush()
+            os.fsync(self.training_stream.fileno())
 
     def write_manifest(self, status):
         """新运行目录只写一次清单，中断产物明确标记状态。"""
@@ -373,6 +391,13 @@ class SlotTrace:
             'task_assignments': result.best_assignments, 'task_results': tasks,
             'cpu_by_task': result.evaluation.cpu_by_task, 'system_utility': utility,
             'anomalies': slot.coordinate_anomalies, 'completed_phases': list(self.payloads)}
+        if getattr(self.log, 'training_monitoring', False):
+            try:
+                bandwidth = self.components.communication.parameters.edge_bandwidth_hz_by_node or {}
+                row['training_monitoring'] = slot_monitoring(slot, result.evaluation, motion.lookahead, bandwidth)
+            except (ArithmeticError, TypeError, ValueError, KeyError, AttributeError) as error:
+                self.log.write('monitoring_warnings', {'episode_id': self.episode_id, 'slot': slot.slot,
+                                                       'reason': str(error)})
         self.log.write('slots', row)
         if motion.lookahead and motion.lookahead.get('diagnostic') is not None:
             from uav_mobility_controller import movement_cost
@@ -451,6 +476,11 @@ def run_complete_episode(components, log, episode_id):
             'tasks_evaluated': sum(r['task_count'] for r in rows),
             'task_semantics': 'Independent static per-slot completion delays; no queue/deadline or carried task',
             'ppo_metrics': None}
+        if getattr(log, 'training_monitoring', False) and all('training_monitoring' in r for r in rows):
+            try:
+                summary['training_monitoring'] = episode_monitoring(rows, components.collector, record)
+            except (ArithmeticError, TypeError, ValueError, KeyError, AttributeError, RuntimeError) as error:
+                log.write('monitoring_warnings', {'episode_id': episode_id, 'reason': str(error)})
         log.write('episodes', summary)
         return EpisodeOutcome(episode_id, 'completed', record, summary)
     except (Exception, KeyboardInterrupt) as error:
@@ -596,7 +626,7 @@ def configuration_snapshot(system):
     if p['policy_path'] is not None:
         paths['cache_policy'] = p['policy_path']
     for name in ('simulation_runner.py', 'system_configuration.py', 'simulation_environment.py',
-                 'cache_lstm_mappo.py', 'cache_mappo_training.py', 'mappo_checkpoint.py',
+                 'cache_lstm_mappo.py', 'cache_mappo_training.py', 'mappo_checkpoint.py', 'mappo_monitoring.py',
                  'training_rollout_workers.py', 'offloading_ga.py', 'cpu_kkt.py',
                  'communication_model.py', 'task_generation.py', 'uav_mobility_controller.py',
                  'uav_target_optimizer.py', 'uav_candidate_screening.py', 'uav_predictive_greedy.py',
@@ -835,6 +865,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                 progress.training_split_ids = sorted(
                     set(progress.training_split_ids).union(j['split_id'] for j in batch_jobs))
             completed = start+size
+            selected_for_publication = None
             if completed % schedule.evaluation_interval_episodes == 0:
                 started = perf_counter()
                 score = evaluate_model_selection(system, log, completed, workers)
@@ -857,6 +888,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                     if improved_trained:
                         progress.best_candidate = {'source': {'run_id': log.directory.name, 'file': path.name},
                                                    'policy': torch.load(path, map_location='cpu', weights_only=True)}
+                        selected_for_publication = path
                 log.write('model_selection', {'training_episodes': completed,
                     'evaluation_episodes': schedule.evaluation_episodes, 'elapsed_seconds': perf_counter()-started,
                     'mean_utility_per_slot': score, 'improved': improved,
@@ -869,6 +901,16 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
             elif completed == len(jobs):
                 progress.stage = 'completed'
             save_boundary()
+            if selected_for_publication is not None:
+                pending = log.directory/'best_checkpoint.pending'
+                try:
+                    with selected_for_publication.open('rb') as source, pending.open('xb') as destination:
+                        shutil.copyfileobj(source, destination)
+                        destination.flush()
+                        os.fsync(destination.fileno())
+                    pending.replace(log.directory/'best_checkpoint.pt')
+                finally:
+                    pending.unlink(missing_ok=True)
             log.write('training_boundaries', {'completed_episodes': completed, 'ppo_updates': progress.ppo_updates,
                 'stage': progress.stage, 'selection_count': progress.selection_count,
                 'policy_fingerprint': system.networks.fingerprint()})
@@ -901,6 +943,12 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     snapshot['resume_training_checkpoint'] = resume_train_checkpoint
     if system.mode == 'train':
         snapshot['rollout_workers'] = rollout_workers
+        if resume_train_checkpoint is None and p['policy_path'] is None:
+            seed = p['documents']['cache']['torch_random_seed']
+            random.seed(seed)
+            np.random.seed(seed % (2**32))
+            torch.manual_seed(seed)
+            snapshot['fresh_training_seed'] = seed
     jobs = p['jobs'][:1] if joint_trial else p['jobs']
     if joint_trial:
         job = jobs[0]
@@ -915,6 +963,11 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     workers = None
     try:
         if system.mode == 'train':
+            log.write('run', {'status': 'running', 'mode': 'train', 'output_directory': log.directory,
+                              'planned_training_episodes': len(jobs), 'rollout_workers': rollout_workers,
+                              'fresh_training_seed': snapshot.get('fresh_training_seed'),
+                              'resume_training_checkpoint': resume_train_checkpoint,
+                              'process_id': os.getpid()})
             if rollout_workers > 1:
                 from training_rollout_workers import EpisodeWorkers
                 workers = EpisodeWorkers(p, rollout_workers, torch.get_num_threads())
@@ -958,8 +1011,11 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
         log.write('diagnostics', {'status': 'interrupted', 'phase': 'schedule',
                                 'error_type': type(error).__name__, 'reason': str(error)})
         checkpoint = log.directory/'training_checkpoint.pt'
-        return {'status': 'interrupted', 'output_directory': str(log.directory), 'reason': str(error),
-                'training_checkpoint': checkpoint if checkpoint.is_file() else resume_train_checkpoint}
+        failure = {'status': 'interrupted', 'mode': system.mode, 'output_directory': str(log.directory),
+                   'reason': str(error),
+                   'training_checkpoint': checkpoint if checkpoint.is_file() else resume_train_checkpoint}
+        log.write('run', failure)
+        return failure
     finally:
         if workers is not None:
             workers.close()
