@@ -278,6 +278,8 @@ def _csv_time_offsets(identity):
         offset = stream.tell()
         for record in records:
             if record:
+                if len(record) != len(header):
+                    raise TrajectoryDataError(f"A1 CSV record width differs from the header: {path}")
                 time_s = A1TrajectoryReplay._parse_integer(record[time_column], "csv.time")
                 if not times or time_s > times[-1]:
                     times.append(time_s)
@@ -340,44 +342,58 @@ class A1TrajectoryReplay:
         except Exception:
             self._trajectory_stream.close()
             raise
-        self._trajectory_reader = csv.DictReader(self._trajectory_stream)
-        self._count_reader = csv.DictReader(self._count_stream)
-        if not set(self.REQUIRED_TRAJECTORY_FIELDS).issubset(self._trajectory_reader.fieldnames or ()):
-            self.close()
-            raise TrajectoryDataError(f"A1 trajectory is missing required columns: {trajectory_path}")
-        if not set(self.REQUIRED_COUNT_FIELDS).issubset(self._count_reader.fieldnames or ()):
-            self.close()
-            raise TrajectoryDataError(f"A1 vehicle count file is missing required columns: {vehicle_count_path}")
+        self._trajectory_reader = csv.DictReader(self._trajectory_stream, strict=True)
+        self._count_reader = csv.DictReader(self._count_stream, strict=True)
+        self._pending_trajectory = self._pending_count = None
 
         # 仅跳过已知观察期前的车辆计数行；预热期轨迹行及
         # 车辆ID不向环境暴露。
         try:
+            for reader, required, path in (
+                (self._trajectory_reader, self.REQUIRED_TRAJECTORY_FIELDS, trajectory_path),
+                (self._count_reader, self.REQUIRED_COUNT_FIELDS, vehicle_count_path),
+            ):
+                columns = reader.fieldnames or ()
+                if not set(required).issubset(columns) or len(set(columns)) != len(columns):
+                    raise TrajectoryDataError(f"A1 CSV has missing or duplicate columns: {path}")
             for expected_time in range(1, start_time_s):
-                row = next(self._count_reader)
+                row = self._next_record(self._count_reader)
+                if row is None:
+                    raise TrajectoryDataError("A1 count file ends before the observation window")
                 if self._parse_integer(row.get("time"), "vehicle_count.time") != expected_time:
                     raise TrajectoryDataError("A1 count timeline is not contiguous before observation start")
-        except StopIteration as error:
-            self.close()
-            raise TrajectoryDataError("A1 count file ends before the observation window") from error
         except Exception:
             self.close()
             raise
 
     def seek_slot(self, slot):
         """将新窗口定位至指定源槽，随后仍按原读取器校验车辆记录。"""
-        if self._next_slot != 1 or not 1 <= slot <= self.num_slots:
+        if type(slot) is not int or self._next_slot != 1 or not 1 <= slot <= self.num_slots:
             raise TrajectoryDataError("Only a fresh A1 replay can seek to a declared slot")
         if slot == 1:
             return
         time_s = self.start_time_s + (slot - 1) * int(self.step_length_s)
-        def position_reader(stream, reader, path):
+        def position_reader(stream, reader, path, *, exact=False):
             times, offsets = _csv_time_offsets(_csv_file_identity(path))
-            stream.seek(offsets[bisect_left(times, time_s)])
-            return csv.DictReader(stream, fieldnames=reader.fieldnames)
+            index = bisect_left(times, time_s)
+            if exact and (index == len(times) or times[index] != time_s):
+                raise TrajectoryDataError(f"A1 count file is missing requested source time {time_s}")
+            stream.seek(offsets[index])
+            return csv.DictReader(stream, fieldnames=reader.fieldnames, strict=True)
 
         self._trajectory_reader = position_reader(self._trajectory_stream, self._trajectory_reader, self._paths[0])
-        self._count_reader = position_reader(self._count_stream, self._count_reader, self._paths[1])
+        self._count_reader = position_reader(self._count_stream, self._count_reader, self._paths[1], exact=True)
         self._next_slot = slot
+
+    @staticmethod
+    def _next_record(reader):
+        try:
+            row = next(reader, None)
+        except csv.Error as error:
+            raise TrajectoryDataError(f"Malformed A1 CSV record at line {reader.line_num}") from error
+        if row is not None and (None in row or any(value is None for value in row.values())):
+            raise TrajectoryDataError(f"Incomplete or extra A1 CSV fields at line {reader.line_num}")
+        return row
 
     @staticmethod
     def _parse_integer(value: object, field: str) -> int:
@@ -421,17 +437,18 @@ class A1TrajectoryReplay:
         )
 
     def read_slot(self, slot: int) -> tuple[int, tuple[VehicleState, ...]]:
-        if slot != self._next_slot:
+        if type(slot) is not int or slot != self._next_slot:
             raise TrajectoryDataError(
                 f"Replay must be read sequentially: expected slot {self._next_slot}, received {slot}"
             )
         if slot > self.num_slots:
             raise StopIteration
         time_s = self.start_time_s + (slot - 1) * int(self.step_length_s)
-        try:
-            count_row = next(self._count_reader)
-        except StopIteration as error:
-            raise TrajectoryDataError(f"A1 count file ended before source time {time_s}") from error
+        count_row = self._pending_count
+        if count_row is None:
+            count_row = self._next_record(self._count_reader)
+        if count_row is None:
+            raise TrajectoryDataError(f"A1 count file ended before source time {time_s}")
         count_time = self._parse_integer(count_row.get("time"), "vehicle_count.time")
         if count_time != time_s:
             raise TrajectoryDataError(
@@ -446,12 +463,12 @@ class A1TrajectoryReplay:
         rows: list[VehicleState] = []
         ids: set[str] = set()
         for _ in range(active_count):
-            try:
-                row = next(self._trajectory_reader)
-            except StopIteration as error:
-                raise TrajectoryDataError(
-                    f"A1 trajectory ended inside source time {time_s}"
-                ) from error
+            row = self._pending_trajectory
+            if row is None:
+                row = self._next_record(self._trajectory_reader)
+            self._pending_trajectory = None
+            if row is None:
+                raise TrajectoryDataError(f"A1 trajectory ended inside source time {time_s}")
             row_time = self._parse_integer(row.get("time"), "trajectory.time")
             if row_time != time_s:
                 raise TrajectoryDataError(
@@ -464,6 +481,23 @@ class A1TrajectoryReplay:
                 )
             ids.add(state.vehicle_id)
             rows.append(state)
+        if self._pending_trajectory is None:
+            self._pending_trajectory = self._next_record(self._trajectory_reader)
+        self._pending_count = self._next_record(self._count_reader)
+        if slot == self.num_slots:
+            if self._pending_trajectory is not None or self._pending_count is not None:
+                raise TrajectoryDataError(f"Extra A1 trajectory or count records after source time {time_s}")
+        else:
+            # 只核对缓存的下一行时间。未来坐标不会在当前槽转换为车辆状态。
+            next_time = time_s + int(self.step_length_s)
+            if self._pending_count is None or self._parse_integer(
+                self._pending_count["time"], "vehicle_count.time"
+            ) != next_time:
+                raise TrajectoryDataError(f"A1 count timeline does not advance from source time {time_s} to {next_time}")
+            if self._pending_trajectory is not None:
+                following = self._parse_integer(self._pending_trajectory["time"], "trajectory.time")
+                if not next_time <= following <= self.end_time_s or (following - next_time) % self.step_length_s:
+                    raise TrajectoryDataError(f"Extra or unaligned A1 trajectory row at {following} after reading {time_s}")
         self._next_slot += 1
         return time_s, tuple(rows)
 
@@ -506,10 +540,11 @@ class ObservationWindowReplay:
             slot = 1 + self._next_source_slot - self._first
             time_s, states = self.source.read_slot(self._next_source_slot)
             self._next_source_slot += 1
-            yield slot, time_s, states
+            yield slot, time_s, tuple(replace(state, slot=slot) for state in states)
 
     def read_slot(self, slot):
-        if slot != self._next_slot or slot > self.num_slots or self._next_source_slot < self._first:
+        if (type(slot) is not int or slot != self._next_slot or slot > self.num_slots
+            or self._next_source_slot < self._first):
             raise TrajectoryDataError('Declared observation windows must be read sequentially')
         time_s, states = self.source.read_slot(self._next_source_slot)
         self._next_source_slot += 1
@@ -533,6 +568,8 @@ class VehicleManager:
     def seed_history(self, observations):
         """只预置轨迹历史，首正式槽仍按本回合报告车辆进入。"""
         for slot, time_s, states in observations:
+            if slot > 0:
+                raise TrajectoryDataError("Seeded history must precede the first episode slot")
             self.update(slot, float(time_s), states)
         self._previous_ids.clear()
 
@@ -547,6 +584,8 @@ class VehicleManager:
     ]:
         current: dict[str, VehicleState] = {}
         for state in states:
+            if state.slot != slot or state.time_s != time_s:
+                raise TrajectoryDataError(f"Vehicle state timing differs for {state.vehicle_id!r} at slot {slot}")
             if state.vehicle_id in current:
                 raise TrajectoryDataError(f"Duplicate active vehicle ID {state.vehicle_id!r} at slot {slot}")
             current[state.vehicle_id] = state
@@ -557,6 +596,8 @@ class VehicleManager:
             self._history.pop(vehicle_id, None)
         for vehicle_id in sorted(current_ids):
             history = self._history.setdefault(vehicle_id, deque(maxlen=self.history_limit))
+            if history and (history[-1].slot + 1 != slot or history[-1].time_s + 1 != time_s):
+                history.clear()
             state = current[vehicle_id]
             history.append(PositionSample(slot, time_s, state.x_m, state.y_m))
         self._previous_ids = current_ids
@@ -846,13 +887,17 @@ class Model2Environment:
             step_length_s = _finite_number(
                 network_config["time"]["step_length_s"], "network_config.time.step_length_s"  # type: ignore[index]
             )
-            start_time_s = int(metadata["observation_time_start_s"])
-            end_time_s = int(metadata["observation_time_end_s"])
-            observation_count = int(metadata["observation_timestamp_count"])
+            start_time_s = metadata["observation_time_start_s"]
+            end_time_s = metadata["observation_time_end_s"]
+            observation_count = metadata["observation_timestamp_count"]
+            metadata_step = _finite_number(metadata["step_length_s"], "run_metadata.step_length_s")
         except (KeyError, TypeError, ValueError) as error:
             raise EnvironmentConfigurationError("A1/scenario metadata is missing required timing fields") from error
         if not math.isclose(step_length_s, 1.0, rel_tol=0.0, abs_tol=1e-12):
             raise EnvironmentConfigurationError("A1_10h replay requires the configured 1-second base slot")
+        if (any(type(value) is not int for value in (start_time_s, end_time_s, observation_count))
+            or not math.isclose(metadata_step, step_length_s, rel_tol=0.0, abs_tol=1e-12)):
+            raise EnvironmentConfigurationError("A1 observation timing must match the declared base slot and integer range")
         if topology is None:
             from core.parameter_initialization import build_baseline_environment_kwargs
             topology = build_baseline_environment_kwargs(root)['topology']

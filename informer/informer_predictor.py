@@ -230,7 +230,11 @@ class PositionForecast:
 
 def valid_forecast(slot,total_slots,history_ids,outputs):
     h=min(8,total_slots-slot.slot)
-    if not set(history_ids)<=set(slot.active_vehicle_ids):raise ValueError('Prediction cannot add future/new vehicle IDs')
+    unique_ids = set(history_ids)
+    if len(unique_ids) != len(history_ids):
+        raise ValueError('Prediction history vehicle IDs must be unique')
+    if not unique_ids <= set(slot.active_vehicle_ids):
+        raise ValueError('Prediction cannot add future/new vehicle IDs')
     positions={}
     if outputs.shape!=(len(history_ids),8,2):raise ValueError('Informer output must be [B,8,2]')
     for vehicle,xy in zip(history_ids,outputs):

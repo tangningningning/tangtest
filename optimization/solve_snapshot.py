@@ -188,7 +188,8 @@ def _verify_reachability(slot, communication, geometry_cache):
 
     nodes = (*slot.rsus, *slot.uavs)
     urban = communication.parameters.urban
-    if set(slot.reachability_by_vehicle) != set(slot.active_vehicle_ids) or any(
+    active = set(slot.active_vehicle_ids)
+    if set(slot.vehicles) != active or set(slot.reachability_by_vehicle) != active or any(
             slot.reachability_by_vehicle.get(vehicle) != calculate_vehicle_reachability(
                 state, nodes, link_geometry_cache=geometry_cache,
                 vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.)

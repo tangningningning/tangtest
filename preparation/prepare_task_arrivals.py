@@ -16,7 +16,7 @@ from core.project_configuration import DEFAULT_PROJECT_CONFIG
 from simulation.simulation_environment import A1TrajectoryReplay, ObservationWindowReplay
 from simulation_runner import json_value, task_record_rows
 from core.system_configuration import file_hash, load_configuration, resolved_path
-from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES, ZIPF_EXPONENT, Task, TaskGenerator
+from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES, ZIPF_EXPONENT, Task, TaskGenerator, task_parameters
 
 
 TASK_COLUMNS = ('task_id', 'vehicle_id', 'slot', 'service_type', 'data_bits', 'cpu_cycles')
@@ -288,11 +288,13 @@ class FrozenTaskSource:
     def __init__(self, archive):
         self.archive = archive
         self.last_slot = 0
+        self.next_task_sequence = 0
         self.stream = None
 
     def read_slot(self, slot, source_time_s, vehicles):
-        if slot != self.last_slot + 1:
-            raise ValueError('Frozen task replay requires sequential slots starting at one')
+        last_slot = self.archive['manifest']['last_slot']
+        if type(slot) is not int or slot != self.last_slot + 1 or slot > last_slot:
+            raise ValueError('Frozen task replay requires sequential slots within the declared archive')
         if self.stream is None:
             self.stream = self.archive['records'].open(encoding='utf-8')
         line = self.stream.readline()
@@ -304,8 +306,16 @@ class FrozenTaskSource:
                            input_size=bits, computation_cycles=cycles, arrival_slot=arrival_slot)
                       for task_id, vehicle, arrival_slot, service, bits, cycles in row['tasks'])
         if ([task.vehicle_id for task in tasks] != row['active_vehicle_ids']
-            or any(task.slot != slot for task in tasks) or len({task.task_id for task in tasks}) != len(tasks)):
+            or any(type(task.slot) is not int or task.slot != slot for task in tasks)):
             raise ValueError(f'Frozen tasks do not match current unique arrivals: {slot}')
+        for sequence, task in enumerate(tasks, self.next_task_sequence):
+            if (task.task_id != f'{slot}:{sequence}' or any(type(value) is not int for value in
+                    (task.task_type, task.data_bits, task.cpu_cycles))
+                or (task.data_bits, task.cpu_cycles) != task_parameters(task.task_type)):
+                raise ValueError(f'Frozen task differs from the declared ID, service or bit/CPU-cycle model: {task.task_id}')
+        if slot == last_slot and self.stream.readline():
+            raise ValueError('Extra task records after the final declared frozen slot')
+        self.next_task_sequence += len(tasks)
         self.last_slot = slot
         return tasks
 
