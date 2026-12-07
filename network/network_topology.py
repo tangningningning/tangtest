@@ -240,9 +240,8 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
                         initial[identifier] = {f: int(f in services) for f in TASK_TYPES}
             if kind == 'rsu':
                 radius = number(communication.get('coverage_radius_m'), label+'.communication.coverage_radius_m')
-                if radius != 300.:
-                    fail(label+'.communication.coverage_radius_m', 'Model 2/A1 requires 300 m, not a configurable replacement radius')
-                rsus.append(RSUState(identifier, identifier.partition(':')[2], xy, 300., capacity, compute))
+                if radius is not None:
+                    rsus.append(RSUState(identifier, identifier.partition(':')[2], xy, float(radius), capacity, compute))
             else:
                 height = number(position.get('z_m'), label+'.position.z_m')
                 maximum_range = number(communication.get('max_3d_distance_m'), label+'.communication.max_3d_distance_m')

@@ -23,17 +23,9 @@ OUT = SCRIPT.parents[1]
 SCENARIO = OUT.parents[1]
 PROJECT = SCENARIO.parents[2]
 STABLE = SCENARIO / "traffic" / "A1_stable"
-SOURCE_GENERATOR = STABLE / "scripts" / "generate_A1_demand.py"
 
 NETWORK_DIR = SCENARIO / "network"
 SCENARIO_CONFIG = SCENARIO / "config"
-STABLE_CONFIG = STABLE / "config" / "A1_traffic_config.json"
-STABLE_SUMOCFG = STABLE / "config" / "A1.sumocfg"
-OD_SUMMARY = STABLE / "preview" / "A1_od_summary.csv"
-DIAGNOSTIC_CONFIG = (
-    STABLE / "diagnostics" / "A1_0p309093_full_trace" / "diagnostic_config.json"
-)
-
 CONFIG_DIR = OUT / "config"
 DEMAND_DIR = OUT / "demand"
 ROUTES_DIR = OUT / "routes"
@@ -166,42 +158,62 @@ def phase_of(time_s: float) -> str:
     return "warmup" if time_s <= WARMUP_S else "observation"
 
 
-def import_source_generator():
-    spec = importlib.util.spec_from_file_location("a1_stable_demand_generator", SOURCE_GENERATOR)
+def import_source_generator(source_generator):
+    spec = importlib.util.spec_from_file_location("a1_stable_demand_generator", source_generator)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot load existing A1 demand program: {SOURCE_GENERATOR}")
+        raise RuntimeError(f"Cannot load existing A1 demand program: {source_generator}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def load_context():
-    missing = [
-        path
-        for path in (
-            SOURCE_GENERATOR,
-            STABLE_CONFIG,
-            STABLE_SUMOCFG,
-            OD_SUMMARY,
-            DIAGNOSTIC_CONFIG,
-            NETWORK_DIR / "scenario_A.net.xml",
-            NETWORK_DIR / "scenario_A.nod.xml",
-            NETWORK_DIR / "scenario_A.edg.xml",
-            SCENARIO_CONFIG / "network_config.json",
-            SCENARIO_CONFIG / "rsu_config.json",
-            SCENARIO_CONFIG / "uav_config.json",
-        )
-        if not path.is_file()
-    ]
+def required_inputs(stable_dir):
+    stable = stable_dir.resolve()
+    inputs = {
+        "network_net": NETWORK_DIR / "scenario_A.net.xml",
+        "network_nodes": NETWORK_DIR / "scenario_A.nod.xml",
+        "network_edges": NETWORK_DIR / "scenario_A.edg.xml",
+        "network_config": SCENARIO_CONFIG / "network_config.json",
+        "rsu_config": SCENARIO_CONFIG / "rsu_config.json",
+        "uav_config": SCENARIO_CONFIG / "uav_config.json",
+        "a1_traffic_config": stable / "config" / "A1_traffic_config.json",
+        "a1_sumocfg": stable / "config" / "A1.sumocfg",
+        "od_summary": stable / "preview" / "A1_od_summary.csv",
+        "stable_route_preview": stable / "routes" / "A1_preview.rou.xml",
+        "source_generator": stable / "scripts" / "generate_A1_demand.py",
+        "diagnostic_config": stable / "diagnostics" / "A1_0p309093_full_trace" / "diagnostic_config.json",
+    }
+    if any("cankao" in {part.casefold() for part in path.resolve().parts} for path in inputs.values()):
+        raise RuntimeError("A1 inputs must come from the approved scenario and A1_stable bundle.")
+    missing = [path for path in inputs.values() if not path.is_file()]
     if missing:
-        raise RuntimeError("Required A1 input is missing:\n- " + "\n- ".join(map(str, missing)))
+        raise RuntimeError("Required A1 input is missing. Supply the original A1_stable bundle with "
+                           "--a1-stable-dir. Missing paths:\n- " + "\n- ".join(map(str, missing)))
+    return inputs
 
-    base = import_source_generator()
-    cfg = read_json(STABLE_CONFIG)
+
+def verify_source_network(cfg, input_paths):
+    config_path = input_paths["a1_traffic_config"]
+    configured = cfg.get("network_file")
+    expected = input_paths["network_net"].resolve()
+    if not configured:
+        raise RuntimeError(f"A1 source traffic configuration does not declare network_file: {config_path}")
+    path = (config_path.parent / configured).resolve()
+    if ("cankao" in {part.casefold() for part in path.parts} or not path.is_file()
+            or (path != expected and sha256_file(path) != sha256_file(expected))):
+        raise RuntimeError(f"A1 source network must match {expected}; {config_path} resolves to {path}.")
+    return expected
+
+
+def load_context(stable_dir=STABLE):
+    input_paths = required_inputs(stable_dir)
+    base = import_source_generator(input_paths["source_generator"])
+    cfg = read_json(input_paths["a1_traffic_config"])
+    netpath = verify_source_network(cfg, input_paths)
     network_cfg = read_json(SCENARIO_CONFIG / "network_config.json")
     rsu_cfg = read_json(SCENARIO_CONFIG / "rsu_config.json")
     uav_cfg = read_json(SCENARIO_CONFIG / "uav_config.json")
-    diag_cfg = read_json(DIAGNOSTIC_CONFIG)
+    diag_cfg = read_json(input_paths["diagnostic_config"])
 
     if cfg.get("step_length_s") != STEP_LENGTH_S:
         raise RuntimeError(f"A1 source step length conflicts with requested 1 s: {cfg.get('step_length_s')}")
@@ -264,7 +276,7 @@ def load_context():
             raise RuntimeError(f"Reverse directed exit edge is missing for inlet {entry}")
         exits.append(exit_edge)
 
-    od_detail, od_count = base.read_verified_od_summary(OD_SUMMARY)
+    od_detail, od_count = base.read_verified_od_summary(input_paths["od_summary"])
     expected_od = {
         (entry, exit_edge)
         for i, entry in enumerate(entries)
@@ -274,17 +286,7 @@ def load_context():
     if od_count != 132 or set(od_detail) != expected_od:
         raise RuntimeError("Existing verified OD summary is not the expected 132-pair set.")
 
-    configured_net = cfg.get("network_file")
-    configured_net = (
-        (STABLE / "config" / configured_net).resolve()
-        if configured_net and not Path(configured_net).is_absolute()
-        else Path(configured_net).resolve() if configured_net else None
-    )
-    netpath = (NETWORK_DIR / "scenario_A.net.xml").resolve()
-    if configured_net != netpath:
-        raise RuntimeError(f"A1 source network path resolves to {configured_net}, expected {netpath}.")
-
-    old_time = ET.parse(STABLE_SUMOCFG).getroot().find("./time")
+    old_time = ET.parse(input_paths["a1_sumocfg"]).getroot().find("./time")
     old_step = old_time.find("step-length") if old_time is not None else None
     if old_step is None or float(old_step.get("value")) != STEP_LENGTH_S:
         raise RuntimeError("Existing A1.sumocfg does not use the required 1-second step.")
@@ -302,22 +304,6 @@ def load_context():
             f"SUMO tool version conflict: sumo={sumo_version}, duarouter={duarouter_version}"
         )
 
-    input_paths = {
-        "network_net": netpath,
-        "network_nodes": NETWORK_DIR / "scenario_A.nod.xml",
-        "network_edges": NETWORK_DIR / "scenario_A.edg.xml",
-        "network_config": SCENARIO_CONFIG / "network_config.json",
-        "rsu_config": SCENARIO_CONFIG / "rsu_config.json",
-        "uav_config": SCENARIO_CONFIG / "uav_config.json",
-        "a1_traffic_config": STABLE_CONFIG,
-        "a1_sumocfg": STABLE_SUMOCFG,
-        "od_summary": OD_SUMMARY,
-        "stable_route_preview": STABLE / "routes" / "A1_preview.rou.xml",
-        "source_generator": SOURCE_GENERATOR,
-        "diagnostic_config": DIAGNOSTIC_CONFIG,
-    }
-    if not input_paths["stable_route_preview"].is_file():
-        raise RuntimeError("Existing A1 preview route file is missing.")
     current_hashes = {name: sha256_file(path) for name, path in input_paths.items()}
     previous_hash = diag_cfg.get("network_sha256")
     if previous_hash and current_hashes["network_net"] != previous_hash:
@@ -421,7 +407,7 @@ def write_run_configs(ctx):
     rsu["radius_source"] = "scenario A1_10h task instruction; copied coordinates unchanged"
     write_json(CONFIG_DIR / "rsu_config_10h.json", rsu)
     build_sumocfg()
-    shutil.copy2(OD_SUMMARY, DEMAND_DIR / "verified_A1_od_summary.csv")
+    shutil.copy2(ctx["input_paths"]["od_summary"], DEMAND_DIR / "verified_A1_od_summary.csv")
 
 
 def route_generation(ctx):
@@ -1102,7 +1088,7 @@ def save_report(summary, metadata, hourly_rows, entry_summary, edge_summary):
     return report_path
 
 
-def prepare():
+def prepare(stable_dir=STABLE):
     # 正式生成器本身位于OUT/scripts，允许该目录存在，
     # 但仍拒绝覆盖任何已有运行产物。
     if OUT.exists():
@@ -1123,6 +1109,7 @@ def prepare():
                 "Refusing to overwrite existing A1_10h output: "
                 f"files={existing_files}, unexpected_directories={unexpected_dirs}"
             )
+    ctx = load_context(stable_dir)
     OUT.mkdir(parents=True, exist_ok=True)
     for directory in (
         CONFIG_DIR,
@@ -1133,7 +1120,6 @@ def prepare():
         REPORTS_DIR,
     ):
         directory.mkdir(parents=True, exist_ok=True)
-    ctx = load_context()
     write_run_configs(ctx)
     metadata = {
         "runner_schema_version": RUNNER_SCHEMA_VERSION,
@@ -1179,8 +1165,8 @@ def prepare():
         "sumolib_path": str(Path(ctx["sumolib"].__file__).resolve()),
         "sumo_binary": str(ctx["sumo"]),
         "duarouter_binary": str(ctx["duarouter"]),
-        "generator_program_path": str(SOURCE_GENERATOR),
-        "generator_program_sha256": sha256_file(SOURCE_GENERATOR),
+        "generator_program_path": str(ctx["input_paths"]["source_generator"]),
+        "generator_program_sha256": ctx["input_hashes"]["source_generator"],
         "runner_program_path": str(SCRIPT),
         "runner_program_sha256": sha256_file(SCRIPT),
         "output_paths": {
@@ -1326,7 +1312,7 @@ def write_event(writer, time_s, event_type, vehicle_id, meta, phase, detail=""):
     )
 
 
-def run_simulation():
+def run_simulation(stable_dir=STABLE):
     metadata_path = OUT / "run_metadata.json"
     if not metadata_path.is_file():
         raise RuntimeError("A1_10h route preparation is required before --run.")
@@ -1345,7 +1331,7 @@ def run_simulation():
     if existing:
         raise RuntimeError("Refusing to overwrite existing run outputs: " + ", ".join(existing))
 
-    ctx = load_context()
+    ctx = load_context(stable_dir)
     if ctx["input_hashes"] != metadata.get("source_hashes_before_run"):
         changed = [
             name
@@ -2116,11 +2102,21 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--prepare-only", action="store_true")
     group.add_argument("--run", action="store_true")
+    group.add_argument("--check-inputs", action="store_true", help="List and check required files without running SUMO.")
+    parser.add_argument("--a1-stable-dir", type=Path, default=STABLE,
+                        help="Root of the original A1_stable source bundle.")
     args = parser.parse_args()
-    if args.prepare_only:
-        prepare()
+    if args.check_inputs:
+        try:
+            inputs = required_inputs(args.a1_stable_dir)
+            verify_source_network(read_json(inputs["a1_traffic_config"]), inputs)
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.exit(1, f"{error}\n")
+        print("\n".join(f"{name}: {path}" for name, path in inputs.items()))
+    elif args.prepare_only:
+        prepare(args.a1_stable_dir)
     else:
-        run_simulation()
+        run_simulation(args.a1_stable_dir)
 
 
 if __name__ == "__main__":

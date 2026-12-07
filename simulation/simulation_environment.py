@@ -24,7 +24,6 @@ from simulation.rsu_service_popularity import (
 )
 
 
-RSU_COMMUNICATION_RADIUS_M = 300.0
 HISTORY_WINDOW_SAMPLES = 32
 
 
@@ -1043,12 +1042,17 @@ class Model2Environment:
                 if flight_segment_blocked(u.position_xy_m, point, self.urban_propagation.flight_boxes(u.fixed_altitude_m)):
                     raise EnvironmentConfigurationError('UAV 连续飞行区间进入建筑净空区')
             updated.append(replace(u, position_xy_m=point, fixed_position=False))
+        from uav.uav_mobility_controller import interval_separation_is_safe
+
+        current_positions = {u.node_id: u.position_xy_m for u in self.uavs}
         for i, a in enumerate(updated):
             for b in updated[i+1:]:
                 if a.minimum_horizontal_separation_m is None or b.minimum_horizontal_separation_m is None:
                     raise EnvironmentConfigurationError('Minimum UAV separation is unavailable')
-                if math.dist(a.position_xy_m,b.position_xy_m)+1e-9 < max(a.minimum_horizontal_separation_m,b.minimum_horizontal_separation_m):
-                    raise EnvironmentConfigurationError('Unsafe joint UAV endpoint')
+                minimum = max(a.minimum_horizontal_separation_m, b.minimum_horizontal_separation_m)
+                if not interval_separation_is_safe(current_positions[a.node_id], a.position_xy_m,
+                                                   current_positions[b.node_id], b.position_xy_m, minimum):
+                    raise EnvironmentConfigurationError('Unsafe joint UAV flight interval')
         self.uavs = tuple(updated)
         self.edge_nodes = (*self.rsus, *self.uavs)
         self._last_motion_slot = self.current_slot

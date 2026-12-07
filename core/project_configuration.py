@@ -5,6 +5,8 @@ from pathlib import Path
 
 
 DEFAULT_PROJECT_CONFIG = 'config/project_config.json'
+TRAINING_PROJECT_CONFIG = 'config/project_config.final_candidate.json'
+ADAPTIVE_UAV_SOLVER = 'adaptive_greedy_kkt'
 PROJECT_SECTIONS = ('experiment', 'model2_baseline', 'network', 'runtime', 'cache_mappo', 'uav_control')
 
 

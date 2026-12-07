@@ -8,7 +8,9 @@ import math
 import torch
 
 from core.parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
-from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
+from core.project_configuration import (
+    ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG, TRAINING_PROJECT_CONFIG, calibration_basis_sha256, read_project_config,
+)
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
 from simulation.simulation_environment import Model2Environment
@@ -97,6 +99,10 @@ def load_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, *, include_cach
         raise ConfigurationError('Selected GA parameters differ from the approved scheme')
     baseline = dict(baseline, scenario_name=topology['scenario_name'])
     uav['informer']['scene_id'] = f"{baseline['scenario_name']}/{baseline['traffic_name']}"
+    for key in ('solver_mode', 'joint_trial_solver_mode'):
+        # 历史配置的旧标识映射到当时已实际使用的自适应求解器。
+        if uav['forward_evaluation'].get(key) == 'greedy_kkt_top3':
+            uav['forward_evaluation'][key] = ADAPTIVE_UAV_SOLVER
     documents = dict(system=system, baseline=baseline, topology=topology, uav=uav, experiment=experiment)
     if include_cache:
         documents['cache'] = project['cache_mappo']
@@ -342,8 +348,10 @@ def load_rsu_popularity_settings(system):
     }
 
 
-def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run', *, train_episodes=None):
+def validate_configuration(root, config_path=None, mode='run', *, train_episodes=None):
     """只检查文件、参数和几何，不推进环境，不执行GA或训练。"""
+    if config_path is None:
+        config_path = TRAINING_PROJECT_CONFIG if mode == 'train' else DEFAULT_PROJECT_CONFIG
     result = ValidationResult(mode)
     standalone = mode == 'ga'
     if mode not in ('ga', 'run', 'train', 'evaluate'):
@@ -431,8 +439,10 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run',
     forward = uav.get('forward_evaluation', {})
     for key in ('solver_mode', 'joint_trial_solver_mode'):
         value = forward.get(key, 'full_ga')
-        if value not in ('full_ga', 'greedy_kkt_top3'):
-            issues.append(f'uav.forward_evaluation.{key}: choose full_ga or greedy_kkt_top3')
+        if value not in ('full_ga', ADAPTIVE_UAV_SOLVER):
+            issues.append(f'uav.forward_evaluation.{key}: choose full_ga or {ADAPTIVE_UAV_SOLVER}')
+    if mode == 'train' and has_uavs and forward.get('solver_mode') != ADAPTIVE_UAV_SOLVER:
+        issues.append(f'Formal training with UAVs requires {ADAPTIVE_UAV_SOLVER}')
     try:
         ga_reference_policy = load_ga_reference_policy(forward)
     except (ConfigurationError, TypeError, ValueError) as error:
@@ -463,9 +473,9 @@ def validate_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, mode='run',
         rounds = uav.get('control', {}).get('coordination_rounds')
         if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
             issues.append('uav.control.coordination_rounds: positive integer required')
-        if 'greedy_kkt_top3' in (forward.get('solver_mode'), forward.get('joint_trial_solver_mode')):
+        if ADAPTIVE_UAV_SOLVER in (forward.get('solver_mode'), forward.get('joint_trial_solver_mode')):
             if forward.get('scenario_count') != 3 or rounds != 2:
-                issues.append('greedy_kkt_top3 requires the frozen three scenes and two coordination rounds')
+                issues.append(f'{ADAPTIVE_UAV_SOLVER} requires the frozen three scenes and two coordination rounds')
     communication = None
 
     data = system.get('data', {})

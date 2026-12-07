@@ -23,7 +23,7 @@ import numpy as np
 from core.system_configuration import (validate_configuration, ConfigurationError,
                                   load_policy, file_hash, episode_identity, episode_window,
                                   verify_configuration_fingerprints)
-from core.project_configuration import DEFAULT_PROJECT_CONFIG
+from core.project_configuration import ADAPTIVE_UAV_SOLVER
 from simulation.simulation_environment import Model2Environment, CacheManager, calculate_vehicle_reachability
 from training.cache_lstm_mappo import CacheNetworks, hit_rates, system_utility, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import FrozenCollectionBatch, CachePPOTrainer
@@ -33,7 +33,7 @@ from training.mappo_monitoring import (development_summary, episode_monitoring, 
 from informer.informer_predictor import extract_histories
 from uav.uav_mobility_controller import UAVMobilityController, run_joint_slot
 from uav.uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
-from uav.uav_candidate_screening import GreedyUAVTargetOptimizer
+from uav.uav_candidate_screening import AdaptiveGreedyUAVTargetOptimizer
 from optimization.offloading_ga import (normalized_fitness_for_system, ga_snapshot_identity, solve_task_offloading_ga,
                            validate_current_tasks)
 from optimization.solve_snapshot import build_solve_snapshot
@@ -210,8 +210,8 @@ class IntegratedSystem:
                     or p['policy_path'] is not None):
                 raise ConfigurationError('Joint trial requires the frozen training plan and original fresh policy')
             self.uav_solver_mode = forward.get('joint_trial_solver_mode')
-            if self.uav_solver_mode != 'greedy_kkt_top3':
-                raise ConfigurationError('Joint trial explicitly requires greedy_kkt_top3 in the project configuration')
+            if self.uav_solver_mode != ADAPTIVE_UAV_SOLVER:
+                raise ConfigurationError(f'Joint trial explicitly requires {ADAPTIVE_UAV_SOLVER} in the project configuration')
         verify_configuration_fingerprints(p)
         with torch.random.fork_rng():
             if p['policy_path'] is None:
@@ -269,11 +269,12 @@ class IntegratedSystem:
             evaluation = ForwardEvaluationParameters(p['communication'], p['ga'], None,
                 p['weights'], forward['scenario_count'], forward['random_seed'], p['ga_reference_policy'],
                 p['ga_randomness'], identity_context, p['reference_provider'], provenance)
-            optimizer_type = GreedyUAVTargetOptimizer if self.uav_solver_mode == 'greedy_kkt_top3' else UAVTargetOptimizer
+            optimizer_type = (AdaptiveGreedyUAVTargetOptimizer if self.uav_solver_mode == ADAPTIVE_UAV_SOLVER
+                              else UAVTargetOptimizer)
             from network.urban_adaptation import motion_for_scene
             motion = motion_for_scene(p['motion'], env.uavs, urban)
             optimizer = optimizer_type(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'])
-            if isinstance(optimizer, GreedyUAVTargetOptimizer) and self.mode == 'train':
+            if isinstance(optimizer, AdaptiveGreedyUAVTargetOptimizer) and self.mode == 'train':
                 optimizer.record_diagnostics = True
             controller = UAVMobilityController(motion, uav['control']['load_imbalance_threshold'], env.num_slots)
             return EpisodeComponents(env, collector, controller, RecordedPredictor(p['predictor']),
@@ -648,7 +649,7 @@ def configuration_snapshot(system):
             'simulation/simulation_environment.py', 'training/cache_lstm_mappo.py',
             'training/cache_mappo_training.py', 'training/mappo_checkpoint.py',
             'training/mappo_monitoring.py', 'training/training_rollout_workers.py',
-            'optimization/offloading_ga.py', 'optimization/cpu_kkt.py',
+            'optimization/offloading_ga.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
             'network/communication_model.py', 'simulation/task_generation.py',
             'uav/uav_mobility_controller.py', 'uav/uav_target_optimizer.py',
             'uav/uav_candidate_screening.py', 'uav/uav_predictive_greedy.py',
@@ -1094,7 +1095,7 @@ def main(argv=None):
     parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate', 'joint-trial'),
                         default='validate')
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
-    parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
+    parser.add_argument('--config', help='Project configuration (train defaults to the formal candidate)')
     parser.add_argument('--for-mode', choices=('ga', 'run', 'train', 'evaluate'), default='run')
     parser.add_argument('--snapshot-slot', type=int)
     parser.add_argument('--static-initial-cache', action='store_true')

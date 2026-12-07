@@ -36,4 +36,14 @@ python -B -m informer.informer_training --help
 python -B -m tools.plot_training_results --help
 ```
 
-SUMO 场景的三个数据生产脚本保留在原数据子目录。训练边界检查点继续严格绑定源码、输入、冻结计划及运行环境。目录迁移改变了部分源码摘要，旧训练检查点需满足原身份校验条件才能续训。
+正式训练省略 `--config` 时默认使用 `config/project_config.final_candidate.json`。运行配置会记录 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境，源码版本或配置不同需要通过原有兼容性核验。
+
+### A1 轨迹生成依赖
+
+训练回放读取冻结的 A1 轨迹。只有准备或重新生成 SUMO 轨迹时，才需要原始 `A1_stable` 来源包，包含需求生成器、交通及 SUMO 配置、OD 预览、路线预览和诊断配置。该来源包由实验人员提供。默认路径为场景的 `traffic/A1_stable`。外置来源包可通过 `--a1-stable-dir` 指定，其交通配置应指向项目使用的场景路网。以下检查只列出输入及缺失项，不启动 SUMO。
+
+```powershell
+python -B data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py --check-inputs
+```
+
+`--prepare-only` 生成配置及路线，`--run` 消费已准备的路线并输出轨迹。两个入口沿用冻结来源核验及防覆盖检查。

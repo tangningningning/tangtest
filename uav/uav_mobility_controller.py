@@ -1,5 +1,6 @@
 """模型2式(7)—(13)、(43)—(44)、(116)—(117)、(128)：目标跟踪。"""
 from dataclasses import dataclass
+from itertools import combinations
 import math
 from time import perf_counter
 
@@ -48,6 +49,15 @@ def inside(point,bounds):
     return len(point)==2 and all(math.isfinite(float(v)) for v in point) and all(bounds[0][i]<=point[i]<=bounds[1][i] for i in (0,1))
 
 
+def interval_separation_is_safe(a_start, a_end, b_start, b_end, minimum):
+    """检查两架 UAV 同步直线飞行区间内的最小水平间距。"""
+    dx, dy = a_start[0] - b_start[0], a_start[1] - b_start[1]
+    vx, vy = a_end[0] - b_end[0] - dx, a_end[1] - b_end[1] - dy
+    squared_speed = vx * vx + vy * vy
+    closest = max(0., min(1., -(dx * vx + dy * vy) / squared_speed)) if squared_speed else 0.
+    return math.hypot(dx + closest * vx, dy + closest * vy) + 1e-9 >= minimum
+
+
 def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_targets,horizon,*,track_cache=None,
                      diagnostic=None):
     """返回可行标记、原因、全部离散位置及区间速度。
@@ -72,9 +82,10 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
     if diagnostic is not None:
         diagnostic['speed_and_reach'] = True
     path=[dict(positions)];velocities=[]
+    pairs = tuple(combinations(sorted(positions), 2))
     def valid(points):
-        ids=sorted(points)
-        return all(inside(p,parameters.bounds_xy_m) for p in points.values()) and all(math.dist(points[a],points[b])+1e-9>=parameters.minimum_separation_m for i,a in enumerate(ids) for b in ids[i+1:])
+        return all(inside(p,parameters.bounds_xy_m) for p in points.values()) and all(
+            math.dist(points[a], points[b])+1e-9 >= parameters.minimum_separation_m for a,b in pairs)
     def record_failed_endpoint(points, step):
         if diagnostic is not None:
             ids = sorted(points)
@@ -116,6 +127,11 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
         if not valid(new):
             record_failed_endpoint(new,step+1)
             return False,'remaining_discrete_trajectory_infeasible',(),()
+        if new != path[-1] and not all(interval_separation_is_safe(path[-1][a], new[a], path[-1][b], new[b],
+                                               parameters.minimum_separation_m) for a,b in pairs):
+            if diagnostic is not None:
+                diagnostic.update(safe_spacing=False, failure_step=step+1)
+            return False,'unsafe_continuous_separation',(),()
         if parameters.no_fly_by_node and any(flight_segment_blocked(path[-1][n], point,
                 parameters.no_fly_by_node.get(n, ())) for n,point in new.items()):
             if diagnostic is not None:

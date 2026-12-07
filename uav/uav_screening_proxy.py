@@ -74,7 +74,6 @@ class _ProxyStep:
         self.fixed_hits = np.zeros(len(self.vehicles), dtype=np.intp)
         self.fixed_nodes = []
         self.uav_links = {}
-        self.cloud_delay = None
         self.prices = {}
         self.penalty = np.zeros(len(tasks))
         self.shared_bound = baseline is not None
@@ -182,17 +181,6 @@ class _ProxyStep:
             nodes.append((node, node_cost, snr, bandwidth))
         return cost, dual, sum(_HIT_PROBABILITY[mask] for mask in hits)/len(hits), nodes
 
-    def aggregate(self, uavs, positions):
-        cost, _, expected, _ = self._combined(uavs, positions)
-        cloud = np.isinf(cost)
-        if cloud.any():
-            if self.cloud_delay is None:
-                self.cloud_delay = (self.bits / self.cloud.shared_upload_capacity_bit_per_s
-                                    + self.cycles / self.cloud.shared_cpu_capacity_cycle_per_s)
-            np.copyto(cost, self.cloud_delay, where=cloud)
-        delay = math.fsum(math.fsum(row) / len(row) for row in cost / self.references) / len(cost)
-        return expected, delay
-
     def bound(self, uavs, positions):
         geometry = tuple((node.node_id, positions[node.node_id]) for node in uavs)
         if geometry not in self.combined_bounds:
@@ -250,7 +238,6 @@ class PreparedProxy:
                             [baseline_assignments[step, scenario]
                              for scenario in range(evaluator.parameters.scenario_count)])
                            for step in range(1, evaluator.demand.horizon+1))
-        self.scores = {}
         self.bounds = {}
 
     def bound(self, key, path, velocities):
@@ -270,17 +257,3 @@ class PreparedProxy:
             self.bounds[key] = UtilityBound(tuple(steps), math.fsum(hits)/len(hits),
                                             math.fsum(delays)/len(delays), math.fsum(costs))
         return self.bounds[key]
-
-    def score(self, key, path, velocities):
-        if key not in self.scores:
-            e = self.evaluator
-            weights = e.parameters.utility_weights
-            score = 0.
-            for step, inputs in enumerate(self.steps, 1):
-                hit, delay = inputs.aggregate(e.slot.uavs, path[step])
-                score += (weights.alpha_hit * hit - weights.alpha_delay * delay
-                          - weights.beta_movement * movement_cost(velocities[step-1], e.motion))
-            if not math.isfinite(score):
-                raise EvaluationUnavailable(('nonfinite_screening_utility',))
-            self.scores[key] = score
-        return self.scores[key]

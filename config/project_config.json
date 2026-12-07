@@ -638,8 +638,8 @@
       "coordination_rounds": 2
     },
     "forward_evaluation": {
-      "solver_mode": "greedy_kkt_top3",
-      "joint_trial_solver_mode": "greedy_kkt_top3",
+      "solver_mode": "adaptive_greedy_kkt",
+      "joint_trial_solver_mode": "adaptive_greedy_kkt",
       "scenario_count": 3,
       "random_seed": 20261205,
       "reference_time_s": null,
