@@ -1,11 +1,9 @@
 """候选协同诊断，只观察信息与比较净收益，不改变训练动作。"""
 
-from collections import Counter
 from copy import copy
 from dataclasses import replace
 import math
 
-from simulation.simulation_environment import calculate_vehicle_reachability
 from simulation.task_generation import TASK_TYPES
 from uav.uav_predictive_greedy import GreedyWork
 
@@ -15,39 +13,6 @@ def motion_for_scene(motion, uavs, urban):
         return motion
     restricted = {u.node_id: urban.flight_boxes(u.fixed_altitude_m) for u in uavs}
     return replace(motion, no_fly_by_node={node: boxes for node, boxes in restricted.items() if boxes})
-
-
-def request_history(frames, *, source_identity, episode_identity, start_s, split, rsus, window=120):
-    """只从已保存请求提取同一划分的紧邻历史后缀，缺一槽就停止回溯。"""
-    if (not source_identity or len(source_identity) != 4 or source_identity != episode_identity):
-        return ()
-    split_first, split_last = split
-    if not split_first <= start_s <= split_last or not 1 <= window <= 120:
-        raise ValueError('回合起点或历史窗口不符')
-    before = {}
-    for _, time, vehicles, tasks in frames:
-        if max(split_first, start_s-window) <= time < start_s:
-            if time in before:
-                raise ValueError('同一源时刻有多个不同的请求记录')
-            before[time] = vehicles, tasks
-    history = []
-    for time in range(start_s-1, max(split_first, start_s-window)-1, -1):
-        if time not in before:
-            break
-        vehicles, tasks = before[time]
-        if set(vehicles) != {t.vehicle_id for t in tasks} or len(vehicles) != len(tasks):
-            raise ValueError('历史请求没有与历史车辆一一对应')
-        counts = Counter()
-        for task in tasks:
-            v = vehicles[task.vehicle_id]
-            if v.position_xy_m is None:
-                raise ValueError('已保存历史缺失位置')
-            reach = calculate_vehicle_reachability(v, rsus)
-            if reach.reachable_edge_node_ids:
-                nearest = min(reach.reachable_edge_node_ids, key=lambda n: (reach.distances_m[n], n))
-                counts[nearest, task.service_type] += 1
-        history.append((time, counts))
-    return tuple(reversed(history))
 
 
 def quality_features(slot, communication, reference_by_service, previous_loads):

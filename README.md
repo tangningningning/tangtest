@@ -38,6 +38,8 @@ python -B -m tools.plot_training_results --help
 
 正式训练省略 `--config` 时默认使用 `config/project_config.final_candidate.json`。运行配置会记录 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境，源码版本或配置不同需要通过原有兼容性核验。
 
+新运行把已结算日志和训练检查点发布到 `batches/batch-<累计训练回合数>/`。该目录的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线只读取这些批次，历史运行仍按原边界文件统计。续训可把新运行目录或具体批次内的 `training_checkpoint.pt` 传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，相应 DEV 策略独立保存在 `evaluation_strategies/`。这两类文件均不作为续训入口。
+
 ## 外置数据与制品
 
 GitHub 仓库不包含全部大型实验制品。从实验人员保存的冻结制品包恢复到项目对应路径，按 [制品清单](data/artifact_inventory.json) 核对文件相对路径、大小和 SHA256。清单覆盖主要轨迹和模型制品，其他配置指定的依赖以对应清单、权重侧车或正式预检为准。

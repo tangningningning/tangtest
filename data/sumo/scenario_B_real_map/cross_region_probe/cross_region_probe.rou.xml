@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <!-- 两条路线均从既有 SUMO 路网的乘用车有向转向连接中选取。 -->
+    <vType id="probePassenger" vClass="passenger"/>
+    <route id="west_to_east" edges="724672287#3 724672287#5 724672287#7 724672287#8 724672287#9 724672287#10"/>
+    <route id="east_to_west" edges="-724672218#20 -724672218#18 -724672218#15 -724672218#12 -724672218#7 -724672218#3"/>
+    <vehicle id="B_probe_we" type="probePassenger" route="west_to_east" depart="0" departSpeed="0"/>
+    <vehicle id="B_probe_ew" type="probePassenger" route="east_to_west" depart="10" departSpeed="0"/>
+</routes>

@@ -1,0 +1,22 @@
+{
+  "scenario_id": "B_cross_region_probe",
+  "status": "geometry_and_crossing_probe_only",
+  "net_file": "../../map/osm.net.xml.gz",
+  "sumo_config": "cross_region_probe.sumocfg",
+  "coordinate_frame": "source_sumo_projected_xy_m",
+  "core_bounds_xy_m": [[3621.88, 486.395], [4621.88, 1486.395]],
+  "model2_local_origin_sumoxy_m": [3621.88, 486.395],
+  "capture": {
+    "interval_s": 1,
+    "spatial_filter": "none",
+    "core_membership": "closed_rectangle",
+    "crossing_rule": "changes_in_core_membership_between_consecutive_observations_of_same_vehicle",
+    "keep_outside_observations": true,
+    "arrival_event_for_boundary_crossing": false
+  },
+  "planned_rsu": {
+    "count": 9,
+    "horizontal_coverage_radius_m": 300,
+    "approved_sites_xy_m": null
+  }
+}

@@ -1,10 +1,16 @@
 """用 Windows spawn 独立采集冻结策略回合，并按计划顺序交回日志。"""
 
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 import multiprocessing
+from os.path import samestat
 from pathlib import Path
+from shutil import rmtree
 
 import torch
+
+from training.batch_results import result_jsonl
+from training.mappo_monitoring import failure_details, write_failure
 
 
 _system = _policy = _batch = None
@@ -19,15 +25,19 @@ def _initialize(root, config_path, threads, train_episodes=None):
     _system = IntegratedSystem(validate_configuration(root, config_path, mode='train', train_episodes=train_episodes))
 
 
-def _run(job, episode_id, directory, policy_path, fingerprint, keep_record):
+def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_id=None, batch_id=None):
     from training.cache_mappo_training import FrozenCollectionBatch
     from simulation_runner import ExperimentLog, run_complete_episode
     global _policy, _batch
     directory = Path(directory)
-    log = ExperimentLog(directory, {'mode': 'rollout-worker', 'policy_fingerprint': fingerprint})
+    log = ExperimentLog(directory, {'mode': 'rollout-worker', 'policy_fingerprint': fingerprint},
+                        run_id=run_id, batch_id=batch_id)
+    failure = None
     try:
-        if _policy != policy_path:
-            _system.networks.load_state_dict(torch.load(policy_path, map_location='cpu', weights_only=True))
+        if _policy != policy_path or _batch.fingerprint != fingerprint:
+            state = torch.load(policy_path, map_location='cpu', weights_only=True)
+            _system.networks.load_state_dict(state['state_dict'] if state.get('kind') == 'model2_mappo_evaluation_policy'
+                                           else state, strict=True)
             _batch = FrozenCollectionBatch(_system.networks)
             if _batch.fingerprint != fingerprint:
                 raise ValueError('Worker policy does not match the frozen batch')
@@ -39,13 +49,22 @@ def _run(job, episode_id, directory, policy_path, fingerprint, keep_record):
         return (outcome.status, outcome.summary, bytes(torch.get_rng_state().tolist()) if keep_record else None,
                 outcome.motion_metrics)
     except (Exception, KeyboardInterrupt) as error:
-        details = {'episode_id': episode_id, 'status': 'interrupted', 'phase': 'rollout_worker',
-                   'error_type': type(error).__name__, 'reason': str(error), 'ppo_eligible': False}
-        log.write('diagnostics', details)
-        log.write('episodes', details)
+        failure = error
+        details = failure_details(log, error, 'worker_execution', episode_id=episode_id,
+                                  worker_exit_status='task_failed', ppo_eligible=False)
+        write_failure(log, error, details)
+        try:
+            log.write('episodes', details)
+        except BaseException as log_error:
+            error.add_note(f'Could not record interrupted episode: {log_error!r}')
         return 'interrupted', details, None, None
     finally:
-        log.close()
+        try:
+            log.close()
+        except BaseException as error:
+            if failure is None:
+                raise
+            failure.add_note(f'Could not close worker log: {error!r}')
 
 
 class EpisodeWorkers:
@@ -54,44 +73,118 @@ class EpisodeWorkers:
             initializer=_initialize, initargs=(settings['root'], settings['paths']['project'], threads,
                                                settings.get('train_episodes_override')))
 
-    def collect(self, system, jobs, episode_ids, log, phase, *, keep_record, on_episode=None):
+    def collect(self, system, jobs, episode_ids, log, phase, *, keep_record, on_episode=None,
+                evaluation_policy=None):
         from simulation_runner import EpisodeOutcome
-        staging = log.directory / ('worker-' + phase)
-        staging.mkdir()
-        policy = staging/'frozen_policy.pt'
-        fingerprint = system.networks.fingerprint()
-        torch.save(system.networks.state_dict(), policy)
+        run_directory = log.directory.resolve()
+        staging = run_directory / ('worker-' + phase)
         directories = [staging/episode_id for episode_id in episode_ids]
-        futures = [self.pool.submit(_run, job, episode_id, folder, policy, fingerprint, keep_record)
-                   for job, episode_id, folder in zip(jobs, episode_ids, directories, strict=True)]
-        outcomes = []
-        # Future 缓存先完成的结果，主进程只按冻结回合顺序输出及合并。
-        for index, (episode_id, folder, future) in enumerate(zip(episode_ids, directories, futures, strict=True)):
+        if (staging.parent != run_directory or
+                any(folder.parent != staging or folder.name == '..' for folder in directories)):
+            raise ValueError('Worker temporary paths must remain within the current run')
+        staging.mkdir()
+        owned_directory = staging.stat(follow_symlinks=False)
+        futures = []
+        failure = None
+        submitting = False
+        worker_processes = {}
+        operation, episode_id, fingerprint = 'worker_policy', None, None
+        reporting = set()
+
+        def report_child_failures(error):
+            destination = getattr(log, 'diagnostic_log', None) or log
             try:
+                for folder in directories:
+                    for row in result_jsonl(folder / 'diagnostics.jsonl'):
+                        key = (row.get('episode_id'), row.get('phase'), row.get('current_slot'))
+                        if key not in reporting:
+                            destination.write('diagnostics', row)
+                            reporting.add(key)
+            except BaseException as log_error:
+                error.add_note(f'Could not forward worker diagnostics: {log_error!r}')
+
+        try:
+            fingerprint = system.networks.fingerprint()
+            policy = evaluation_policy if evaluation_policy is not None else staging/'frozen_policy.pt'
+            if evaluation_policy is None:
+                torch.save(system.networks.state_dict(), policy)
+            operation = 'worker_submit'
+            submitting = True
+            for job, episode_id, folder in zip(jobs, episode_ids, directories, strict=True):
+                futures.append(self.pool.submit(_run, job, episode_id, folder, policy, fingerprint, keep_record,
+                                                getattr(log, 'run_id', run_directory.name),
+                                                getattr(log, 'batch_id', None) or phase))
+                worker_processes.update(getattr(self.pool, '_processes', None) or {})
+            submitting = False
+            outcomes = []
+            # Future 缓存先完成的结果，主进程只按冻结回合顺序输出及合并。
+            for index, (episode_id, folder, future) in enumerate(zip(episode_ids, directories, futures, strict=True)):
+                operation = 'worker_result'
                 status, summary, rng, motion_metrics = future.result()
-            except Exception as error:
-                log.write('diagnostics', {'episode_id': episode_id, 'status': 'interrupted',
-                          'phase': 'rollout_worker_result', 'reason': str(error),
-                          'error_type': type(error).__name__})
-                raise
-            if on_episode is not None:
-                on_episode(index, summary, motion_metrics)
-            log.merge_episode_logs(folder)
-            record = None
-            if status == 'completed' and keep_record:
-                # 文件只由本次运行的本地子进程生成，包含原 CacheEpisode 类型。
-                record = torch.load(folder/'episode_record.pt', map_location='cpu', weights_only=False)
-                if record.policy_fingerprint != fingerprint or not record.terminal:
-                    raise ValueError('Worker returned an incomplete or foreign policy rollout')
-                torch.set_rng_state(torch.tensor(list(rng), dtype=torch.uint8))
-            outcomes.append(EpisodeOutcome(episode_id, status, record, summary, motion_metrics))
-        for folder in directories:
-            for path in folder.iterdir():
-                path.unlink()
-            folder.rmdir()
-        policy.unlink()
-        staging.rmdir()
-        return outcomes
+                operation = 'worker_log_merge'
+                if on_episode is not None:
+                    on_episode(index, summary, motion_metrics)
+                log.merge_episode_logs(folder)
+                record = None
+                if status == 'completed' and keep_record:
+                    operation = 'worker_record_read'
+                    # 文件只由本次运行的本地子进程生成，包含原 CacheEpisode 类型。
+                    record = torch.load(folder/'episode_record.pt', map_location='cpu', weights_only=False)
+                    if record.policy_fingerprint != fingerprint or not record.terminal:
+                        raise ValueError('Worker returned an incomplete or foreign policy rollout')
+                    torch.set_rng_state(torch.tensor(list(rng), dtype=torch.uint8))
+                outcomes.append(EpisodeOutcome(episode_id, status, record, summary, motion_metrics))
+            # 把已返回的子进程异常写入主日志，暂存随清理机制释放。
+            for outcome in outcomes:
+                if outcome.status != 'completed':
+                    (getattr(log, 'diagnostic_log', None) or log).write('diagnostics', outcome.summary)
+            return outcomes
+        except BaseException as error:
+            failure = error
+            write_failure(log, error, failure_details(
+                log, error, operation, episode_id=episode_id, batch_id=getattr(log, 'batch_id', None) or phase,
+                policy_fingerprint=fingerprint, worker_id=None,
+                task_completed=operation in ('worker_log_merge', 'worker_record_read') and status == 'completed',
+                worker_exit_status='pool_broken' if isinstance(error, BrokenProcessPool) else 'unknown',
+                worker_states=[{'worker_id': process.name, 'process_id': pid, 'exitcode': process.exitcode}
+                               for pid, process in worker_processes.items()]))
+            raise
+        finally:
+            try:
+                if failure is not None:
+                    # 已取消的 Future 无需等待；不能取消的任务可能仍在写文件。
+                    running = [future for future in futures if not future.cancel()]
+                    while running:
+                        try:
+                            wait(running)
+                            break
+                        except KeyboardInterrupt:
+                            running = [future for future in running if not future.done()]
+                    # 进程池损坏时 Future 可能先失败，子进程要等管理线程回收。
+                    broken = isinstance(failure, BrokenProcessPool) or any(
+                        isinstance(future.exception(), BrokenProcessPool)
+                        for future in futures if not future.cancelled())
+                    if (submitting and isinstance(failure, KeyboardInterrupt)) or broken:
+                        self.close()
+                    if broken:
+                        write_failure(log, failure, failure_details(
+                            log, failure, 'worker_pool_shutdown', policy_fingerprint=fingerprint,
+                            worker_id=None, worker_exit_status='pool_closed',
+                            worker_states=[{'worker_id': p.name, 'process_id': pid, 'exitcode': p.exitcode}
+                                           for pid, p in worker_processes.items()]))
+                    report_child_failures(failure)
+                if (staging.resolve() != staging or
+                        not samestat(staging.stat(follow_symlinks=False), owned_directory)):
+                    raise RuntimeError(f'Worker temporary directory identity changed: {staging}')
+                rmtree(staging)
+            except BaseException as cleanup_error:
+                write_failure(log, cleanup_error, failure_details(
+                    log, cleanup_error, 'worker_cleanup', policy_fingerprint=fingerprint,
+                    worker_states=[{'worker_id': process.name, 'process_id': pid, 'exitcode': process.exitcode}
+                                   for pid, process in worker_processes.items()]))
+                if failure is None:
+                    raise
+                failure.add_note(f'Could not clean worker temporary directory {staging}: {cleanup_error!r}')
 
     def close(self):
         self.pool.shutdown(wait=True, cancel_futures=True)

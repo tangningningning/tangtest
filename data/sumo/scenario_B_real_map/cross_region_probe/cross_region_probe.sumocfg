@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <input>
+        <net-file value="../../map/osm.net.xml.gz"/>
+        <route-files value="cross_region_probe.rou.xml"/>
+    </input>
+    <time>
+        <begin value="0"/>
+        <end value="360"/>
+        <step-length value="1"/>
+    </time>
+    <random_number>
+        <seed value="23423"/>
+    </random_number>
+    <report>
+        <no-step-log value="true"/>
+    </report>
+</configuration>

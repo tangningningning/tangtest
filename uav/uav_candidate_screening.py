@@ -12,7 +12,7 @@ from uav.uav_mobility_controller import MotionUnavailable
 from uav.uav_predictive_greedy import GreedyForwardEvaluator
 from uav.uav_screening_proxy import CertifiedUtilityBound, PreparedProxy
 from uav.uav_target_optimizer import (
-    EvaluationUnavailable, TargetSelection, candidate_targets, predicted_demand,
+    EvaluationUnavailable, TargetSelection, candidate_targets, predicted_demand, safe_fallback_targets,
 )
 
 
@@ -250,9 +250,8 @@ def select_adaptive_targets(optimizer, slot, forecast, old_targets):
                                summary, diagnostic, evaluator.work)
 
     def fallback(status, reason):
-        if not evaluator.trajectory(positions)[0]:
-            raise MotionUnavailable('Current joint geometry is infeasible; no safe fallback can be declared')
-        return finish(positions, status, None, reason)
+        targets = safe_fallback_targets(positions, old_targets, motion, total, slot.slot)
+        return finish(targets, status, None, reason)
 
     if not demand.evaluation_feasible:
         return fallback('e_eval_zero_no_search', 'forecast_unavailable')

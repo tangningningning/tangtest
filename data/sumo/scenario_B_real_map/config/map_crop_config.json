@@ -1,0 +1,166 @@
+{
+  "source": {
+    "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\map\\osm.net.xml.gz",
+    "format": "compressed SUMO network XML (.net.xml.gz)",
+    "file_bytes": 56077,
+    "sha256": "30379989e0f94505e30ed5ec27449367615847ab4baf1bfe2340d8c405388c7d",
+    "sumo_net_format_version": "1.20",
+    "location_header": {
+      "netOffset": "-740878.16,-3850218.41",
+      "convBoundary": "3027.76,226.37,5215.96,1746.38",
+      "origBoundary": "113.617463,34.734680,113.701357,34.798767",
+      "projParameter": "+proj=utm +zone=49 +ellps=WGS84 +datum=WGS84 +units=m +no_defs"
+    }
+  },
+  "coordinate_system": {
+    "proj_parameter": "+proj=utm +zone=49 +ellps=WGS84 +datum=WGS84 +units=m +no_defs",
+    "units_from_projection": "m",
+    "sumo_net_offset_m": [
+      -740878.16,
+      -3850218.41
+    ],
+    "sumo_conv_boundary_m": [
+      3027.76,
+      226.37,
+      5215.96,
+      1746.38
+    ],
+    "current_external_edge_shape_bbox_sumoxy_m": [
+      3027.76,
+      226.37,
+      5216.0,
+      1746.42
+    ],
+    "current_external_edge_shape_width_m": 2188.24,
+    "current_external_edge_shape_height_m": 1520.0500000000002,
+    "current_external_edge_shape_bbox_area_km2": 3.326234212,
+    "current_geographic_bounds_from_netconvert": {
+      "longitude_min_max_deg": [
+        113.665373,
+        113.689122
+      ],
+      "latitude_min_max_deg": [
+        34.766668,
+        34.780382
+      ],
+      "method": "SUMO netconvert --proj.plain-geo; includes exported nodes and edge shapes"
+    },
+    "header_orig_boundary_geo_deg": [
+      113.617463,
+      34.73468,
+      113.701357,
+      34.798767
+    ],
+    "geographic_boundary_note": "Use the converted current node/edge geometry for the present network extent; the header origBoundary is broader and does not match the current geometry."
+  },
+  "network": {
+    "regular_nodes": 67,
+    "junction_elements_in_xml_including_internal": 175,
+    "external_directed_edges": 127,
+    "internal_edges": 453,
+    "external_connections": 970,
+    "external_lanes": 221,
+    "external_lane_km": 53.699060000000046,
+    "directed_edge_length_m_min_mean_max": [
+      1.14,
+      240.66511811023616,
+      568.83
+    ],
+    "external_edge_type_counts": {
+      "highway.unclassified": 60,
+      "highway.tertiary": 20,
+      "highway.residential": 6,
+      "highway.secondary": 28,
+      "highway.secondary_link": 2,
+      "highway.primary": 11
+    },
+    "external_lane_count_distribution": {
+      "1": 84,
+      "2": 4,
+      "3": 27,
+      "4": 12
+    },
+    "external_lane_speed_limits_mps": {
+      "13.89": 70,
+      "22.22": 22,
+      "27.78": 129
+    },
+    "node_control_type_counts": {
+      "priority": 28,
+      "traffic_light": 9,
+      "dead_end": 30
+    },
+    "intersection_nodes_degree_3_or_more": 36,
+    "weak_component_node_counts": [
+      67
+    ],
+    "connectivity_verdict": "one weakly connected component"
+  },
+  "candidate_preview_only": {
+    "center_sumoxy_m": [
+      4121.88,
+      986.395
+    ],
+    "core_bounds_sumoxy_m": [
+      3621.88,
+      486.395,
+      4621.88,
+      1486.395
+    ],
+    "requested_outer_bounds_sumoxy_m": [
+      3321.88,
+      186.39499999999998,
+      4921.88,
+      1786.395
+    ],
+    "outer_overrun_beyond_source_shape_bbox_m": {
+      "west": 0.0,
+      "east": 0.0,
+      "south": 39.97500000000002,
+      "north": 39.97499999999991
+    },
+    "core_road_statistics": {
+      "regular_nodes_in_candidate_core": 15,
+      "intersection_nodes_degree_3_or_more": 15,
+      "traffic_light_nodes_in_candidate_core": 5,
+      "directed_edges_intersecting_candidate_core": 55,
+      "directed_centerline_length_km": 10.842547211151603,
+      "directed_edges_by_type": {
+        "highway.unclassified": 17,
+        "highway.tertiary": 16,
+        "highway.residential": 4,
+        "highway.secondary": 8,
+        "highway.primary": 10
+      },
+      "directed_centerline_km_by_type": {
+        "highway.unclassified": 3.6700941977254247,
+        "highway.tertiary": 2.496318800833977,
+        "highway.residential": 0.936491810166513,
+        "highway.secondary": 1.8746029979649783,
+        "highway.primary": 1.8650394044607093
+      }
+    },
+    "is_approved_crop_center": false,
+    "note": "Geometric network-bbox midpoint shown only to check fit and road mix; no final center was selected."
+  },
+  "requested_scenario": {
+    "core_size_m": [
+      1000.0,
+      1000.0
+    ],
+    "buffer_each_side_m": 300.0,
+    "outer_size_m": [
+      1600.0,
+      1600.0
+    ],
+    "planned_rsu_count": 9,
+    "planned_rsu_communication_radius_m": 300,
+    "rsu_deployment_created": false
+  },
+  "crop_result": {
+    "created": false,
+    "network_file": null,
+    "status": "blocked_insufficient_source_extent",
+    "reason": "Current network extent is 2188.24 m × 1520.05 m; the requested outer extent is 1600 m × 1600 m. The north-south extent is short by 79.95 m."
+  }
+}

@@ -2,14 +2,35 @@
 
 from collections import Counter
 import math
+import multiprocessing
+import os
 from statistics import mean, median, pstdev
 from threading import Lock
+import traceback
 
 from training.cache_lstm_mappo import cache_action_distribution
 from simulation.task_generation import TASK_TYPES
 
 
 _console_lock = Lock()
+
+
+def failure_details(log, error, phase, **fields):
+    return {'status': 'interrupted', 'run_id': getattr(log, 'run_id', log.directory.name),
+            'batch_id': getattr(log, 'batch_id', None), 'worker_id': multiprocessing.current_process().name,
+            'process_id': os.getpid(), 'episode_id': None, 'phase': phase, 'current_slot': None,
+            'error_type': type(error).__name__, 'reason': str(error),
+            'traceback': ''.join(traceback.format_exception(error)),
+            'worker_exit_status': 'unknown', 'task_completed': False,
+            'batch_committed': False, 'policy_fingerprint': getattr(log, 'policy_fingerprint', None),
+            **fields}
+
+
+def write_failure(log, error, details):
+    try:
+        (getattr(log, 'diagnostic_log', None) or log).write('diagnostics', details)
+    except BaseException as log_error:
+        error.add_note(f'Could not record training failure: {log_error!r}')
 
 
 def slot_monitoring(slot, evaluation, lookahead, bandwidth_by_node):

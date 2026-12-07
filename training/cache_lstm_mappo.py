@@ -112,6 +112,17 @@ class CentralCritic(nn.Module):
 CACHE_TRAINING_SEMANTICS = 'event_gae_no_discount_v1'
 
 
+def policy_state_fingerprint(state, topology_id):
+    digest = hashlib.sha256()
+    digest.update(CACHE_TRAINING_SEMANTICS.encode())
+    if topology_id is not None:
+        digest.update(topology_id.encode())
+    for name, value in state.items():
+        digest.update(name.encode())
+        digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+    return digest.hexdigest()
+
+
 class CacheNetworks(nn.Module):
     def __init__(self, node_ids, uav_ids, parameters: NetworkParameters, *, topology_id=None):
         super().__init__()
@@ -126,14 +137,7 @@ class CacheNetworks(nn.Module):
         self.critic = CentralCritic(dimension, parameters.critic_hidden_size)
 
     def fingerprint(self):
-        digest = hashlib.sha256()
-        digest.update(CACHE_TRAINING_SEMANTICS.encode())
-        if self.topology_id is not None:
-            digest.update(self.topology_id.encode())
-        for name, value in self.state_dict().items():
-            digest.update(name.encode())
-            digest.update(value.detach().cpu().contiguous().numpy().tobytes())
-        return digest.hexdigest()
+        return policy_state_fingerprint(self.state_dict(), self.topology_id)
 
 
 def service_report_totals(reports):
@@ -334,13 +338,3 @@ def system_utility(slot, normalized_mean_delay, normalized_cache_cost, normalize
     utility = (weights.alpha_hit * expected - weights.alpha_delay * normalized_mean_delay
                - weights.beta_cache * normalized_cache_cost - weights.beta_movement * normalized_previous_movement_cost)
     return utility, actual
-
-
-def create_baseline_environment(project_root, network_parameters, seed):
-    """根据统一拓扑接入现有服务目录和初始缓存。"""
-    from core.parameter_initialization import build_baseline_environment_kwargs
-    from simulation.simulation_environment import Model2Environment
-    environment = Model2Environment.from_project(project_root, seed=seed, **build_baseline_environment_kwargs(project_root))
-    networks = CacheNetworks([n.node_id for n in environment.edge_nodes],
-                             [n.node_id for n in environment.uavs], network_parameters, topology_id=environment.topology_id)
-    return environment, networks

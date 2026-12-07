@@ -27,9 +27,13 @@ from core.project_configuration import ADAPTIVE_UAV_SOLVER
 from simulation.simulation_environment import Model2Environment, CacheManager, calculate_vehicle_reachability
 from training.cache_lstm_mappo import CacheNetworks, hit_rates, system_utility, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import FrozenCollectionBatch, CachePPOTrainer
-from training.mappo_checkpoint import TrainingProgress, restore_training_checkpoint, save_training_checkpoint, training_identity
+from training.batch_results import (ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, batch_directory,
+                                    committed_batches, publish_batch, selected_checkpoint)
+from training.mappo_checkpoint import (TrainingProgress, restore_training_checkpoint, save_evaluation_policy,
+                                       save_training_checkpoint, training_identity)
 from training.mappo_monitoring import (development_summary, episode_monitoring, print_episode,
-                                      print_ppo, print_progress, slot_monitoring, system_summary)
+                                      print_ppo, print_progress, slot_monitoring, system_summary,
+                                      failure_details, write_failure)
 from informer.informer_predictor import extract_histories
 from uav.uav_mobility_controller import UAVMobilityController, run_joint_slot
 from uav.uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
@@ -62,15 +66,20 @@ def task_record_rows(slot, tasks):
 
 class ExperimentLog:
     """标准库JSONL日志；每条记录立即刷新，保留中断诊断。"""
-    def __init__(self, directory, snapshot):
+    def __init__(self, directory, snapshot, *, diagnostic_log=None, run_id=None, batch_id=None):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=False)
+        self.diagnostic_log = diagnostic_log
+        self.run_id = run_id or self.directory.name
+        self.batch_id = batch_id
+        self.policy_fingerprint = snapshot.get('policy_fingerprint')
+        self.propagate_interrupt = snapshot.get('mode') == 'train-batch'
         with (self.directory / 'configuration_snapshot.json').open('x', encoding='utf-8') as stream:
             json.dump(json_value(snapshot), stream, ensure_ascii=False, indent=2, allow_nan=False)
         self.streams = {}
-        self.training_monitoring = snapshot.get('mode') in ('train', 'rollout-worker')
+        self.training_monitoring = snapshot.get('mode') in ('train', 'train-batch', 'rollout-worker')
         self.training_stream = ((self.directory/'training.log').open('x', encoding='utf-8')
-                                if snapshot.get('mode') == 'train' else None)
+                                if snapshot.get('mode') in ('train', 'train-batch') else None)
         self.snapshot_ids = set()
         self.task_digest = hashlib.sha256()
         self.task_count = 0
@@ -145,13 +154,22 @@ class ExperimentLog:
         formal = self.directory/'mappo_formal'
         if formal.is_dir():
             files.extend(formal/name for name in ('cache_policy_best.pt', 'metadata.json'))
+        batches = committed_batches(self.directory)
+        files.extend(directory / COMMIT_NAME for directory, _ in batches)
+        strategies = self.directory / 'evaluation_strategies'
+        if strategies.is_dir():
+            files.extend(strategies.glob('selection-*.pt'))
         pending = self.directory/'manifest.pending'
         with pending.open('x', encoding='utf-8') as stream:
             json.dump({'schema_version': 1, 'run_id': self.directory.name, 'status': status,
-                       'snapshot_count': len(self.snapshot_ids), 'task_count': self.task_count,
+                       'snapshot_count': (sum(entry['snapshot_count'] for _, entry in batches)
+                                          if batches else len(self.snapshot_ids)),
+                       'task_count': (sum(entry['task_count'] for _, entry in batches)
+                                      if batches else self.task_count),
                        'canonical_task_order': 'capture order; vehicle_id ascending within snapshot',
                        'canonical_task_encoding': 'UTF-8 compact JSON arrays with LF',
-                       'canonical_task_batch_sha256': self.task_digest.hexdigest(),
+                       'canonical_task_batch_sha256': None if batches else self.task_digest.hexdigest(),
+                       'committed_task_digests': {directory.name: entry['task_sha256'] for directory, entry in batches},
                        'files_sha256': {file.relative_to(self.directory).as_posix(): file_hash(file)
                                         for file in sorted(files)}},
                       stream, ensure_ascii=False, indent=2, allow_nan=False)
@@ -441,6 +459,7 @@ def run_complete_episode(components, log, episode_id):
     labels = {}
     attempted_slot = 0
     started = perf_counter()
+    failure = None
     try:
         if env.current_slot != 0 or components.controller.last_slot != 0:
             raise ValueError('A new complete episode requires fresh environment/control state')
@@ -498,8 +517,11 @@ def run_complete_episode(components, log, episode_id):
         log.write('episodes', summary)
         return EpisodeOutcome(episode_id, 'completed', record, summary, motion_metrics)
     except (Exception, KeyboardInterrupt) as error:
+        failure = error
         interrupted = trace.payloads.get('environment', {}).get('snapshot')
-        summary = {'episode_id': episode_id, 'status': 'interrupted', 'completed_logged_slots': len(rows),
+        summary = {**failure_details(log, error, trace.phase, episode_id=episode_id,
+                                    current_slot=attempted_slot, worker_exit_status='task_failed'),
+            'completed_logged_slots': len(rows),
             'declared_slots': env.num_slots, 'current_slot': env.current_slot,
             'attempted_slot': attempted_slot,
             'last_phase': trace.phase, 'completed_phases': list(trace.payloads),
@@ -509,13 +531,23 @@ def run_complete_episode(components, log, episode_id):
             'diagnostic_partial_utility': math.fsum(components.collector.record.rewards),
             'terminal_return_generated': components.collector.record.terminal, 'ppo_eligible': False}
         input_snapshot = trace.payloads.get('input_ready', {}).get('snapshot')
-        trace.observe('failed', {'slot': attempted_slot, 'last_phase': summary['last_phase'], 'reason': str(error),
-                                'snapshot_content_hash': input_snapshot.snapshot_content_hash if input_snapshot else None})
-        log.write('diagnostics', summary)
-        log.write('episodes', summary)
+        write_failure(log, error, summary)
+        try:
+            trace.observe('failed', {'slot': attempted_slot, 'last_phase': summary['last_phase'], 'reason': str(error),
+                                    'snapshot_content_hash': input_snapshot.snapshot_content_hash if input_snapshot else None})
+            log.write('episodes', summary)
+        except BaseException as log_error:
+            error.add_note(f'Could not write interrupted episode details: {log_error!r}')
+        if isinstance(error, KeyboardInterrupt) and getattr(log, 'propagate_interrupt', False):
+            raise
         return EpisodeOutcome(episode_id, 'interrupted', None, summary)
     finally:
-        env.close()
+        try:
+            env.close()
+        except BaseException as close_error:
+            if failure is None:
+                raise
+            failure.add_note(f'Could not close interrupted episode: {close_error!r}')
 
 
 def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None, *, episode_offset, episode_total):
@@ -535,10 +567,15 @@ def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None, *
             try:
                 components = system.new_episode(batch, job)
             except (Exception, KeyboardInterrupt) as error:
-                diagnostic = {'episode_id': episode_id, 'status': 'interrupted',
-                              'phase': 'initialization', 'reason': str(error), 'ppo_eligible': False}
-                log.write('diagnostics', diagnostic)
-                log.write('episodes', diagnostic)
+                diagnostic = failure_details(log, error, 'initialization', episode_id=episode_id,
+                                             ppo_eligible=False)
+                write_failure(log, error, diagnostic)
+                if isinstance(error, KeyboardInterrupt):
+                    raise
+                try:
+                    log.write('episodes', diagnostic)
+                except BaseException as log_error:
+                    error.add_note(f'Could not write interrupted training episode: {log_error!r}')
                 outcomes.append(EpisodeOutcome(episode_id, 'interrupted', None, diagnostic))
                 report(index, diagnostic, None)
                 return outcomes, None, None
@@ -568,7 +605,7 @@ def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None, *
     return outcomes, metrics, updated_fingerprint
 
 
-def evaluate_model_selection(system, log, training_episodes, workers=None):
+def evaluate_model_selection(system, log, training_episodes, workers=None, *, evaluation_policy=None):
     """用独立开发回合评价固定策略，隔离评估采样对训练随机状态的影响。"""
     jobs = system.settings['selection_jobs']
     schedule = system.settings['training_schedule']
@@ -579,6 +616,12 @@ def evaluate_model_selection(system, log, training_episodes, workers=None):
     with torch.random.fork_rng():
         if workers is None:
             policy = FrozenCollectionBatch(system.networks)
+            if evaluation_policy is not None:
+                saved = torch.load(evaluation_policy, map_location='cpu', weights_only=True)
+                policy.networks.load_state_dict(saved['state_dict'], strict=True)
+                if (policy.networks.fingerprint() != policy.fingerprint
+                        or saved['metadata']['policy_fingerprint'] != policy.fingerprint):
+                    raise ValueError('Evaluation policy fingerprint mismatch')
             outcomes = []
             for job, episode_id in zip(jobs, episode_ids, strict=True):
                 torch.manual_seed(job['torch_seed'])
@@ -588,7 +631,7 @@ def evaluate_model_selection(system, log, training_episodes, workers=None):
                 outcomes.append(outcome)
         else:
             outcomes = workers.collect(system, jobs, episode_ids, log, f'selection-{training_episodes}',
-                                       keep_record=False)
+                                       keep_record=False, evaluation_policy=evaluation_policy)
     interrupted = next((o.episode_id for o in outcomes if o.status != 'completed'), None)
     if interrupted is not None:
         raise ConfigurationError(f'Model-selection episode interrupted: {interrupted}')
@@ -657,7 +700,7 @@ def configuration_snapshot(system):
             'simulation_runner.py', 'core/system_configuration.py',
             'simulation/simulation_environment.py', 'training/cache_lstm_mappo.py',
             'training/cache_mappo_training.py', 'training/mappo_checkpoint.py',
-            'training/mappo_monitoring.py', 'training/training_rollout_workers.py',
+            'training/mappo_monitoring.py', 'training/training_rollout_workers.py', 'training/batch_results.py',
             'optimization/offloading_ga.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
             'network/communication_model.py', 'simulation/task_generation.py',
             'uav/uav_mobility_controller.py', 'uav/uav_target_optimizer.py',
@@ -852,13 +895,13 @@ def publish_selected_policy(system, directory, candidate):
 
 def train_complete_batches(system, log, identity, *, max_train_batches=None, resume_train_checkpoint=None,
                            on_committed_boundary=None, workers=None, resume_compatibility=None):
-    """仅在完整采集、PPO 和应做的模型选择全部结算后提交批次。"""
+    """只有已完成采集、更新和应做评价的批次对正式读取器可见。"""
     p = system.settings
     size, jobs, schedule = identity['batch_size'], p['jobs'], p['training_schedule']
     if len(jobs) % size or schedule.evaluation_interval_episodes % size:
         raise ConfigurationError('Training and model selection must align with complete batch boundaries')
     trainer = system.make_trainer()
-    checkpoint_path = log.directory/'training_checkpoint.pt'
+    checkpoint_path = resume_train_checkpoint
     if resume_train_checkpoint is None:
         initial = p['policy_metadata'] or {}
         progress = TrainingProgress(trained=bool(initial.get('trained')),
@@ -867,17 +910,9 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
         progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer,
                                                compatibility=resume_compatibility)
         if resume_compatibility is not None:
-            log.write('checkpoint_migration',dict(source_checkpoint=resume_train_checkpoint, resumed_after=progress.completed_episodes,
-                                                  previous_updates=progress.ppo_updates,runtime=identity['runtime'],
-                                                  compatibility=resume_compatibility))
-    def save_boundary():
-        log.sync()
-        save_training_checkpoint(checkpoint_path, identity, trainer, progress, log_boundary={
-            'run_id': log.directory.name, 'completed_episodes': progress.completed_episodes,
-            'snapshot_count': len(log.snapshot_ids), 'local_log_files': sorted(log.streams),
-        })
-
-    save_boundary()
+            log.write('checkpoint_migration', dict(source_checkpoint=resume_train_checkpoint,
+                      resumed_after=progress.completed_episodes, previous_updates=progress.ppo_updates,
+                      runtime=identity['runtime'], compatibility=resume_compatibility))
     starting_episode = progress.completed_episodes
     end = len(jobs) if max_train_batches is None else min(len(jobs), starting_episode + size*max_train_batches)
     batch_total = end//size
@@ -888,78 +923,145 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
     log.write('training_boundaries', {'completed_episodes': starting_episode, 'ppo_updates': progress.ppo_updates,
                                      'stage': progress.stage, 'resumed_from': resume_train_checkpoint,
                                      'policy_fingerprint': system.networks.fingerprint()})
+    log.sync('training_boundaries')
     if starting_episode and on_committed_boundary is not None:
         on_committed_boundary()
 
     if progress.stage == 'between_batches':
         for start in range(starting_episode, end, size):
-            batch_jobs = jobs[start:start+size]
+            completed = start + size
             batch_number = start//size+1
             batch_id = f'batch-{batch_number}'
-            collected, metrics, _ = collect_training_batch(
-                system, batch_jobs, log, batch_id, trainer, workers, episode_offset=start, episode_total=end)
-            if metrics is None or len(collected) != size:
-                raise ConfigurationError(f'{batch_id} interrupted before a complete rollout batch; see diagnostics')
-            if not metrics['skipped']:
-                progress.ppo_updates += 1
-                progress.trained = True
-                progress.training_split_ids = sorted(
-                    set(progress.training_split_ids).union(j['split_id'] for j in batch_jobs))
-            print_ppo(batch_number, batch_total, metrics)
-            completed = start+size
-            selected_for_publication = None
-            if completed % schedule.evaluation_interval_episodes == 0:
-                started = perf_counter()
-                score, development = evaluate_model_selection(system, log, completed, workers)
-                if not math.isfinite(score):
-                    raise ConfigurationError('Model selection requires a finite score')
-                progress.selection_count += 1
-                improved = progress.best_score is None or score > progress.best_score
-                progress.stale_evaluations = 0 if improved else progress.stale_evaluations+1
-                if improved:
-                    progress.best_score = score
-                best = progress.best_candidate
-                improved_trained = progress.trained and (
-                    best is None or score > best['policy']['metadata']['selection']['mean_utility_per_slot'])
-                if improved or improved_trained:
-                    path = save_policy(system, log.directory, f'selection-{completed}-best',
-                        progress.training_split_ids, progress.trained,
-                        selection={'training_episodes': completed, 'mean_utility_per_slot': score,
-                            'evaluation_episodes': schedule.evaluation_episodes,
-                            'split_ids': sorted({j['split_id'] for j in p['selection_jobs']})})
-                    if improved_trained:
-                        progress.best_candidate = {'source': {'run_id': log.directory.name, 'file': path.name},
-                                                   'policy': torch.load(path, map_location='cpu', weights_only=True)}
-                        selected_for_publication = path
-                final_dev_return, dev_detail = development_summary(development)
-                best_dev_return = (final_dev_return if best_dev_return is None
-                                   else max(best_dev_return, final_dev_return))
-                log.write('model_selection', {'training_episodes': completed,
-                    'evaluation_episodes': schedule.evaluation_episodes, 'elapsed_seconds': perf_counter()-started,
-                    'mean_utility_per_slot': score, 'mean_return': final_dev_return, 'improved': improved,
-                    'policy_trained': progress.trained,
-                    'early_stopped': progress.stale_evaluations >= schedule.early_stopping_patience,
-                    'policy_fingerprint': system.networks.fingerprint()})
-                print_progress(f'[DEV {progress.selection_count:03d}/{dev_total:03d}] {dev_detail}')
-            progress.completed_episodes = completed
-            if progress.stale_evaluations >= schedule.early_stopping_patience:
-                progress.stage = 'early_stopped'
-            elif completed == len(jobs):
-                progress.stage = 'completed'
-            save_boundary()
-            if selected_for_publication is not None:
-                pending = log.directory/'best_checkpoint.pending'
+            destination = batch_directory(log.directory, completed)
+            stage = destination.with_suffix('.pending')
+            batch = ExperimentLog(stage, {'mode': 'train-batch', 'batch_id': batch_id,
+                                          'policy_fingerprint': system.networks.fingerprint()},
+                                  diagnostic_log=log, run_id=log.run_id, batch_id=batch_id)
+            operation, failure = 'training_rollout_or_ppo', None
+            try:
+                batch_jobs = jobs[start:completed]
+                collected, metrics, updated_fingerprint = collect_training_batch(
+                    system, batch_jobs, batch, batch_id, trainer, workers,
+                    episode_offset=start, episode_total=end)
+                if metrics is None or len(collected) != size:
+                    raise ConfigurationError(f'{batch_id} interrupted before a complete rollout batch; see diagnostics')
+                batch.policy_fingerprint = updated_fingerprint
+                if not metrics['skipped']:
+                    progress.ppo_updates += 1
+                    progress.trained = True
+                    progress.training_split_ids = sorted(
+                        set(progress.training_split_ids).union(j['split_id'] for j in batch_jobs))
+                print_ppo(batch_number, batch_total, metrics)
+
+                boundary = {'result_layout': ATOMIC_BATCH_LAYOUT, 'run_id': log.directory.name, 'batch_id': batch_id,
+                            'completed_episodes': completed}
+                operation = 'candidate_checkpoint'
+                candidate_path = stage / 'candidate_checkpoint.pt'
+                save_training_checkpoint(candidate_path, identity, trainer, progress,
+                                         log_boundary=boundary, candidate=True)
+
+                selection = None
+                development = []
+                if completed % schedule.evaluation_interval_episodes == 0:
+                    started = perf_counter()
+                    operation = 'development_snapshot'
+                    selection_id = f'selection-{completed}'
+                    policy = log.directory / 'evaluation_strategies' / (selection_id + '.pt')
+                    source = {'run_id': log.run_id, 'batch_id': batch_id,
+                              'candidate_checkpoint': candidate_path.relative_to(log.directory).as_posix(),
+                              'candidate_checkpoint_sha256': file_hash(candidate_path),
+                              'previous_committed_checkpoint': str(checkpoint_path) if checkpoint_path else None,
+                              'commit_manifest': (destination / COMMIT_NAME).relative_to(log.directory).as_posix()}
+                    fingerprint = save_evaluation_policy(
+                        policy, system.networks, selection_id=selection_id, ppo_updates=progress.ppo_updates,
+                        source=source, jobs=p['selection_jobs'],
+                        configuration_sha256=p['input_fingerprints'][p['paths']['project']],
+                        code=identity['code'], inputs=identity['inputs'])
+                    if fingerprint != updated_fingerprint:
+                        raise ValueError('Development snapshot differs from the PPO candidate')
+                    policy_sha256 = file_hash(policy)
+                    operation = 'development_evaluation'
+                    score, development = evaluate_model_selection(system, batch, completed, workers,
+                                                                 evaluation_policy=policy)
+                    if (not math.isfinite(score) or system.networks.fingerprint() != fingerprint
+                            or file_hash(policy) != policy_sha256):
+                        raise ConfigurationError('Model selection requires a finite score for the frozen policy')
+                    progress.selection_count += 1
+                    improved = progress.best_score is None or score > progress.best_score
+                    progress.stale_evaluations = 0 if improved else progress.stale_evaluations+1
+                    if improved:
+                        progress.best_score = score
+                    best = progress.best_candidate
+                    improved_trained = progress.trained and (
+                        best is None or score > best['policy']['metadata']['selection']['mean_utility_per_slot'])
+                    if improved or improved_trained:
+                        path = save_policy(system, stage, f'{selection_id}-best',
+                            progress.training_split_ids, progress.trained,
+                            selection={'training_episodes': completed, 'mean_utility_per_slot': score,
+                                'evaluation_episodes': schedule.evaluation_episodes,
+                                'split_ids': sorted({j['split_id'] for j in p['selection_jobs']})})
+                        if improved_trained:
+                            best_policy = torch.load(path, map_location='cpu', weights_only=True)
+                            if best_policy['metadata']['policy_fingerprint'] != fingerprint:
+                                raise ValueError('Selected policy differs from the evaluated policy')
+                            progress.best_candidate = {'source': {'run_id': log.run_id,
+                                'file': (destination.relative_to(log.directory) / path.name).as_posix()},
+                                'policy': best_policy}
+                    final_dev_return, dev_detail = development_summary(development)
+                    best_dev_return = (final_dev_return if best_dev_return is None
+                                       else max(best_dev_return, final_dev_return))
+                    selection = {'selection_id': selection_id, 'training_episodes': completed,
+                        'evaluation_episodes': schedule.evaluation_episodes, 'elapsed_seconds': perf_counter()-started,
+                        'mean_utility_per_slot': score, 'mean_return': final_dev_return, 'improved': improved,
+                        'policy_trained': progress.trained,
+                        'early_stopped': progress.stale_evaluations >= schedule.early_stopping_patience,
+                        'policy_fingerprint': fingerprint,
+                        'evaluation_snapshot': policy.relative_to(log.directory).as_posix(),
+                        'evaluation_snapshot_sha256': policy_sha256}
+                    batch.write('model_selection', selection)
+                    print_progress(f'[DEV {progress.selection_count:03d}/{dev_total:03d}] {dev_detail}')
+
+                progress.completed_episodes = completed
+                if progress.stale_evaluations >= schedule.early_stopping_patience:
+                    progress.stage = 'early_stopped'
+                elif completed == len(jobs):
+                    progress.stage = 'completed'
+                operation = 'batch_checkpoint_and_publication'
+                batch.sync()
+                save_training_checkpoint(stage/CHECKPOINT_NAME, identity, trainer, progress,
+                    log_boundary={**boundary, 'snapshot_count': len(batch.snapshot_ids),
+                                  'local_log_files': sorted(batch.streams)})
+                check = torch.load(stage/CHECKPOINT_NAME, map_location='cpu', weights_only=True)
+                if (check['policy_fingerprint'] != updated_fingerprint
+                        or check['progress']['completed_episodes'] != completed):
+                    raise ValueError('Settled checkpoint does not match the candidate batch')
+                batch.close()
+                candidate_path.unlink()
+                publish_batch(stage, destination, progress, start=start, batch_id=batch_id,
+                              fingerprint=updated_fingerprint, selection=selection,
+                              episode_ids=[o.episode_id for o in (*collected, *development)],
+                              snapshot_count=len(batch.snapshot_ids), task_count=batch.task_count,
+                              task_sha256=batch.task_digest.hexdigest())
+                checkpoint_path = destination/CHECKPOINT_NAME
+            except BaseException as error:
+                failure = error
+                write_failure(log, error, failure_details(
+                    batch, error, operation, batch_committed=destination.is_dir(),
+                    worker_exit_status='not_applicable'))
+                raise
+            finally:
                 try:
-                    with selected_for_publication.open('rb') as source, pending.open('xb') as destination:
-                        shutil.copyfileobj(source, destination)
-                        destination.flush()
-                        os.fsync(destination.fileno())
-                    pending.replace(log.directory/'best_checkpoint.pt')
-                finally:
-                    pending.unlink(missing_ok=True)
+                    batch.close()
+                except BaseException as close_error:
+                    if failure is None:
+                        raise
+                    failure.add_note(f'Could not close training batch logs: {close_error!r}')
+
+            # 根目录边界只是便于检查的镜像，提交和恢复以批次目录中的 commit.json 为准。
             log.write('training_boundaries', {'completed_episodes': completed, 'ppo_updates': progress.ppo_updates,
                 'stage': progress.stage, 'selection_count': progress.selection_count,
-                'policy_fingerprint': system.networks.fingerprint()})
+                'policy_fingerprint': updated_fingerprint,
+                'commit_manifest': (destination / COMMIT_NAME).relative_to(log.directory).as_posix()})
             log.sync('training_boundaries')
             print_progress(f'[SYSTEM {batch_number:03d}/{batch_total:03d}] {system_summary(collected)}')
             if on_committed_boundary is not None:
@@ -972,18 +1074,18 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
     if status == 'completed' and progress.best_candidate is not None:
         formal_policy = publish_selected_policy(system, log.directory, progress.best_candidate)
     heading = 'PAUSED' if status == 'paused' else 'DONE'
-    best_return_text = 'n/a' if best_dev_return is None else f'{best_dev_return:.3f}'
-    final_return_text = 'n/a' if final_dev_return is None else f'{final_dev_return:.3f}'
+    best_return_text = 'n/a' if best_dev_return is None else f'{best_dev_return:.4f}'
+    final_return_text = 'n/a' if final_dev_return is None else f'{final_dev_return:.4f}'
     dev_scope = ' | DEV scope: this run' if starting_episode else ''
     print_progress(f'[{heading}] Episodes {progress.completed_episodes}/{end} | PPO Updates {progress.ppo_updates}'
                    f' | Best DEV Return {best_return_text} | Final DEV Return {final_return_text}{dev_scope}')
     return {'status': status, 'training_stage': progress.stage,
             'episode_count': progress.completed_episodes-starting_episode,
             'completed_training_episodes': progress.completed_episodes, 'planned_training_episodes': len(jobs),
-            'ppo_updates': progress.ppo_updates,
-            'selection_count': progress.selection_count, 'best_selection_score': progress.best_score,
-            'best_run_dev_return': best_dev_return, 'final_run_dev_return': final_dev_return,
-            'training_checkpoint': checkpoint_path, 'formal_policy': formal_policy}
+            'ppo_updates': progress.ppo_updates, 'selection_count': progress.selection_count,
+            'best_selection_score': progress.best_score, 'best_run_dev_return': best_dev_return,
+            'final_run_dev_return': final_dev_return, 'training_checkpoint': checkpoint_path,
+            'formal_policy': formal_policy}
 
 
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
@@ -994,9 +1096,10 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     snapshot = configuration_snapshot(system)
     if resume_train_checkpoint is not None:
-        resume_train_checkpoint = Path(resume_train_checkpoint).resolve()
+        resume_train_checkpoint = selected_checkpoint(resume_train_checkpoint)
     snapshot['resume_training_checkpoint'] = resume_train_checkpoint
     if system.mode == 'train':
+        snapshot['training_result_layout'] = ATOMIC_BATCH_LAYOUT
         snapshot['rollout_workers'] = rollout_workers
         snapshot['train_episodes_override'] = p['train_episodes_override']
         if command_line_arguments is not None:
@@ -1019,6 +1122,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     status = 'interrupted'
     plotter = None
     workers = None
+    execution_error = None
     try:
         if system.mode == 'train':
             log.write('run', {'status': 'running', 'mode': 'train', 'output_directory': log.directory,
@@ -1066,25 +1170,47 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
         status = summary['status']
         return summary
     except (Exception, KeyboardInterrupt) as error:
-        log.write('diagnostics', {'status': 'interrupted', 'phase': 'schedule',
-                                'error_type': type(error).__name__, 'reason': str(error)})
-        checkpoint = log.directory/'training_checkpoint.pt'
+        execution_error = error
+        write_failure(log, error, failure_details(log, error, 'schedule', worker_exit_status='not_applicable'))
+        checkpoint = resume_train_checkpoint
+        try:
+            batches = committed_batches(log.directory)
+            if batches:
+                checkpoint = batches[-1][0]/CHECKPOINT_NAME
+        except Exception as checkpoint_error:
+            error.add_note(f'Could not inspect committed batches: {checkpoint_error!r}')
         failure = {'status': 'interrupted', 'mode': system.mode, 'output_directory': str(log.directory),
-                   'reason': str(error),
-                   'training_checkpoint': checkpoint if checkpoint.is_file() else resume_train_checkpoint}
-        log.write('run', failure)
+                   'reason': str(error), 'training_checkpoint': checkpoint}
+        try:
+            log.write('run', failure)
+        except BaseException as log_error:
+            error.add_note(f'Could not record interrupted run: {log_error!r}')
+        if isinstance(error, KeyboardInterrupt) and system.mode == 'train':
+            raise
         return failure
     finally:
-        if workers is not None:
-            workers.close()
-        if plotter is not None:
+        try:
+            if workers is not None:
+                workers.close()
+        except BaseException as error:
+            if execution_error is None:
+                execution_error = error
+                raise
+            execution_error.add_note(f'Could not close rollout workers: {error!r}')
+        finally:
             try:
-                for message in plotter.finish():
-                    _plot_warning(log, message)
-            except Exception as error:
-                _plot_warning(log, f'Could not finish training plotting: {error}')
-        log.close()
-        log.write_manifest(status)
+                if plotter is not None:
+                    try:
+                        for message in plotter.finish():
+                            _plot_warning(log, message)
+                    except Exception as error:
+                        _plot_warning(log, f'Could not finish training plotting: {error}')
+                log.close()
+                log.write_manifest(status)
+            except BaseException as error:
+                if execution_error is None:
+                    raise
+                execution_error.add_note(f'Could not finalize run output: {error!r}')
 
 
 def _plot_warning(log, message):

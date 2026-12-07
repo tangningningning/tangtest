@@ -18,3 +18,14 @@
 /results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl -text
 /results/model2/A1_10h/ga_b_orthogonal_multisnapshot_acceptance.json text eol=lf
 /results/model2/A1_10h/mappo_preparation/*.json text eol=lf
+
+# 这些已冻结的 SUMO 生成输入按原始字节计算 SHA256。
+data/sumo/scenario_A_3x3/traffic/A1_stable/config/A1.sumocfg -text whitespace=cr-at-eol
+data/sumo/scenario_A_3x3/traffic/A1_stable/config/A1_traffic_config.json -text whitespace=cr-at-eol
+data/sumo/scenario_A_3x3/traffic/A1_stable/diagnostics/A1_0p309093_full_trace/diagnostic_config.json -text whitespace=cr-at-eol
+data/sumo/scenario_A_3x3/traffic/A1_stable/preview/A1_od_summary.csv -text whitespace=cr-at-eol
+data/sumo/scenario_A_3x3/traffic/A1_stable/routes/A1_preview.rou.xml -text whitespace=cr-at-eol
+data/sumo/scenario_A_3x3/traffic/A1_stable/scripts/generate_A1_demand.py -text whitespace=cr-at-eol
+
+# 补丁的空白上下文行以一个空格开头，保留原始补丁。
+/reports/UAV第二轮计算效率与正确性修复.patch whitespace=-blank-at-eol

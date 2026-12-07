@@ -26,22 +26,13 @@ __pycache__/
 *.npz
 *.zip
 *.gz
-/data/model2_preparation/task_arrivals/*/task_records.jsonl
-/data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/
-/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/figures/
-/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/coverage/vehicle_*.csv
 
-# 非本实验的本地场景及历史数据
-/data/sumo/scenario_B_real_map/
-/data/sumo/scenario_A_3x3/traffic/A1_stable/
+# 已提交批次及正式发布策略使用固定路径，暂存仍由 *.pending 规则排除。
+!/results/model2/**/batches/batch-*/training_checkpoint.pt
+!/results/model2/**/mappo_formal/cache_policy_best.pt
 
-# 可复现的 A1 原始和逐车派生输出
-/data/sumo/scenario_A_3x3/traffic/A1_10h/demand/
-/data/sumo/scenario_A_3x3/traffic/A1_10h/routes/
-/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/*
-!/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/*summary.json
-!/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_hour.csv
-/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/dwell/
-/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/traffic/*.csv
-/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/coverage/rsu_vehicle_coverage_per_second_300m.csv
-/reports/*历史可用性_*.csv
+# Worker 暂存目录和路由工具的过程日志
+/results/model2/**/worker-batch-*/
+/results/model2/**/worker-selection-*/
+/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/duarouter_stdout.txt
+/data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/duarouter_stderr.txt

@@ -1,4 +1,5 @@
 """模型2式(110)—(127)：共同场景下的联合UAV目标评价与搜索。"""
+from collections.abc import Mapping
 from dataclasses import dataclass,field,replace
 from types import MappingProxyType
 import hashlib
@@ -316,6 +317,22 @@ class TargetSelection:
     solver_work: SolverWork = field(default_factory=SolverWork)
 
 
+def safe_fallback_targets(positions, old_targets, motion, total_slots, current_slot):
+    """无有效前瞻时继续可行旧计划；旧计划失效时才原地停留。"""
+    horizon = min(8, total_slots - current_slot)
+    if isinstance(old_targets, Mapping) and set(old_targets) == set(positions):
+        try:
+            if joint_trajectory(positions, old_targets, total_slots, current_slot, motion,
+                                old_targets, horizon)[0]:
+                return dict(old_targets)
+        except (TypeError, ValueError):
+            # 无法解释的旧坐标不能继续追踪，原地方案仍按同一套约束核查。
+            pass
+    if joint_trajectory(positions, positions, total_slots, current_slot, motion, None, horizon)[0]:
+        return dict(positions)
+    raise MotionUnavailable('Current joint geometry is infeasible; no safe fallback can be declared')
+
+
 class UAVTargetOptimizer:
     def __init__(self,motion,total_slots,forward_parameters,coordination_rounds):
         self.motion,self.total_slots,self.forward_parameters=motion,total_slots,forward_parameters
@@ -328,9 +345,8 @@ class UAVTargetOptimizer:
         demand=predicted_demand(slot,forecast,self.total_slots)
         def feasible(target):return joint_trajectory(positions,target,self.total_slots,slot.slot,self.motion,old_targets,demand.horizon)[0]
         def fallback(status):
-            target=old_targets if old_targets is not None and feasible(old_targets) else positions
-            if not feasible(target):raise MotionUnavailable('Current joint geometry is infeasible; no safe fallback can be declared')
-            return TargetSelection(dict(target),status,None,0,0)
+            targets = safe_fallback_targets(positions, old_targets, self.motion, self.total_slots, slot.slot)
+            return TargetSelection(targets,status,None,0,0)
         if not demand.evaluation_feasible:return fallback('e_eval_zero_no_search')
         evaluator=ForwardEvaluator(slot,demand,self.motion,self.total_slots,self.forward_parameters,self.previous_labels,old_targets)
         try:evaluator.prepare()
@@ -360,7 +376,8 @@ class UAVTargetOptimizer:
                                    prediction_window=(slot.slot+1, slot.slot+demand.horizon), solver_work=evaluator.work)
         except EvaluationUnavailable as error:
             # 链路奇异或就绪状态变化不能转成惩罚适应度。
-            return TargetSelection(dict(old_targets) if old_targets is not None and feasible(old_targets) else dict(positions),
+            targets = safe_fallback_targets(positions, old_targets, self.motion, self.total_slots, slot.slot)
+            return TargetSelection(targets,
                                    str(error),None,evaluator.work.ga_solver_entry_calls,len(evaluator.cache),
                                    evaluator.ga_seconds, prediction_window=(slot.slot+1, slot.slot+demand.horizon),
                                    solver_work=evaluator.work)

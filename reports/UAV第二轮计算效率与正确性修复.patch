@@ -1,0 +1,490 @@
+diff --git a/optimization/cpu_kkt.py b/optimization/cpu_kkt.py
+--- a/optimization/cpu_kkt.py
++++ b/optimization/cpu_kkt.py
+@@ -438,6 +438,10 @@
+     frequency_states = _frequency_parameter_states(
+         layout.edge_node_ids, edge_cpu_frequency_hz, "edge_cpu_frequency_hz"
+     )
++    return _allocate_normalized(layout, reference_states, frequency_states, policy)
++
++
++def _allocate_normalized(layout, reference_states, frequency_states, policy):
+     record_by_id = {record.task_id: record for record in layout.records}
+ 
+     shares: dict[str, float | None] = {record.task_id: None for record in layout.records}
+@@ -580,19 +584,6 @@
+         _readonly(nodes), tuple(missing), tuple(invalid), True, policy)
+ 
+ 
+-def _valid_reference_values(
+-    layout: _AssignmentLayout,
+-    reference_times_s: Mapping[str, object] | None,
+-) -> tuple[dict[str, float], dict[str, _ParameterState]]:
+-    states = _reference_parameter_states(layout, reference_times_s)
+-    valid = {
+-        task_id: state.value
+-        for task_id, state in states.items()
+-        if state.value is not None
+-    }
+-    return valid, states  # type: ignore[return-value]
+-
+-
+ def evaluate_compute_delays(
+     tasks: Iterable[Task],
+     assignments: Mapping[str, str],
+@@ -623,10 +614,17 @@
+         reference_times_s, reference_policy or allocation.reference_policy)
+     if allocation.reference_policy is not None and policy != allocation.reference_policy:
+         raise CPUParameterValidationError('CPU allocation and delay reference policies differ')
+-    reference_values, reference_states = _valid_reference_values(layout, references)
++    reference_states = _reference_parameter_states(layout, references)
+     edge_frequency_states = _frequency_parameter_states(
+         layout.edge_node_ids, edge_cpu_frequency_hz, "edge_cpu_frequency_hz"
+     )
++    return _compute_checked_delays(layout, allocation, reference_states, edge_frequency_states,
++                                   cloud_cpu_frequency_hz, cloud_allocation)
++
++
++def _compute_checked_delays(layout, allocation, reference_states, edge_frequency_states,
++                            cloud_cpu_frequency_hz, cloud_allocation):
++    cloud_node_id = layout.cloud_node_id
+     cloud_rows = cloud_allocation.by_task if cloud_allocation is not None else {}
+     if layout.cloud_task_ids and not cloud_rows:
+         if cloud_allocation is None:
+@@ -644,7 +642,7 @@
+         task_id = record.task_id
+         node_id = layout.assignments[task_id]
+         reference_state = reference_states[task_id]
+-        reference_time = reference_values.get(task_id)
++        reference_time = reference_state.value
+         if reference_state.missing:
+             missing.append(f"reference_times_s[{task_id}]")
+         if reference_state.invalid:
+@@ -788,7 +786,11 @@
+         edge_ids, edge_frequencies, "edge_cpu_frequency_hz"
+     )
+     cloud_freq = _positive_parameter(cloud_frequency, "cloud_cpu_frequency_hz")
+-
++    return _check_layout_parameters(layout, policy, refs, edge_freqs, cloud_freq)
++
++
++def _check_layout_parameters(layout, policy, refs, edge_freqs, cloud_freq):
++    cloud_id = layout.cloud_node_id
+     allocation_missing: list[str] = []
+     allocation_invalid: list[str] = []
+     lagrange_missing: list[str] = []
+@@ -918,33 +920,15 @@
+         if cloud_allocation is None:
+             cloud_allocation = allocate_cloud(slot, (t for t in slot.tasks if assignments[t.task_id] == cloud_id), references)
+         check_cloud_allocation(slot, cloud_allocation, layout.cloud_task_ids)
+-    parameter_check = check_cpu_parameters(
+-        slot,
+-        assignments,
+-        references,
+-        edge_cpu_frequency_hz=edge_frequencies,
+-        cloud_cpu_frequency_hz=cloud_frequency,
+-        reference_policy=policy,
+-    )
+-    allocation = allocate_edge_cpu(
+-        slot.tasks,
+-        layout.assignments,
+-        references,
+-        edge_ids,
+-        cloud_id,
+-        edge_cpu_frequency_hz=edge_frequencies,
+-        reference_policy=policy,
+-    )
+-    delays = evaluate_compute_delays(
+-        slot.tasks,
+-        layout.assignments,
+-        allocation,
+-        edge_frequencies,
+-        cloud_id,
+-        cloud_frequency,
+-        reference_times_s=references,
+-        reference_policy=policy, cloud_allocation=cloud_allocation,
+-    )
++    # 三个阶段共享相同任务布局和经校验的参考时间、容量。
++    reference_states = _reference_parameter_states(layout, references)
++    frequency_states = _frequency_parameter_states(edge_ids, edge_frequencies, "edge_cpu_frequency_hz")
++    cloud_state = _positive_parameter(cloud_frequency, "cloud_cpu_frequency_hz")
++    parameter_check = _check_layout_parameters(layout, policy, reference_states, frequency_states, cloud_state)
++    allocation = (_allocate_uniform_raw(layout, references, edge_frequencies, policy) if policy.raw else
++                  _allocate_normalized(layout, reference_states, frequency_states, policy))
++    delays = _compute_checked_delays(layout, allocation, reference_states, frequency_states,
++                                    cloud_frequency, cloud_allocation)
+ 
+     # 就绪结果覆盖所有返回字段使用的参数，
+     # 包括归一化计算时延；云任务的原始计算时延就绪状态
+diff --git a/optimization/solve_snapshot.py b/optimization/solve_snapshot.py
+--- a/optimization/solve_snapshot.py
++++ b/optimization/solve_snapshot.py
+@@ -2,7 +2,7 @@
+ from __future__ import annotations
+ 
+ from collections.abc import Mapping
+-from dataclasses import dataclass, field, fields, is_dataclass, replace
++from dataclasses import InitVar, dataclass, field, fields, is_dataclass, replace
+ import hashlib
+ import json
+ import math
+@@ -61,7 +61,11 @@
+ 
+ def content_hash(value):
+     """以排序后的紧凑 JSON 和 UTF-8 字节计算 SHA-256。"""
+-    payload = json.dumps(_json_value(value), ensure_ascii=False, sort_keys=True,
++    return _canonical_hash(_json_value(value))
++
++
++def _canonical_hash(canonical):
++    payload = json.dumps(canonical, ensure_ascii=False, sort_keys=True,
+                          separators=(',', ':'), allow_nan=False)
+     return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+ 
+@@ -96,9 +100,16 @@
+     fingerprints: Mapping
+     readiness_issues: tuple[str, ...]
+     snapshot_content_hash: str = field(init=False)
+-
+-    def __post_init__(self):
+-        object.__setattr__(self, 'snapshot_content_hash', content_hash(self._payload()))
++    _canonical_parts: InitVar[Mapping | None] = None
++
++    def __post_init__(self, _canonical_parts):
++        payload = self._payload()
++        if _canonical_parts is None:
++            digest = content_hash(payload)
++        else:
++            digest = _canonical_hash({key: _canonical_parts[key] if key in _canonical_parts else _json_value(value)
++                                      for key, value in payload.items()})
++        object.__setattr__(self, 'snapshot_content_hash', digest)
+ 
+     @property
+     def ready_for_solve(self):
+@@ -172,13 +183,57 @@
+     return MappingProxyType(links), issues
+ 
+ 
++def _verify_reachability(slot, communication, geometry_cache):
++    from optimization.offloading_ga import OffloadingInputError
++
++    nodes = (*slot.rsus, *slot.uavs)
++    urban = communication.parameters.urban
++    if set(slot.reachability_by_vehicle) != set(slot.active_vehicle_ids) or any(
++            slot.reachability_by_vehicle.get(vehicle) != calculate_vehicle_reachability(
++                state, nodes, link_geometry_cache=geometry_cache,
++                vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.)
++            for vehicle, state in slot.vehicles.items()):
++        raise OffloadingInputError(f'slot_id={slot.slot}: reachability does not match current actual coordinates')
++
++
++@dataclass(frozen=True, slots=True)
++class PreparedLookaheadGeometry:
++    source: EnvironmentSlot
++    environment: EnvironmentSlot
++    parameters: CommunicationParameters
++    channel_gains: Mapping | None
++    canonical_environment: Mapping
++
++
++def prepare_lookahead_geometry(slot, communication, *, geometry_cache, gain_cache):
++    """同一候选预测步的三组任务共享经核对的物理环境。"""
++    geometry = _freeze(replace(slot, tasks=(), position_history_by_vehicle={}, history_eligible_vehicle_ids=(),
++                              rsu_popularity=None, uav_rsu_demand=None))
++    _verify_reachability(geometry, communication, geometry_cache)
++    parameters = communication.parameters
++    gains = communication.precompute_channel_gains(geometry, gain_cache=gain_cache) if parameters.urban else None
++    return PreparedLookaheadGeometry(slot, geometry, parameters, gains, _json_value(geometry))
++
++
++@dataclass(frozen=True, slots=True)
++class PreparedLookaheadTasks:
++    tasks: tuple
++    canonical_tasks: list
++
++
++def prepare_lookahead_tasks(tasks):
++    frozen_tasks = _freeze(tasks)
++    return PreparedLookaheadTasks(frozen_tasks, _json_value(frozen_tasks))
++
++
+ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='evaluation',
+                          reference_policy=None, reference_provider=None, provenance=None, identity=None,
+                          previous_by_vehicle=None, cache_before=None, cache_event_triggered=False,
+                          cache_update_cost=None, uav_motion=None, edge_cpu_frequency_hz=None,
+                          cloud_cpu_frequency_hz=None, ga_parameters=None, ga_randomness=None,
+                          lookahead_link_cache=None, lookahead_geometry_cache=None, lookahead_gain_cache=None,
+-                         lookahead_fingerprint_cache=None):
++                         lookahead_fingerprint_cache=None, lookahead_geometry=None,
++                         lookahead_scenario_tasks=None):
+     """一次构造合法域、通信输入、KKT 容量和可核对的同槽来源。"""
+     from optimization.offloading_ga import (GAParameters, GARandomness, OffloadingInputError,
+                                build_legal_node_sets, derive_ga_seed)
+@@ -186,26 +241,34 @@
+     if mode not in (*FORMAL_MODES, 'evaluation'):
+         raise OffloadingInputError(f'Unknown solve snapshot mode: {mode}')
+     if mode != 'lookahead' and any(value is not None for value in (
+-            lookahead_link_cache, lookahead_geometry_cache, lookahead_gain_cache, lookahead_fingerprint_cache)):
++            lookahead_link_cache, lookahead_geometry_cache, lookahead_gain_cache, lookahead_fingerprint_cache,
++            lookahead_geometry, lookahead_scenario_tasks)):
+         raise OffloadingInputError('Input reuse is scoped to one lookahead control decision')
+     if mode in FORMAL_MODES and (edge_cpu_frequency_hz is not None or cloud_cpu_frequency_hz is not None):
+         raise OffloadingInputError('Formal snapshots use CPU resources from the current environment slot')
+     original_cache = slot.cache_state if cache_before is None else cache_before
+     # 求解期间只使用当槽状态，预测与训练历史仍由环境管理。
+-    slot = _freeze(replace(slot, position_history_by_vehicle={}, history_eligible_vehicle_ids=(),
+-                           rsu_popularity=None, uav_rsu_demand=None))
++    urban = communication.parameters.urban
++    canonical_parts = None
++    if lookahead_geometry is not None:
++        if (slot is not lookahead_geometry.environment or communication.parameters is not lookahead_geometry.parameters
++                or lookahead_scenario_tasks is None):
++            raise OffloadingInputError('Prepared lookahead inputs do not match the frozen geometry and parameters')
++        slot = replace(slot, tasks=lookahead_scenario_tasks.tasks)
++        precomputed = lookahead_geometry.channel_gains
++        canonical_parts = {'environment': dict(lookahead_geometry.canonical_environment,
++                                               tasks=lookahead_scenario_tasks.canonical_tasks)}
++    else:
++        if lookahead_scenario_tasks is not None:
++            raise OffloadingInputError('Scenario tasks require a prepared lookahead geometry')
++        slot = _freeze(replace(slot, position_history_by_vehicle={}, history_eligible_vehicle_ids=(),
++                               rsu_popularity=None, uav_rsu_demand=None))
++        _verify_reachability(slot, communication, lookahead_geometry_cache)
++        precomputed = communication.precompute_channel_gains(slot, gain_cache=lookahead_gain_cache) if urban else None
+     issues = []
+     if not slot.tasks:
+         issues.append('no_active_tasks')
+     nodes = (*slot.rsus, *slot.uavs)
+-    urban = communication.parameters.urban
+-    if set(slot.reachability_by_vehicle) != set(slot.active_vehicle_ids) or any(
+-            slot.reachability_by_vehicle.get(vehicle) != calculate_vehicle_reachability(
+-                state, nodes, link_geometry_cache=lookahead_geometry_cache,
+-                vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.)
+-            for vehicle, state in slot.vehicles.items()):
+-        raise OffloadingInputError(f'slot_id={slot.slot}: reachability does not match current actual coordinates')
+-    precomputed = communication.precompute_channel_gains(slot, gain_cache=lookahead_gain_cache) if urban else None
+     legal = build_legal_node_sets(slot, communication=communication, gains=precomputed)
+     issues.extend(i for group in legal.unresolved_tasks.values() for i in group)
+     edge_ids = {node.node_id for node in nodes}
+@@ -333,8 +396,12 @@
+         # 通信参数不可变，按对象身份和 Cloud 容量复用完整指纹。保留参数对象以避免身份重用。
+         key = id(parameters), communication_input[1]
+         if key not in lookahead_fingerprint_cache:
+-            lookahead_fingerprint_cache[key] = parameters, content_hash(communication_input)
+-        communication_hash = lookahead_fingerprint_cache[key][1]
++            canonical_communication = _json_value(parameters)
++            digest = _canonical_hash([canonical_communication, _json_value(communication_input[1])])
++            lookahead_fingerprint_cache[key] = parameters, digest, canonical_communication
++        _, communication_hash, canonical_communication = lookahead_fingerprint_cache[key]
++        if canonical_parts is not None:
++            canonical_parts['communication_parameters'] = canonical_communication
+     fingerprints = _freeze({
+         'configuration_sha256': source.get('configuration_sha256'),
+         'dataset_sha256': source.get('dataset_sha256'),
+@@ -355,4 +422,5 @@
+         cloud_resources=cloud, cloud_allocation=cloud_allocation, legal=legal, reference_service_s=service_table,
+         reference_provider_id=f'TaskReferenceProvider:{provider_mode}' if provider_mode else None,
+         reference_source=reference_source, reference_policy=policy, reference_times_s=_freeze(references),
+-        fingerprints=fingerprints, readiness_issues=tuple(dict.fromkeys(issues)))
++        fingerprints=fingerprints, readiness_issues=tuple(dict.fromkeys(issues)),
++        _canonical_parts=canonical_parts)
+diff --git a/uav/uav_target_optimizer.py b/uav/uav_target_optimizer.py
+--- a/uav/uav_target_optimizer.py
++++ b/uav/uav_target_optimizer.py
+@@ -220,18 +220,25 @@
+                 generator=TaskGenerator(seed=stream_seed(p.random_seed,self.slot.slot,scenario,tau,'tasks'),slot_duration_s=self.motion.slot_duration_s)
+                 self.tasks[(scenario,tau)]=tuple(replace(task,task_id=f'pred:{self.slot.slot}:{scenario}:{tau}:{task.task_id}') for task in generator.generate_slot_tasks(sorted(points),self.slot.slot+tau))
+ 
++    def step_inputs(self, tau):
++        slot = self.slot
++        future_slot = slot.slot + tau
++        vehicles = {v: VehicleState(v, future_slot, slot.source_time_s + tau, *xy, None, None)
++                    for v, xy in self.demand.inside_by_step[tau-1].items()}
++        caches = {n: replace(c, applies_to_slot=future_slot) for n, c in slot.cache_state.items()}
++        return MappingProxyType(vehicles), MappingProxyType(caches)
++
+     def state(self,path,tau,tasks,*,link_geometry_cache=None):
+         slot=self.slot;future_slot=slot.slot+tau
+-        vehicles={v:VehicleState(v,future_slot,slot.source_time_s+tau,*xy,None,None) for v,xy in self.demand.inside_by_step[tau-1].items()}
++        vehicles, caches = self.step_inputs(tau)
+         uavs=tuple(replace(u,position_xy_m=path[tau][u.node_id],fixed_position=False) for u in slot.uavs)
+         urban=self.parameters.communication_model.parameters.urban
+         reach={v:calculate_vehicle_reachability(vehicle,(*slot.rsus,*uavs),link_geometry_cache=link_geometry_cache,
+                vehicle_antenna_height_m=urban.vehicle_antenna_m if urban else 0.)
+                for v,vehicle in vehicles.items()}
+-        caches={n:replace(c,applies_to_slot=future_slot) for n,c in slot.cache_state.items()}
+         return replace(slot,slot=future_slot,source_time_s=slot.source_time_s+tau,
+-            active_vehicle_ids=tuple(sorted(vehicles)),vehicles=MappingProxyType(vehicles),tasks=tasks,
+-            uavs=uavs,cache_state=MappingProxyType(caches),reachability_by_vehicle=MappingProxyType(reach),
++            active_vehicle_ids=tuple(sorted(vehicles)),vehicles=vehicles,tasks=tasks,
++            uavs=uavs,cache_state=caches,reachability_by_vehicle=MappingProxyType(reach),
+             entered_vehicle_ids=(),departed_vehicle_ids=(),position_history_by_vehicle=MappingProxyType({}),
+             history_eligible_vehicle_ids=(),coordinate_anomalies=(),
+             rsu_popularity=None,uav_rsu_demand=None,uav_position_version_slot=future_slot-1)
+diff --git a/uav/uav_predictive_greedy.py b/uav/uav_predictive_greedy.py
+--- a/uav/uav_predictive_greedy.py
++++ b/uav/uav_predictive_greedy.py
+@@ -7,7 +7,7 @@
+ from optimization.offloading_ga import (
+     EvaluationUnavailable as OffloadingUnavailable, FitnessEvaluator, GARandomness, ga_snapshot_identity,
+ )
+-from optimization.solve_snapshot import build_solve_snapshot
++from optimization.solve_snapshot import build_solve_snapshot, prepare_lookahead_geometry, prepare_lookahead_tasks
+ from uav.uav_mobility_controller import MotionUnavailable, joint_trajectory, movement_cost
+ from uav.uav_target_optimizer import EvaluationUnavailable, ForwardEvaluator, stream_seed
+ 
+@@ -84,7 +84,7 @@
+     return assignments
+ 
+ 
+-def solve_greedy_snapshot(snapshot, work):
++def solve_greedy_snapshot(snapshot, work, *, task_terms=None):
+     """固定唯一资格节点，再比较冷启动贪心与合法历史标签补全方案。"""
+     if snapshot.mode != 'lookahead' or snapshot.reference_policy.raw:
+         raise OffloadingUnavailable(('greedy_requires_normalized_lookahead_snapshot',))
+@@ -95,11 +95,19 @@
+     work.snapshots += 1
+     legal = evaluator.legal
+     fixed = {**legal.fixed_edge_tasks, **legal.fixed_cloud_tasks}
+-    roots = {task_id: math.sqrt(evaluator.tasks[task_id].cpu_cycles / evaluator.references[task_id])
+-             for task_id in legal.task_ids}
++    terms = {}
++    for task_id in legal.task_ids:
++        task, reference = evaluator.tasks[task_id], evaluator.references[task_id]
++        key = task, reference
++        term = task_terms.get(key) if task_terms is not None else None
++        if term is None:
++            term = math.sqrt(task.cpu_cycles / reference), task.data_bits / reference
++            if task_terms is not None:
++                task_terms[key] = term
++        terms[task_id] = term
++    roots = {task_id: value[0] for task_id, value in terms.items()}
+     ordered = sorted(legal.variable_task_ids, key=lambda task_id: (
+-        len(legal.nodes_by_task[task_id]), -roots[task_id],
+-        -evaluator.tasks[task_id].data_bits / evaluator.references[task_id], task_id))
++        len(legal.nodes_by_task[task_id]), -roots[task_id], -terms[task_id][1], task_id))
+ 
+     cold = _complete_assignment(evaluator, fixed, ordered, roots, work)
+     best = evaluator.evaluate(cold)
+@@ -131,6 +139,9 @@
+         self.geometry_cache = {}
+         self.gain_cache = {}
+         self.fingerprint_cache = {}
++        self.prepared_tasks = {}
++        self.predictive_step_inputs = {}
++        self.task_terms = {}
+         self.screening_proxy = None
+         self.evaluation_details = None
+ 
+@@ -146,10 +157,16 @@
+                                 self.old_targets, self.demand.horizon, track_cache=self.track_cache,
+                                 diagnostic=diagnostic)
+ 
++    def step_inputs(self, tau):
++        if tau not in self.predictive_step_inputs:
++            self.predictive_step_inputs[tau] = super().step_inputs(tau)
++        return self.predictive_step_inputs[tau]
++
+     def state(self, path, tau, tasks):
+         return super().state(path, tau, tasks, link_geometry_cache=self.geometry_cache)
+ 
+-    def _solve_step(self, geometry, step, scenario, tasks, previous_labels, path, velocities, targets):
++    def _solve_step(self, geometry, step, scenario, tasks, previous_labels, path, velocities, targets, *,
++                    prepared_geometry=None):
+         p = self.parameters
+         future = replace(geometry, tasks=tasks)
+         context = dict(p.ga_identity_context or {})
+@@ -164,20 +181,31 @@
+             seed = stream_seed(p.random_seed, self.slot.slot, scenario, step, 'GA')
+             parameters = replace(parameters, random_seed=seed)
+             randomness = randomness or GARandomness()
++        prepared_tasks = None
++        if prepared_geometry is not None:
++            if geometry is not prepared_geometry.source:
++                raise EvaluationUnavailable(('prepared_lookahead_geometry_changed',))
++            case = scenario, step
++            cached = self.prepared_tasks.get(case)
++            if cached is None or cached[0] is not tasks:
++                cached = self.prepared_tasks[case] = tasks, prepare_lookahead_tasks(tasks)
++            prepared_tasks = cached[1]
+         snapshot = build_solve_snapshot(
+-            future, p.communication_model, mode='lookahead', reference_policy=p.reference_policy,
++            prepared_geometry.environment if prepared_geometry is not None else future,
++            p.communication_model, mode='lookahead', reference_policy=p.reference_policy,
+             reference_provider=self.reference_provider, provenance=p.snapshot_provenance,
+             identity=identity, previous_by_vehicle=previous_labels, cache_update_cost=0.,
+             ga_parameters=parameters, ga_randomness=randomness, lookahead_link_cache=self.link_cache,
+             lookahead_geometry_cache=self.geometry_cache, lookahead_gain_cache=self.gain_cache,
+-            lookahead_fingerprint_cache=self.fingerprint_cache,
++            lookahead_fingerprint_cache=self.fingerprint_cache, lookahead_geometry=prepared_geometry,
++            lookahead_scenario_tasks=prepared_tasks,
+             uav_motion={
+                 'velocities_m_per_s': velocities[step] if step < len(velocities) else None,
+                 'next_positions_xy_m': path[step + 1] if step + 1 < len(path) else None,
+                 'previous_velocities_m_per_s': velocities[step - 1], 'targets_xy_m': targets,
+             })
+         try:
+-            return snapshot, solve_greedy_snapshot(snapshot, self.greedy_work)
++            return snapshot, solve_greedy_snapshot(snapshot, self.greedy_work, task_terms=self.task_terms)
+         except OffloadingUnavailable as error:
+             raise EvaluationUnavailable(error.issues) from error
+ 
+@@ -195,20 +223,25 @@
+         detail = [] if self.evaluation_details is not None else None
+         for step in range(1, self.demand.horizon + 1):
+             geometry = self.state(path, step, ())
++            prepared = prepare_lookahead_geometry(geometry, p.communication_model,
++                geometry_cache=self.geometry_cache, gain_cache=self.gain_cache)
+             delays = []
+             completion_seconds = []
+             for scenario in range(p.scenario_count):
+                 tasks = self.tasks[(scenario, step)]
+                 snapshot, result = self._solve_step(
+-                    geometry, step, scenario, tasks, warm[scenario], path, velocities, targets)
++                    geometry, step, scenario, tasks, warm[scenario], path, velocities, targets,
++                    prepared_geometry=prepared)
+                 delays.append(result.objective_value)
+                 if detail is not None:
+                     completion_seconds.append(result.mean_completion_delay_s)
+                 warm[scenario] = {t.vehicle_id: result.assignments[t.task_id] for t in tasks}
+                 if observe is not None:
+                     observe(step, scenario, snapshot, result)
++            potential = (p.communication_model.potential_solo_rates(geometry, gains=prepared.channel_gains)
++                         if p.communication_model.quality_gate else None)
+             expected, _ = hit_rates(replace(geometry, tasks=self.tasks[(0, step)]),
+-                                    communication=p.communication_model)
++                                    communication=p.communication_model, potential_rates=potential)
+             weights = p.utility_weights
+             hit_term = weights.alpha_hit * expected
+             delay_term = weights.alpha_delay * sum(delays) / p.scenario_count
+diff --git a/uav/uav_screening_proxy.py b/uav/uav_screening_proxy.py
+--- a/uav/uav_screening_proxy.py
++++ b/uav/uav_screening_proxy.py
+@@ -133,6 +133,9 @@
+                               gain_cache=self.gain_cache, channel_gain=gains.get(i))
+                               for i in indices], dtype=np.float64)
+             values = self.bits[:, indices] / rates + self.cycles[:, indices] / node.compute_capacity_cycle_per_s
++            if self.shared_bound and not np.isfinite(values[legal[:, indices]]).all():
++                # 数值溢出不等于节点不合法，不能把该任务判为强制 Cloud。
++                raise EvaluationUnavailable(('proxy_unrepresentable_legal_edge_cost',))
+             cost[:, indices] = np.where(legal[:, indices], values, np.inf)
+         bandwidths = self.model.parameters.edge_bandwidth_hz_by_node or {}
+         bandwidth = bandwidths.get(node.node_id)
+@@ -199,6 +202,7 @@
+     def _bound_at_positions(self, uavs, positions):
+         cost, dual, expected, nodes = self._combined(uavs, positions)
+         cloud = np.isinf(cost)
++        # Cloud C0 强制成员与有合法边缘节点的任务互斥。先分别比较三个边缘下界，再加云成本。
+         edge_solo = np.sum(cost/self.references, where=~cloud, axis=1)
+         edge_dual = np.sum(dual, where=~cloud, axis=1)-self.penalty
+         # 唯一合法边节点的任务必在该节点，先计其人数和 CPU 根和；可选任务加入时至少再占一份。
+@@ -237,6 +241,9 @@
+                 raise EvaluationUnavailable(('proxy_requires_normalized_nonnegative_utility_weights',))
+         cache = {}
+         for node, state in evaluator.slot.cache_state.items():
++            if baseline_assignments is not None and (state.service_instances is None or any(
++                    state.service_instances.get(f) not in (0, 1) for f in TASK_TYPES)):
++                raise EvaluationUnavailable(('proxy_requires_verified_binary_cache',))
+             flags = tuple(state.service_instances[f] for f in TASK_TYPES)
+             cache[node] = (np.array(flags, dtype=np.bool_), sum(flag << i for i, flag in enumerate(flags)))
+         self.steps = tuple(_ProxyStep(evaluator, step, cache, None if baseline_assignments is None else

@@ -10,6 +10,8 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
+from training.batch_results import ATOMIC_BATCH_LAYOUT, committed_batches, training_result_records
+
 
 TRAIN_FIELDS = (
     'episode', 'completed_slots', 'mean_system_utility', 'mean_completion_delay_s',
@@ -129,11 +131,15 @@ def episode_metrics(episode, summary, slot_rows, snapshot):
 def _resume_directory(run_dir, checkpoint):
     location = Path(checkpoint)
     if location.is_absolute():
-        return location.parent.resolve()
+        parent = location.parent
+        return (parent.parent.parent if parent.parent.name == 'batches' else parent).resolve()
     for parent in (run_dir, *run_dir.parents):
         resolved = parent / location
-        if (resolved.parent / 'configuration_snapshot.json').is_file():
-            return resolved.parent.resolve()
+        candidate = resolved.parent
+        if candidate.parent.name == 'batches':
+            candidate = candidate.parent.parent
+        if (candidate / 'configuration_snapshot.json').is_file():
+            return candidate.resolve()
     raise ValueError(f'Cannot locate the parent training run for checkpoint {checkpoint}')
 
 
@@ -147,15 +153,22 @@ def _lineage(run_dir, limit=None, visited=None):
     if snapshot.get('mode') != 'train':
         raise ValueError(f'Not a MAPPO training run: {run_dir}')
     boundaries = list(_jsonl(run_dir / 'training_boundaries.jsonl'))
-    if not boundaries and limit is None:
+    atomic = snapshot.get('training_result_layout') == ATOMIC_BATCH_LAYOUT
+    batches = committed_batches(run_dir) if atomic else ()
+    if not boundaries and not batches and limit is None:
         return
     batch_size = snapshot['configurations']['cache']['complete_episodes_per_batch']
     if type(batch_size) is not int or batch_size < 1:
         raise ValueError('Training batch size missing from the run snapshot')
-    start = boundaries[0]['completed_episodes'] if boundaries else 0
-    recorded_end = boundaries[-1]['completed_episodes'] if boundaries else 0
+    start = batches[0][1]['start_episode'] if batches else (
+        boundaries[0]['completed_episodes'] if boundaries else 0)
+    recorded_end = (batches[-1][1]['completed_episodes'] if batches else start) if atomic else (
+        boundaries[-1]['completed_episodes'] if boundaries else 0)
     # 子段已成功载入的检查点也能证明父段的提交位置，即使父段在追加边界日志前中断。
     end = recorded_end if limit is None else limit
+    if atomic and (end > recorded_end or batches and end != start
+                   and not any(row['completed_episodes'] == end for _, row in batches)):
+        raise ValueError(f'No published training boundary for inherited episode {end}: {run_dir}')
     if any(type(n) is not int or n < 0 or n % batch_size for n in (start, end)) or end < start:
         raise ValueError('Invalid training boundary in the run lineage')
     resume = snapshot.get('resume_training_checkpoint') or (boundaries[0].get('resumed_from') if boundaries else None)
@@ -195,9 +208,9 @@ def read_training_curves(run_dir, notice=print):
                           'cumulative_utility')
 
     for directory, snapshot, start, end, size in _lineage(run_dir):
-        summaries = _indexed(_jsonl(directory / 'episodes.jsonl'), 'episode_id')
-        updates = _indexed(_jsonl(directory / 'training.jsonl'), 'batch_id')
-        evaluations = _indexed(_jsonl(directory / 'model_selection.jsonl'), 'training_episodes')
+        summaries = _indexed(training_result_records(directory, 'episodes.jsonl', end), 'episode_id')
+        updates = _indexed(training_result_records(directory, 'training.jsonl', end), 'batch_id')
+        evaluations = _indexed(training_result_records(directory, 'model_selection.jsonl', end), 'training_episodes')
         selected_summaries, valid_evaluations = [], []
         trained |= (snapshot.get('policy_training_provenance') or {}).get('trained') is True
         expected_selection_count = len(snapshot.get('model_selection_episodes') or ())
@@ -227,7 +240,7 @@ def read_training_curves(run_dir, notice=print):
         need = {s['episode_id']: [] for _, s in selected_summaries
                 if any(_finite(s.get(f)) is None for f in future_slot_fields)}
         if need:
-            for row in _jsonl(directory / 'slots.jsonl'):
+            for row in training_result_records(directory, 'slots.jsonl', end):
                 if row.get('episode_id') in need:
                     need[row['episode_id']].append(row)
         for number, summary in selected_summaries:
@@ -385,18 +398,18 @@ def write_batch_diagnostics(run_dir, train, development):
     for directory, _, start, end, size in _lineage(Path(run_dir).resolve()):
         episode_numbers = {f'batch-{completed//size}-episode-{i}':completed-size+i
                            for completed in range(start+size, end+1, size) for i in range(1,size+1)}
-        for entry in _jsonl(directory/'training.jsonl'):
+        for entry in training_result_records(directory, 'training.jsonl', end):
             if all(eid in episode_numbers for eid in entry['episode_ids']):
                 updates.extend(entry['metrics'].get('epochs', ()))
-        for entry in _jsonl(directory/'episodes.jsonl'):
+        for entry in training_result_records(directory, 'episodes.jsonl', end):
             if entry['episode_id'] in episode_numbers:
                 changes[episode_numbers[entry['episode_id']]] = entry['cache_configuration_changes']
-        for slot in _jsonl(directory/'slots.jsonl'):
+        for slot in training_result_records(directory, 'slots.jsonl', end):
             if slot['episode_id'] in episode_numbers:
                 n = episode_numbers[slot['episode_id']]
                 distance = math.fsum(math.hypot(*d) for d in (slot['interval_displacements'] or {}).values())
                 movement[n] = movement.get(n,0.) + distance
-        for item in _jsonl(directory/'uav_candidates.jsonl'):
+        for item in training_result_records(directory, 'uav_candidates.jsonl', end):
             if item['episode_id'] in episode_numbers:
                 n = episode_numbers[item['episode_id']]
                 values = [c['net_gain'] for round_ in item['rounds'] for c in round_['exact']]

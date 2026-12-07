@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <input>
+        <net-file value="../../../network/scenario_A.net.xml"/>
+        <route-files value="../routes/A1_preview.rou.xml"/>
+    </input>
+    <time>
+        <begin value="0"/>
+        <end value="2400"/>
+        <step-length value="1.0"/>
+    </time>
+</configuration>
