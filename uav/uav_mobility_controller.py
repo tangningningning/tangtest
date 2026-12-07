@@ -1,5 +1,5 @@
 """模型2式(7)—(13)、(43)—(44)、(116)—(117)、(128)：目标跟踪。"""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from itertools import combinations
 import math
 from time import perf_counter
@@ -130,7 +130,7 @@ def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_t
         if new != path[-1] and not all(interval_separation_is_safe(path[-1][a], new[a], path[-1][b], new[b],
                                                parameters.minimum_separation_m) for a,b in pairs):
             if diagnostic is not None:
-                diagnostic.update(safe_spacing=False, failure_step=step+1)
+                diagnostic.update(safe_spacing=False, inside_bounds=True, failure_step=step+1)
             return False,'unsafe_continuous_separation',(),()
         if parameters.no_fly_by_node and any(flight_segment_blocked(path[-1][n], point,
                 parameters.no_fly_by_node.get(n, ())) for n,point in new.items()):
@@ -219,35 +219,37 @@ class UAVMobilityController:
         lookahead = None
         if slot.slot==1 or triggered:
             from informer.informer_predictor import PredictionUnavailable
+            started = perf_counter()
             try:
                 forecast=predictor.predict(slot,self.total_slots)
                 forecast_status=forecast.status
             except PredictionUnavailable as error:
                 forecast=None;forecast_status=str(error)
-            started = perf_counter()
+            prediction_seconds = perf_counter()-started
             result=optimizer.select(slot,forecast,self.targets)
             targets,status=result.targets,result.status
             lookahead_ga_calls,lookahead_ga_seconds=result.ga_calls,result.ga_seconds
-            trace = getattr(optimizer, 'last_selection', None)
-            rounds = trace.rounds if trace is not None else ()
-            baselines = (() if trace is None else
-                         tuple(v for v in (trace.current_position_utility, trace.old_target_utility) if v is not None))
-            gain = result.predicted_utility-max(baselines) if baselines and result.predicted_utility is not None else None
-            lookahead = {'seconds': perf_counter()-started, 'effective': result.predicted_utility is not None,
-                'horizon': horizon, 'forecast_history_count': len(forecast.history_vehicle_ids) if forecast else 0,
-                'screening_seconds': math.fsum(r.proxy_seconds for r in rounds),
-                'predicted_gain': gain, 'predicted_utility': result.predicted_utility,
-                'rounds': [{'scored': r.screening.proxy_evaluations,
-                            'joint_candidates': r.screening.joint_alternatives,
-                            'exact_evaluated': sum(not trial.screened.exact_score_cached for trial in r.exact_candidates),
-                            'upper_bound_pruned': r.upper_bound_pruned, 'partial_pruned': r.partial_pruned,
-                            'unresolved': r.screening.feasible_alternatives-len(r.exact_candidates)
-                                          -r.upper_bound_pruned-r.partial_pruned,
-                            'candidate_nodes': [n for trial in r.exact_candidates if not trial.screened.exact_score_cached
-                                for n in sorted(r.initial_targets) if r.initial_targets[n] != trial.screened.targets[n]]}
-                           for r in rounds]}
-            if trace is not None and getattr(trace, 'diagnostic', None) is not None:
-                lookahead['diagnostic'] = trace.diagnostic
+            summary = result.search_summary or {}
+            window = result.prediction_window
+            lookahead = {
+                'seconds': perf_counter()-started, 'prediction_seconds': prediction_seconds,
+                'effective': result.predicted_utility is not None, 'horizon': horizon,
+                'forecast_history_count': len(forecast.history_vehicle_ids) if forecast else 0,
+                'actual_task_offloading_method': 'ga_b_kkt', 'evaluation_method': result.evaluation_method,
+                'evaluation_is_approximate': result.evaluation_method == 'greedy_kkt',
+                # 旧调用计数仅作入口次数的兼容别名。
+                'used_full_ga_b': result.solver_work.ga_evolution_runs > 0, 'ga_calls': result.ga_calls,
+                'solver_work': asdict(result.solver_work),
+                'prediction_task_window': dict(first_slot=window[0], last_slot=window[1],
+                    first_source_time_s=slot.source_time_s+(window[0]-slot.slot)*self.parameters.slot_duration_s,
+                    last_source_time_s=slot.source_time_s+(window[1]-slot.slot)*self.parameters.slot_duration_s,
+                    scenarios=optimizer.forward_parameters.scenario_count) if window else None,
+                'screening_seconds': summary.get('proxy_seconds', 0.),
+                'predicted_gain': summary.get('forecast_gain'), 'predicted_utility': result.predicted_utility,
+                'search_summary': result.search_summary,
+            }
+            if result.diagnostic is not None:
+                lookahead['diagnostic'] = result.diagnostic
         else:targets=self.targets
         feasible,reason,path,vel=joint_trajectory(positions,targets,self.total_slots,slot.slot,self.parameters,self.targets,horizon)
         if not feasible:raise MotionUnavailable(reason)
@@ -296,6 +298,8 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
         raise MotionUnavailable('Controller, lookahead and environment observation horizons must agree')
     if target_optimizer.motion != controller.parameters or cache_runner.environment is not environment:
         raise MotionUnavailable('Joint components must share the actual environment and motion parameters')
+    if controller.parameters.max_speed_by_node and target_optimizer.forward_parameters.communication_model is not communication_model:
+        raise MotionUnavailable('Actual and forecast tasks must share the communication model')
     started=perf_counter()
     raw=environment.step()
     timings={'environment':perf_counter()-started}

@@ -351,6 +351,21 @@ class MutationDelta:
         return self.delta_mean_delay_s if self.objective_scale == 'mean_completion_delay_s' else self.delta_fitness
 
 
+@dataclass
+class SolverWork:
+    ga_solver_entry_calls: int = 0
+    ga_evolution_runs: int = 0
+    ga_population_evaluations: int = 0
+    kkt_evaluations: int = 0
+    ga_unique_assignment_shortcuts: int = 0
+    kkt_node_evaluations: int = 0
+    ga_population_cache_hits: int = 0
+
+    def add(self, other):
+        for name, count in vars(other).items():
+            setattr(self, name, getattr(self, name) + count)
+
+
 class FitnessEvaluator:
     """使用统一求解快照评价固定时隙的候选方案。"""
     def __init__(self, slot, communication=None, reference_times_s=None,
@@ -383,6 +398,7 @@ class FitnessEvaluator:
         self.delta_evaluations = 0
         self.full_cache_hits = self.node_cache_hits = 0
         self.edge_rate_cache = None
+        self.work = SolverWork()
 
     def parameter_issues(self):
         return self.snapshot.readiness_issues
@@ -451,12 +467,13 @@ class FitnessEvaluator:
             return () if rule == 'normalized_equivalent' else ('raw_aggregate_check requires normalized_equivalent with known T0',)
         return () if rule == 'raw_membership_exact' else ('raw_aggregate_check requires an explicit raw_membership_exact specification without T0',)
 
-    def evaluate(self, assignments):
+    def evaluate(self, assignments, *, population=False):
         self.prepare()
         self._validate(assignments)
         vehicle_assignment = {task.vehicle_id: assignments[t] for t, task in self.tasks.items()}
         rates = self.communication.evaluate_assignment(self.slot, vehicle_assignment, self.gains,
             cloud_links=self.cloud_links, edge_rate_cache=self.edge_rate_cache if self.communication.parameters.urban else None)
+        self.work.kkt_evaluations += 1
         cpu = solve_snapshot_kkt(self.snapshot, assignments)
         delays = self._assemble(self.tasks, rates, cpu.task_results)
         nodes = {node: self._node_summary(node, ids, rates, cpu.node_results, cpu.task_results)
@@ -466,6 +483,8 @@ class FitnessEvaluator:
             'mean_completion_delay_s' if self.policy.raw else 'normalized_mean_completion_delay',
             links, self.snapshot.snapshot_content_hash)
         self.full_evaluations += 1
+        if population:
+            self.work.ga_population_evaluations += 1
         return state
 
     def node_evaluation(self, node_id, task_ids):
@@ -475,6 +494,7 @@ class FitnessEvaluator:
         assignments = {task.task_id: node_id for task in tasks}
         rates = self.communication.evaluate_edge_node(self.slot, node_id, tasks, self.gains,
                                                       edge_rate_cache=self.edge_rate_cache)
+        self.work.kkt_node_evaluations += 1
         cpu = solve_snapshot_kkt(self.snapshot, assignments, task_ids=task_ids, edge_node_id=node_id)
         summary = self._node_summary(node_id, task_ids, rates, cpu.node_results, cpu.task_results)
         links = {task.task_id: rates[task.vehicle_id] for task in tasks}
@@ -512,7 +532,7 @@ class _CachedActualEvaluator(FitnessEvaluator):
             self.powers[key] = super().link_power(task_id, node_id)
         return self.powers[key]
 
-    def evaluate(self, assignments):
+    def evaluate(self, assignments, *, population=False):
         self.prepare()
         self._validate(assignments)
         key = tuple(assignments[t] for t in self.tasks)
@@ -520,9 +540,11 @@ class _CachedActualEvaluator(FitnessEvaluator):
             self.assignment_cache.move_to_end(key)
             self.full_cache_hits += 1
             self.full_evaluations += 1
+            if population:
+                self.work.ga_population_cache_hits += 1
             return self.assignment_cache[key]
         if self.fixed_cloud_result is None:
-            state = super().evaluate(assignments)
+            state = super().evaluate(assignments, population=population)
             self.fixed_cloud_result = tuple({t: group[t] for t in self.legal.fixed_cloud_tasks}
                                             for group in (state.task_delays, state.cpu_by_task, state.links_by_task))
         else:
@@ -541,6 +563,8 @@ class _CachedActualEvaluator(FitnessEvaluator):
             state = _fitness_state(assignments, delays, nodes, self.cloud_cost, cpus, self.cloud_raw_cost_s,
                                    'normalized_mean_completion_delay', links, self.snapshot.snapshot_content_hash)
             self.full_evaluations += 1
+            if population:
+                self.work.ga_population_evaluations += 1
         self.assignment_cache[key] = state
         if len(self.assignment_cache) > 128:
             self.assignment_cache.popitem(last=False)
@@ -699,6 +723,7 @@ class GAResult:
     best_link_records: Mapping = field(default_factory=lambda: frozen({}))
     full_cache_hits: int = 0
     node_cache_hits: int = 0
+    work: SolverWork = field(default_factory=SolverWork)
 
     @property
     def best_objective_value(self):
@@ -787,6 +812,7 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
         evaluator = FitnessEvaluator(slot, communication_model, reference_times_s,
                                   edge_cpu_frequency_hz, cloud_cpu_frequency_hz,
                                   reference_policy=reference_policy)
+    evaluator.work.ga_solver_entry_calls += 1
     snapshot = evaluator.snapshot
     if isinstance(slot, SolveSnapshot):
         if any(value is not None for value in (ga_parameters, previous_by_vehicle, randomness, snapshot_identity)):
@@ -816,7 +842,7 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
             snapshot_identity=frozen(snapshot_identity) if isinstance(snapshot_identity, Mapping) else None,
             snapshot_content_hash=snapshot.snapshot_content_hash, best_individual_id=best_id,
             best_link_records=link_records, full_cache_hits=evaluator.full_cache_hits,
-            node_cache_hits=evaluator.node_cache_hits)
+            node_cache_hits=evaluator.node_cache_hits, work=evaluator.work)
     if not snapshot.ready_for_solve:
         return result('snapshot_not_ready', missing=evaluator.parameter_issues() or ('formal_solve_snapshot_required',))
     issues = evaluator.parameter_issues()
@@ -824,6 +850,7 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
         mapping = decode_chromosome(legal, ())
         if issues:
             return result('unique_assignment_unevaluated', mapping=mapping, missing=issues)
+        evaluator.work.ga_unique_assignment_shortcuts += 1
         state = evaluator.evaluate(mapping)
         return result('evaluated' if state.fitness is not None else 'evaluated_raw_delay', state,
             reason='no_variable_genes', history=(state.objective_value,),
@@ -844,7 +871,7 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
     population = []
     best = None
     for chromosome in initialize_population(slot, legal, p, previous_by_vehicle, rng):
-        state = evaluator.evaluate(decode_chromosome(legal, chromosome))
+        state = evaluator.evaluate(decode_chromosome(legal, chromosome), population=True)
         population.append((chromosome, state.objective_value))
         if best is None or state.objective_value < best.objective_value:
             best = state
@@ -852,6 +879,8 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
     normalized_history = [best.fitness] if best.fitness is not None else []
     raw_history = [best.mean_completion_delay_s]
     for generation in range(1, p.max_generations + 1):
+        if generation == 1:
+            evaluator.work.ga_evolution_runs += 1
         population.sort(key=lambda individual: individual[1])
         children = population[:p.elite_count]
         generation_best = best
@@ -863,7 +892,7 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
                 if len(children) == p.population_size:
                     break
                 chromosome = random_feasible_mutation(chromosome, legal, p.random_mutation_probability, rng)
-                state = evaluator.evaluate(decode_chromosome(legal, chromosome))
+                state = evaluator.evaluate(decode_chromosome(legal, chromosome), population=True)
                 state = directed_mutation(evaluator, state, p, rng)
                 chromosome = tuple(state.assignments[t] for t in legal.variable_task_ids)
                 children.append((chromosome, state.objective_value))

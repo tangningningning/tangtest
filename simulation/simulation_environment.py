@@ -20,7 +20,7 @@ from typing import Callable, Deque, Iterable, Mapping, Sequence
 from simulation.task_generation import TASK_TYPES, Task, TaskGenerator
 from simulation.rsu_service_popularity import (
     NEAREST_COVERED_RSU, VERIFIED_ASSOCIATION_ONLY, RSUPopularitySnapshot, RSUServicePopularity,
-    UAVRegionalDemand, derive_uav_rsu_demand,
+    UAVRegionalDemand,
 )
 
 
@@ -995,8 +995,8 @@ class Model2Environment:
                         if self._rsu_association_provider is not None else None)
         popularity = self._rsu_popularity.advance(snapshot, associations)
         self.current_slot = slot
-        return replace(snapshot, rsu_popularity=popularity,
-                       uav_rsu_demand=derive_uav_rsu_demand(popularity, (u.node_id for u in self.uavs)))
+        # 前瞻使用预测车辆坐标。未来 RSU 关联权重留给显式离线诊断。
+        return replace(snapshot, rsu_popularity=popularity)
 
     def close(self) -> None:
         self._reader.close()

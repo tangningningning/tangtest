@@ -1,305 +1,316 @@
-"""UAV 候选筛选、可证剪枝及正式精确复评。"""
+"""UAV 代表性联合候选、可证剪枝与贪心 KKT 前瞻。"""
 
-from dataclasses import dataclass, replace
-from itertools import combinations, product
+from collections import Counter
+from dataclasses import asdict, dataclass
+from itertools import combinations, islice, product
 import math
 from time import perf_counter
+import numpy as np
 
 from network.communication_model import CommunicationModelError
 from uav.uav_mobility_controller import MotionUnavailable
-from uav.uav_predictive_greedy import GreedyForwardEvaluator, GreedyWork
-from uav.uav_screening_proxy import PreparedProxy, UtilityBound
+from uav.uav_predictive_greedy import GreedyForwardEvaluator
+from uav.uav_screening_proxy import CertifiedUtilityBound, PreparedProxy
 from uav.uav_target_optimizer import (
     EvaluationUnavailable, TargetSelection, candidate_targets, predicted_demand,
 )
 
 
+_ORDER = ('single', 'pair', 'triple')
+_SEARCH_SCOPE = 'coordinate_neighborhood_with_representative_pairs_and_triples'
+_EVALUATION_ERRORS = (EvaluationUnavailable, CommunicationModelError, ArithmeticError)
+_BOUND_ERRORS = (CommunicationModelError, ArithmeticError, ValueError)
+
+
 @dataclass(frozen=True)
 class ScreenedTarget:
     targets: dict
-    ranking_utility: float
-    exact_score_cached: bool
-    proxy_rank: int | None = None
-    bound: UtilityBound | None = None
-
-
-@dataclass(frozen=True)
-class ScreenedRound:
-    feasible_alternatives: int
-    proxy_evaluations: int
-    finalists: tuple[ScreenedTarget, ...]
-    joint_alternatives: int = 0
-
-
-@dataclass(frozen=True)
-class ExactCandidate:
-    screened: ScreenedTarget
-    utility: float
-
-
-@dataclass(frozen=True)
-class ExactRound:
-    initial_targets: dict
-    initial_utility: float
-    screening: ScreenedRound
-    proxy_seconds: float
-    exact_seconds: float
-    exact_candidates: tuple[ExactCandidate, ...]
-    selected_targets: dict | None
-    upper_bound_pruned: int = 0
-    partial_pruned: int = 0
+    bound: CertifiedUtilityBound | None
+    single_feasible: bool = True
 
 
 class BelowIncumbent(Exception):
-    """已精评前缀加剩余上界，仍低于当前精确最优。"""
-
-
-@dataclass(frozen=True)
-class AdaptiveSelection:
-    selection: TargetSelection
-    current_position_utility: float | None
-    old_target_utility: float | None
-    rounds: tuple[ExactRound, ...]
-    greedy_work: GreedyWork | None = None
-    diagnostic: dict | None = None
-
-
-_BOUND_ERRORS = (EvaluationUnavailable, CommunicationModelError, ArithmeticError, ValueError)
+    """已精评前缀加剩余上界，仍严格低于本轮最优实值。"""
 
 
 def _joint_target_key(targets):
     return tuple((node, tuple(targets[node])) for node in sorted(targets))
 
 
+def _priority(candidate):
+    return (candidate.bound is None, -candidate.bound.score if candidate.bound is not None else 0.)
+
+
 def _representatives(evaluator, node, candidates):
-    """每机各距离层的上界领先者，另保留命中、时延、成本及空间差异代表。"""
+    """只用需求中心和几何选择代表，不受代理上界或认证回退影响。"""
     if not candidates:
         return ()
-    position = next(u.position_xy_m for u in evaluator.slot.uavs if u.node_id == node)
+    uav = next(u for u in evaluator.slot.uavs if u.node_id == node)
+    position = uav.position_xy_m
     step = evaluator.motion.max_speed_by_node[node]*evaluator.motion.slot_duration_s
     midrange = step*evaluator.demand.horizon/2
     buckets = [[], [], []]
+    regions = [(region['center_xy_m'], region['count'])
+               for step_regions in evaluator.demand.regions_by_step
+               for region in step_regions.values() if region['count']]
+    ranks = {}
     for item in candidates:
-        distance = math.dist(position, item.targets[node])
+        target = item.targets[node]
+        distance = math.dist(position, target)
+        offsets = [(math.dist(target, center), count) for center, count in regions]
+        covered = sum(count for offset, count in offsets if
+                      math.hypot(offset, uav.fixed_altitude_m) <= uav.max_3d_communication_distance_m)
+        ranks[target] = -covered, math.fsum(offset * count for offset, count in offsets), distance
         buckets[0 if distance <= step else 1 if distance <= midrange else 2].append(item)
-    chosen = [max(group, key=lambda c: (c.bound is not None, c.ranking_utility))
-              for group in buckets if group]
-    certified = [item for item in candidates if item.bound is not None]
-    if certified:
-        chosen.extend((max(certified, key=lambda c: c.bound.expected_hit),
-                       min(certified, key=lambda c: c.bound.delay_lower_bound),
-                       min(certified, key=lambda c: c.bound.movement_cost)))
-    else:
-        # 无可靠指标时三个代表名额按原候选次序补足，仍进行双机搜索。
-        chosen.extend([item for item in candidates if item not in chosen][:3])
-    chosen.append(max(candidates, key=lambda c: min(math.dist(c.targets[node], r.targets[node]) for r in chosen)))
+    chosen = [min(group, key=lambda item: ranks[item.targets[node]]) for group in buckets if group]
+    for index in range(3):
+        chosen.append(min(candidates, key=lambda item: ranks[item.targets[node]][index]))
+    # 单机因间距失败的候选仍可成为空间代表；联合轨迹需要重新核验。
+    joint_only = [item for item in candidates if not item.single_feasible]
+    chosen.append(max(joint_only or candidates,
+                      key=lambda c: min(math.dist(c.targets[node], r.targets[node]) for r in chosen)))
     return tuple({_joint_target_key(c.targets): c for c in chosen}.values())
 
 
-def screen_adaptive_round(evaluator, current, candidates, diagnostic=None):
-    """扫描单机目标及代表性双机组合，按可证上界安排复评。"""
+def _screen_round(evaluator, current, candidates, stats, *, certify):
+    """单机排序后按块产出双机与三机笛卡尔积，不截断任一种组合。"""
+    single_candidates = {node: [] for node in sorted(candidates)}
     seen = {_joint_target_key(current)}
-    scored = []
-    singles = {node: [] for node in candidates}
-    rows = {}
-    rejected = duplicates = joint = bound_attempts = 0
 
-    def consider(targets, changed):
-        nonlocal rejected, duplicates, bound_attempts
-        key = _joint_target_key(targets)
-        row = None
-        if diagnostic is not None:
-            row = dict(uav_ids=changed, targets={n: targets[n] for n in changed})
-            diagnostic['screening'].append(row)
-        if key in seen:
-            duplicates += 1
-            if row is not None:
-                row.update(feasible=None, status='duplicate_joint_target')
-            return None
-        seen.add(key)
-        checks = {} if row is not None else None
+    def consider(nodes, points, order):
+        started = perf_counter()
+        targets = current | dict(zip(nodes, points, strict=True))
+        stats['generated_by_order'][order] += 1
+        stats['generation_seconds'] += perf_counter()-started
+        if order == 'single':
+            key = _joint_target_key(targets)
+            if key in seen:
+                stats['duplicate_candidates'] += 1
+                return None
+            seen.add(key)
+        started = perf_counter()
+        checks = {} if order == 'single' else None
         feasible, reason, path, velocities = evaluator.trajectory(targets, diagnostic=checks)
-        if row is not None:
-            row.update(feasible=feasible, reason=reason, checks=checks, status='feasible' if feasible else 'infeasible')
+        stats['geometry_seconds'] += perf_counter()-started
         if not feasible:
-            rejected += 1
+            stats['infeasible_reasons'][reason] += 1
+            if checks and checks.get('safe_spacing') is False and checks.get('inside_bounds') is True:
+                return ScreenedTarget(targets, None, single_feasible=False)
             return None
-        cached = key in evaluator.cache
+
+        stats['feasible_by_order'][order] += 1
         bound = None
-        bound_error = None
         if evaluator.screening_proxy is not None:
-            bound_attempts += 1
+            started = perf_counter()
+            stats['proxy_evaluations'] += 1
             try:
-                trial = evaluator.screening_proxy.bound(key, path, velocities)
-                if (len(trial.steps) != evaluator.demand.horizon
+                with np.errstate(over='raise', divide='raise', invalid='raise'):
+                    trial = evaluator.screening_proxy.bound(_joint_target_key(targets), path, velocities)
+                if (trial.bound_certified or len(trial.steps) != evaluator.demand.horizon
                         or not all(math.isfinite(value) for value in
                                    (*trial.steps, trial.score, trial.expected_hit,
                                     trial.delay_lower_bound, trial.movement_cost))):
                     raise EvaluationUnavailable(('invalid_screening_bound',))
-                bound = trial
+                stats['uncertified_delay_bounds'] += 1
+                for name, value in (('score', trial.score), ('expected_hit', trial.expected_hit),
+                                    ('delay_lower_bound', trial.delay_lower_bound), ('movement_cost', trial.movement_cost)):
+                    low, high = stats['uncertified_proxy_ranges'].get(name, (value, value))
+                    stats['uncertified_proxy_ranges'][name] = (min(low, value), max(high, value))
+                if certify:
+                    bound = evaluator.certified_bound(path, velocities)
+                    stats['certified_bounds'] += 1
             except _BOUND_ERRORS as error:
-                bound_error = str(error)
-        item = ScreenedTarget(targets, bound.score if bound is not None else 0., cached, bound=bound)
-        if row is not None:
-            rows[key] = row
-            if bound is not None:
-                row.update(utility_upper_bound=bound.score, expected_hit=bound.expected_hit,
-                           normalized_delay_lower_bound=bound.delay_lower_bound, movement_cost=bound.movement_cost)
-            else:
-                row.update(utility_upper_bound=None, upper_bound_unavailable=bound_error or 'proxy_not_prepared')
-        scored.append(item)
-        return item
+                stats['unavailable_bound_reasons'][str(error)] += 1
+            finally:
+                stats['proxy_seconds'] += perf_counter()-started
+        if bound is None:
+            stats['uncertified_bounds'] += 1
+        return ScreenedTarget(targets, bound)
 
-    for node in sorted(candidates):
+    for node in single_candidates:
         for target in candidates[node]:
-            item = consider({**current, node: target}, (node,))
+            item = consider((node,), (target,), 'single')
             if item is not None:
-                singles[node].append(item)
-    representatives = {n: _representatives(evaluator, n, group) for n, group in singles.items()}
-    for a, b in combinations(sorted(representatives), 2):
-        for first, second in product(representatives[a], representatives[b]):
-            if consider({**current, a: first.targets[a], b: second.targets[b]}, (a, b)) is not None:
-                joint += 1
-    ranked = [replace(c, proxy_rank=i) for i, c in enumerate(
-        sorted(scored, key=lambda c: (c.bound is None, -c.ranking_utility)), 1)]
-    priority = {_joint_target_key(c.targets) for group in representatives.values() for c in group}
-    finalists = sorted(ranked, key=lambda c: _joint_target_key(c.targets) not in priority)
-    if diagnostic is not None:
-        for item in ranked:
-            rows[_joint_target_key(item.targets)]['upper_bound_rank'] = item.proxy_rank
-        diagnostic.update(generated=len(diagnostic['screening']), distinct=len(seen)-1,
-                          feasible=len(scored), rejected=rejected, duplicates=duplicates,
-                          proxy_evaluated=bound_attempts, joint_feasible=joint,
-                          representatives={n:len(group) for n, group in representatives.items()},
-                          exact_reused=sum(c.exact_score_cached for c in scored))
-    return ScreenedRound(len(scored), bound_attempts, tuple(finalists), joint)
+                single_candidates[node].append(item)
+
+    reps = {node: _representatives(evaluator, node, items) for node, items in single_candidates.items()}
+    stats['representatives_by_uav'] = {n: len(group) for n, group in reps.items()}
+    representative_keys = {_joint_target_key(c.targets) for group in reps.values() for c in group}
+    joint_groups = {order: tuple(combinations(reps, n)) for n, order in enumerate(_ORDER[1:], 2)}
+    for order, groups in joint_groups.items():
+        stats['planned_by_order'][order] = sum(math.prod(len(reps[n]) for n in nodes) for nodes in groups)
+
+    singles = [item for group in single_candidates.values() for item in group if item.single_feasible]
+    yield from sorted(singles, key=lambda c: (_joint_target_key(c.targets) not in representative_keys, _priority(c)))
+    for order, groups in joint_groups.items():
+        for nodes in groups:
+            choices = [tuple(item.targets[n] for item in reps[n]) for n in nodes]
+            combinations_iter = product(*choices)
+            # 分批仅改变复评顺序。每个组合都进入相同的可行性和上界检查。
+            while batch := tuple(islice(combinations_iter, 64)):
+                feasible = [candidate for points in batch if (candidate := consider(nodes, points, order)) is not None]
+                yield from sorted(feasible, key=_priority)
 
 
-def _below(value, incumbent):
-    # 容差只让数值接近的候选多做复评，不放宽正式净收益的采纳条件。
-    return value < incumbent - 1e-9*max(1., abs(value), abs(incumbent))
+def _round_stats(candidates):
+    return dict(planned_by_order=dict.fromkeys(_ORDER, 0) | {'single': sum(map(len, candidates.values()))},
+        generated_by_order=dict.fromkeys(_ORDER, 0), feasible_by_order=dict.fromkeys(_ORDER, 0),
+        representatives_by_uav={}, duplicate_candidates=0, infeasible_reasons=Counter(),
+        unavailable_bound_reasons=Counter(), proxy_evaluations=0, exact_evaluations=0, exact_reused=0,
+        certified_bounds=0, uncertified_bounds=0, uncertified_delay_bounds=0, uncertified_proxy_ranges={},
+        rollback_exact_evaluations=0,
+        positive_exact_comparisons=0, upper_bound_pruned=0, prefix_pruned=0,
+        generation_seconds=0., geometry_seconds=0., proxy_seconds=0., exact_seconds=0.,
+        candidate_space_exhausted=False, superseded=False)
 
 
 def select_adaptive_targets(optimizer, slot, forecast, old_targets):
+    started = perf_counter()
     positions = {u.node_id: u.position_xy_m for u in slot.uavs}
-    motion, total_slots = optimizer.motion, optimizer.total_slots
-    motion.validate(positions)
-    demand = predicted_demand(slot, forecast, total_slots)
-
-    evaluator = GreedyForwardEvaluator(slot, demand, motion, total_slots, optimizer.forward_parameters,
+    motion, total = optimizer.motion, optimizer.total_slots
+    demand = predicted_demand(slot, forecast, total)
+    evaluator = GreedyForwardEvaluator(slot, demand, motion, total, optimizer.forward_parameters,
                                        optimizer.previous_labels, old_targets)
-
-    def feasible(targets):
-        return evaluator.trajectory(targets)[0]
-    rounds = []
+    attempts = []
+    settled = []
     position_score = old_score = None
+    candidate_seconds = baseline_seconds = proxy_setup_seconds = 0.
+    proof_error = proxy_setup_error = None
+    pruned_targets = {}
+    restored_pruned_targets = 0
     diagnostic = None
-    if getattr(optimizer, 'record_diagnostics', False):
-        evaluator.evaluation_details = {}
-        diagnostic = dict(current_positions=positions, previous_targets=old_targets, candidates={}, rounds=[],
-            generated_by_uav=dict.fromkeys(positions,0),
-            active_vehicles=len(slot.active_vehicle_ids), predicted_vehicles=len(forecast.positions_by_vehicle) if forecast else 0,
-            forecast_status=forecast.status if forecast else None,
-            search_mode='adaptive_shared_resource_bound')
+    if optimizer.record_diagnostics:
+        diagnostic = dict(current_positions=positions, previous_targets=old_targets, candidates={},
+                          forecast_status=forecast.status if forecast else None)
 
-    def result(targets, status, score):
-        selection = TargetSelection(dict(targets), status, score, evaluator.ga_calls, len(evaluator.cache),
-                                    evaluator.ga_seconds)
+    def evaluate(targets, stats=None, **kwargs):
+        nonlocal baseline_seconds
+        t = perf_counter()
+        try:
+            value = evaluator.evaluate(targets, **kwargs)
+            if not math.isfinite(value):
+                raise EvaluationUnavailable(('nonfinite_exact_candidate_utility',))
+            return value
+        finally:
+            elapsed = perf_counter()-t
+            if stats is None:
+                baseline_seconds += elapsed
+            else:
+                stats['exact_seconds'] += elapsed
+
+    def finish(targets, status, score, reason):
+        active = [row for row in attempts if not row['superseded']]
+        for row in attempts:
+            unseen = sum(row['planned_by_order'].values())-sum(row['generated_by_order'].values())
+            unresolved = (sum(row['feasible_by_order'].values())-row['exact_evaluations']-row['exact_reused']
+                          -row['upper_bound_pruned']-row['prefix_pruned'])
+            row.update(ungenerated_candidates=unseen, unevaluated_candidates=unseen+unresolved)
+
+        def count(field, rows=active):
+            return sum(row[field] for row in rows)
+
+        exhausted = reason == 'no_improving_target'
+        representatives_processed = bool(active) and all(row['candidate_space_exhausted'] for row in active)
+        summary = dict(
+            search_scope=_SEARCH_SCOPE, search_complete=exhausted, candidate_space_exhausted=exhausted,
+            representative_candidates_processed=representatives_processed,
+            representative_selection_is_heuristic=True,
+            used_safe_pruning=bool(count('upper_bound_pruned')+count('prefix_pruned')),
+            restored_pruned_targets=restored_pruned_targets,
+            unrestored_pruned_targets=max(0, len(pruned_targets)-restored_pruned_targets) if proof_error else 0,
+            rollback_count=int(proof_error is not None),
+            certified_bounds=count('certified_bounds', attempts), uncertified_bounds=count('uncertified_bounds', attempts),
+            uncertified_delay_bounds=count('uncertified_delay_bounds', attempts),
+            global_optimality_certified=False, termination_reason=reason,
+            stopped_by_budget=reason in ('coordination_round_limit', 'invalid_coordination_budget'),
+            stopped_by_evaluation_failure=reason == 'evaluation_unavailable',
+            generated_by_order={k: sum(row['generated_by_order'][k] for row in active) for k in _ORDER},
+            feasible_by_order={k: sum(row['feasible_by_order'][k] for row in active) for k in _ORDER},
+            candidate_count=sum(sum(row['generated_by_order'].values()) for row in active),
+            proxy_evaluations=count('proxy_evaluations', attempts),
+            exact_evaluations=count('exact_evaluations', attempts)+count('rollback_exact_evaluations', attempts),
+            exact_reused=count('exact_reused', attempts), upper_bound_pruned=count('upper_bound_pruned'),
+            prefix_pruned=count('prefix_pruned'), unevaluated_candidates=count('unevaluated_candidates'),
+            exact_comparisons=count('exact_evaluations')+count('exact_reused'),
+            positive_exact_comparisons=count('positive_exact_comparisons'),
+            candidate_generation_seconds=candidate_seconds+count('generation_seconds', attempts),
+            geometry_seconds=count('geometry_seconds', attempts),
+            proxy_seconds=proxy_setup_seconds+count('proxy_seconds', attempts),
+            exact_seconds=baseline_seconds+count('exact_seconds', attempts), ga_calls=evaluator.work.ga_solver_entry_calls,
+            greedy_work=asdict(evaluator.greedy_work), search_seconds=perf_counter()-started,
+            proxy_bound_cache_hits=evaluator.screening_proxy.bound_cache_hits if evaluator.screening_proxy else 0,
+            forecast_gain=score-max(x for x in (position_score, old_score) if x is not None) if score is not None else None,
+            rounds=attempts, upper_bound_validation_error=proof_error, upper_bound_setup_error=proxy_setup_error)
         if diagnostic is not None:
-            for round_log in diagnostic['rounds']:
-                for entry in round_log['exact']:
-                    entry['matches_final_targets'] = entry['targets'] == targets
-            diagnostic.update(final_targets=targets, final_utility=score, status=status,
+            diagnostic.update(final_targets=targets, status=status, final_utility=score,
                               current_position_utility=position_score, previous_target_utility=old_score)
-        return AdaptiveSelection(selection, position_score, old_score, tuple(rounds),
-                                 evaluator.greedy_work, diagnostic)
+        return TargetSelection(dict(targets), status, score, evaluator.work.ga_solver_entry_calls, len(evaluator.cache),
+                               evaluator.ga_seconds, 'greedy_kkt',
+                               (slot.slot+1, slot.slot+demand.horizon) if evaluator.tasks else None,
+                               summary, diagnostic, evaluator.work)
 
-    def fallback(status):
-        # 正式搜索在无法完成本次评价时没有新的正收益证据，保留当前实际位置。
-        targets = positions
-        if not feasible(targets):
+    def fallback(status, reason):
+        if not evaluator.trajectory(positions)[0]:
             raise MotionUnavailable('Current joint geometry is infeasible; no safe fallback can be declared')
-        if diagnostic is not None:
-            history_short = forecast is not None and forecast.status == 'insufficient_history_or_terminal'
-            diagnostic.update(reason='insufficient_history' if history_short else status,
-                search_complete=False,
-                action='retain_current_position')
-        return result(targets, status, None)
+        return finish(positions, status, None, reason)
 
     if not demand.evaluation_feasible:
-        return fallback('e_eval_zero_no_search')
+        return fallback('e_eval_zero_no_search', 'forecast_unavailable')
     try:
         evaluator.prepare()
         if diagnostic is not None:
-            # 留存本次已实际使用的预测输入，回放无需重复推理或读取未来观测。
+            # 留存真实前瞻输入供复现。候选只输出分类计数和本轮获选目标。
             diagnostic['evaluation_inputs'] = dict(horizon=demand.horizon,
                 predicted_positions_by_step=demand.inside_by_step,
-                scenarios=[dict(scenario=scenario,step=step,tasks=tasks)
-                           for (scenario,step),tasks in evaluator.tasks.items()],
+                scenarios=[dict(scenario=scenario, step=step, tasks=tasks)
+                           for (scenario, step), tasks in evaluator.tasks.items()],
                 previous_labels=evaluator.previous_labels)
-            predicted = set(forecast.positions_by_vehicle)
-            prior = set(slot.active_vehicle_ids)
-            coverage = []
-            for step, points in enumerate(demand.inside_by_step, 1):
-                inside_now = set(points)
-                coverage.append(dict(step=step, in_region=len(inside_now), predicted_outside=len(predicted-inside_now),
-                                     omitted_active=len(set(slot.active_vehicle_ids)-predicted),
-                                     reappearing_in_prediction=len(inside_now-prior)))
-                prior = inside_now
-            diagnostic['prediction_coverage'] = coverage
         if type(optimizer.rounds) is not int or optimizer.rounds < 1:
-            return fallback('coordination_budget_missing')
-        if not feasible(positions):
+            return fallback('coordination_budget_missing', 'invalid_coordination_budget')
+        if not evaluator.trajectory(positions)[0]:
             raise MotionUnavailable('Current joint positions violate the model constraints')
+
+        t = perf_counter()
         candidates = candidate_targets(slot, demand, motion, old_targets, diversify=True,
                                        origins=diagnostic['candidates'] if diagnostic is not None else None)
-        if diagnostic is not None:
-            diagnostic['generated_by_uav'] = {node:len(points) for node,points in candidates.items()}
+        candidate_seconds = perf_counter()-t
         baseline_assignments = {}
 
         def remember_assignments(step, scenario, snapshot, evaluation):
             baseline_assignments[step, scenario] = tuple(evaluation.assignments[t.task_id] for t in
                 sorted(snapshot.environment.tasks, key=lambda task: task.vehicle_id))
 
-        position_score = evaluator.evaluate(positions, observe=remember_assignments)
+        position_score = evaluate(positions, observe=remember_assignments)
+        t = perf_counter()
         try:
-            evaluator.screening_proxy = PreparedProxy(evaluator, baseline_assignments)
+            with np.errstate(over='raise', divide='raise', invalid='raise'):
+                evaluator.screening_proxy = PreparedProxy(evaluator, baseline_assignments)
         except _BOUND_ERRORS as error:
-            if diagnostic is not None:
-                diagnostic['upper_bound_setup_error'] = str(error)
+            proxy_setup_error = str(error)
+        finally:
+            proxy_setup_seconds = perf_counter()-t
+
         current, score = positions, position_score
         if old_targets == positions:
             old_score = position_score
-        elif old_targets is not None and feasible(old_targets):
-            old_score = evaluator.evaluate(old_targets)
+        elif old_targets is not None and evaluator.trajectory(old_targets)[0]:
+            old_score = evaluate(old_targets)
             if old_score > score:
                 current, score = dict(old_targets), old_score
 
-        initial_targets, initial_score = current, score
-        pruning_enabled = True
-        while len(rounds) < optimizer.rounds:
-            round_log = None
-            if diagnostic is not None:
-                round_log = dict(initial_targets=current, baseline_utility=score, screening=[], exact=[])
-                diagnostic['rounds'].append(round_log)
-            started = perf_counter()
-            screening = screen_adaptive_round(evaluator, current, candidates, round_log)
-            proxy_seconds = perf_counter() - started
-            started = perf_counter()
-            exact = []
-            pruned = partial = 0
-            best_target, best_score = None, score
-            audit = ({_joint_target_key({**current, **row['targets']}): row
-                      for row in round_log['screening'] if row['feasible']} if round_log is not None else {})
+        baseline = current, score
+        while len(settled) < optimizer.rounds:
+            stats = _round_stats(candidates)
+            attempts.append(stats)
+            best_target, best = None, score
             invalid_proof = None
-            for candidate in screening.finalists:
-                bound = candidate.bound if pruning_enabled else None
-                row = audit.get(_joint_target_key(candidate.targets))
-                # 已精评候选直接复用实值，保留核对上界是否矛盾的机会。
-                if bound is not None and not candidate.exact_score_cached and _below(bound.score, best_score):
-                    pruned += 1
-                    if row is not None:
-                        row.update(evaluation='upper_bound_pruned', incumbent_utility=best_score)
+            for candidate in _screen_round(evaluator, current, candidates, stats, certify=proof_error is None):
+                bound = candidate.bound
+                key = _joint_target_key(candidate.targets)
+                cached = key in evaluator.cache
+                if bound is not None and not cached and bound.score < best:
+                    stats['upper_bound_pruned'] += 1
+                    pruned_targets[key] = candidate.targets
                     continue
                 previous_score = 0.
 
@@ -307,95 +318,60 @@ def select_adaptive_targets(optimizer, slot, forecast, old_targets):
                     nonlocal previous_score, invalid_proof
                     if invalid_proof is not None:
                         return
-                    if not math.isfinite(accumulated) or _below(bound.steps[step-1], accumulated-previous_score):
-                        invalid_proof = ('prediction_step_exceeds_upper_bound', candidate.targets, step)
+                    if not math.isfinite(accumulated) or accumulated > previous_score + bound.steps[step-1]:
+                        invalid_proof = 'prediction_step_exceeds_upper_bound', candidate.targets, step
                         return
                     previous_score = accumulated
-                    remaining_upper = accumulated+math.fsum(bound.steps[step:])
-                    if step < len(bound.steps) and _below(remaining_upper, best_score):
-                        raise BelowIncumbent(step, accumulated, remaining_upper)
+                    remaining = bound.remaining_from(step, accumulated)
+                    if step < len(bound.steps) and math.isfinite(remaining) and remaining < best:
+                        raise BelowIncumbent
 
                 try:
-                    if bound is not None and not candidate.exact_score_cached:
-                        value = evaluator.evaluate(candidate.targets, observe_step=verify_prefix)
-                    else:
-                        value = evaluator.evaluate(candidate.targets)
-                except BelowIncumbent as cutoff:
-                    partial += 1
-                    if row is not None:
-                        step, accumulated, remaining_upper = cutoff.args
-                        row.update(evaluation='partial_pruned', exact_prefix_steps=step, exact_prefix_utility=accumulated,
-                                   prefix_and_remaining_upper_bound=remaining_upper, incumbent_utility=best_score)
+                    value = evaluate(candidate.targets, stats,
+                                     observe_step=verify_prefix if bound is not None and not cached else None)
+                except BelowIncumbent:
+                    stats['prefix_pruned'] += 1
+                    pruned_targets[key] = candidate.targets
                     continue
-                if not math.isfinite(value):
-                    raise EvaluationUnavailable(('nonfinite_exact_candidate_utility',))
-                if bound is not None and _below(bound.score, value):
+                stats['exact_reused' if cached else 'exact_evaluations'] += 1
+                if bound is not None and value > bound.score:
                     invalid_proof = invalid_proof or ('candidate_exceeds_upper_bound', candidate.targets, None)
                 if invalid_proof is not None:
-                    # 发现界与精评矛盾后，撤销本次决策中所有基于该证明的剪枝。
-                    # 从相同基准重走协调顺序，已完成的精评可继续复用。
                     break
-                exact.append(ExactCandidate(candidate, value))
-                if row is not None:
-                    row['evaluation'] = 'exact_cached' if candidate.exact_score_cached else 'exact'
-                if value > best_score:
-                    best_target, best_score = candidate.targets, value
+                stats['positive_exact_comparisons'] += value > score
+                if value > best:
+                    best_target, best = candidate.targets, value
+
             if invalid_proof is not None:
-                pruning_enabled = False
-                rounds.clear()
-                current, score = initial_targets, initial_score
-                if diagnostic is not None:
-                    diagnostic['upper_bound_validation_error'] = dict(zip(
-                        ('reason', 'targets', 'step'), invalid_proof, strict=True))
-                    diagnostic['superseded_bound_rounds'] = diagnostic['rounds']
-                    diagnostic['rounds'] = []
+                proof_error = dict(zip(('reason', 'targets', 'step'), invalid_proof, strict=True))
+                for row in (*settled, stats):
+                    row['superseded'] = True
+                settled.clear()
+                # 即使重跑选择了不同的协调路径，先完整精评旧路径上已经剪掉的目标。
+                for key, targets in pruned_targets.items():
+                    if key not in evaluator.cache:
+                        evaluate(targets, stats)
+                        stats['rollback_exact_evaluations'] += 1
+                    restored_pruned_targets += 1
+                pruned_targets.clear()
+                current, score = baseline
                 continue
-            if round_log is not None:
-                details = evaluator.evaluation_details
-                base_detail = details[_joint_target_key(current)]
-                position_detail = details[_joint_target_key(positions)]
-                for item in exact:
-                    trial = item.screened
-                    detail = details[_joint_target_key(trial.targets)]
-                    rank = {'upper_bound_rank': trial.proxy_rank,
-                            'utility_upper_bound': trial.bound.score if trial.bound is not None else None}
-                    original_gain = item.utility-position_score
-                    round_log['exact'].append(dict(targets=trial.targets, **rank,
-                        reused=trial.exact_score_cached, baseline_utility=score, utility=item.utility,
-                        net_gain=item.utility-score, accepted=trial.targets==best_target,
-                        raw_gain=item.utility-score+detail['weighted_movement_cost']-base_detail['weighted_movement_cost'],
-                        relative_to_current_gain=original_gain,
-                        relative_to_current_raw_gain=original_gain+detail['weighted_movement_cost']-position_detail['weighted_movement_cost'],
-                        forecast_completion_delay_delta_s=detail['mean_forecast_completion_delay_s']
-                            -base_detail['mean_forecast_completion_delay_s'],
-                        actual_completion_delay_delta_s=None,
-                        actual_delay_reason='候选尚未执行，既有评价只求解预测任务',
-                        components=detail))
-                round_log.update(baseline_components=base_detail,
-                    exact_evaluated=sum(not item.screened.exact_score_cached for item in exact),
-                    upper_bound_pruned=pruned, partial_pruned=partial,
-                    unresolved=screening.feasible_alternatives-len(exact)-pruned-partial)
-            rounds.append(ExactRound(current, score, screening, proxy_seconds, perf_counter() - started,
-                                     tuple(exact), best_target, pruned, partial))
+
+            stats['candidate_space_exhausted'] = True
+            if best_target is not None:
+                stats['accepted'] = dict(targets=best_target, baseline_utility=score, utility=best, net_gain=best-score)
+            settled.append(stats)
             if best_target is None:
-                break
-            current, score = best_target, best_score
-        if diagnostic is not None:
-            changed = current != (old_targets if old_targets is not None else positions)
-            diagnostic.update(reason='selected_new_target' if changed else
-                'no_positive_gain' if any(item['feasible'] for item in diagnostic['rounds']) else 'no_feasible_candidate',
-                action='selected_new_target' if changed else 'retain_previous_target' if old_targets is not None
-                else 'retain_current_position', search_complete=True)
-            if current == positions:
-                diagnostic.update(action='retain_current_position',
-                    reason='no_positive_gain' if any(item['feasible'] for item in diagnostic['rounds']) else 'no_feasible_candidate')
-        return result(current, 'coordinated_target_selected', score)
-    except EvaluationUnavailable as error:
-        return fallback(str(error))
+                return finish(current, 'coordinated_target_selected', score, 'no_improving_target')
+            current, score = best_target, best
+
+        return finish(current, 'coordinated_target_selected', score, 'coordination_round_limit')
+    except _EVALUATION_ERRORS as error:
+        return fallback(str(error), 'evaluation_unavailable')
 
 
 class AdaptiveGreedyUAVTargetOptimizer:
-    """控制器适配层，实际时隙求解器沿用原入口。"""
+    """正式前瞻使用贪心卸载与 KKT；实际时隙 GA-B 由控制器独立调用。"""
 
     def __init__(self, motion, total_slots, forward_parameters, coordination_rounds):
         self.motion = motion
@@ -403,9 +379,7 @@ class AdaptiveGreedyUAVTargetOptimizer:
         self.forward_parameters = forward_parameters
         self.rounds = coordination_rounds
         self.previous_labels = {}
-        self.last_selection = None
         self.record_diagnostics = False
 
     def select(self, slot, forecast, old_targets):
-        self.last_selection = select_adaptive_targets(self, slot, forecast, old_targets)
-        return self.last_selection.selection
+        return select_adaptive_targets(self, slot, forecast, old_targets)

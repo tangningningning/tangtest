@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 import csv
 import datetime as dt
 import hashlib
 import importlib.util
+import mmap
 import json
 import math
 import os
 import random
+import re
 import shutil
 import statistics
 import subprocess
@@ -40,6 +43,7 @@ OBSERVATION_S = 36000
 TOTAL_S = WARMUP_S + OBSERVATION_S
 STEP_LENGTH_S = 1.0
 RSU_RADIUS_10H_M = 300.0
+SUMO_TOOL_VERSION = "1.27.1"
 TRACE_FIELDS = [
     "time",
     "vehicle_id",
@@ -167,6 +171,38 @@ def import_source_generator(source_generator):
     return module
 
 
+def inspect_source_generator(path):
+    """仅解析外部源码的语法和冻结常量。"""
+    source = path.read_bytes()
+    tree = ast.parse(source, filename=str(path))
+    names = ("DIAGNOSTIC_RATE_TOTAL", "DIAGNOSTIC_SUMO_SEED")
+    values = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign):
+            for target in statement.targets:
+                if isinstance(target, ast.Name) and target.id in names:
+                    if target.id in values or not isinstance(statement.value, ast.Constant):
+                        raise InputUnverifiable(f"Cannot statically confirm {target.id} in {path}")
+                    values[target.id] = statement.value.value
+    if (set(values) != set(names) or type(values[names[0]]) not in (float, int)
+            or type(values[names[1]]) is not int):
+        raise InputUnverifiable(f"Missing or nonliteral A1 generator constants in {path}")
+    return values[names[0]], values[names[1]], hashlib.sha256(source).hexdigest()
+
+
+def inspect_od_summary(path):
+    pairs = {}
+    count = 0
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            count += 1
+            pairs[row["entry_edge"], row["exit_edge"]] = {
+                "route_length_m": float(row["route_length_m"]),
+                "freeflow_time_s": float(row["freeflow_route_time_s"]),
+            }
+    return pairs, len(pairs), count
+
+
 def required_inputs(stable_dir):
     stable = stable_dir.resolve()
     inputs = {
@@ -187,8 +223,8 @@ def required_inputs(stable_dir):
         raise RuntimeError("A1 inputs must come from the approved scenario and A1_stable bundle.")
     missing = [path for path in inputs.values() if not path.is_file()]
     if missing:
-        raise RuntimeError("Required A1 input is missing. Supply the original A1_stable bundle with "
-                           "--a1-stable-dir. Missing paths:\n- " + "\n- ".join(map(str, missing)))
+        raise FileNotFoundError("Required A1 input is missing. Supply the original A1_stable bundle with "
+                                 "--a1-stable-dir. Missing paths:\n- " + "\n- ".join(map(str, missing)))
     return inputs
 
 
@@ -205,11 +241,50 @@ def verify_source_network(cfg, input_paths):
     return expected
 
 
-def load_context(stable_dir=STABLE):
+class InputUnverifiable(RuntimeError):
+    """无法静态确认的输入不能记为通过。"""
+
+
+def inspect_sumo_tools():
+    """只读取安装文件与内嵌版本横幅，不执行 SUMO 或 duarouter。"""
+    home_value = os.environ.get("SUMO_HOME")
+    if not home_value:
+        raise FileNotFoundError("SUMO_HOME is not set")
+    home = Path(home_value).resolve()
+    tools = home / "tools"
+    suffix = ".exe" if os.name == "nt" else ""
+    binaries = tuple(home / "bin" / f"{name}{suffix}" for name in ("sumo", "duarouter"))
+    required = (*binaries, *(tools / package / "__init__.py" for package in ("sumolib", "traci")))
+    missing = [path for path in required if not path.is_file()]
+    if missing:
+        raise FileNotFoundError("Missing SUMO installation files: " + ", ".join(map(str, missing)))
+    if any("cankao" in {part.casefold() for part in path.resolve().parts} for path in required):
+        raise RuntimeError("SUMO tools cannot be loaded from the project reference directory")
+    versions = []
+    for name, path in zip(("sumo", "duarouter"), binaries, strict=True):
+        marker = re.compile(rb"Eclipse SUMO " + name.encode("ascii") + rb" ([^\x00\r\n]{1,80})\x00")
+        with path.open("rb") as stream:
+            if path.stat().st_size == 0:
+                raise InputUnverifiable(f"Empty SUMO executable: {path}")
+            with mmap.mmap(stream.fileno(), length=0, access=mmap.ACCESS_READ) as data:
+                labels = {match.group(1) for match in marker.finditer(data)}
+        if len(labels) != 1:
+            raise InputUnverifiable(f"Cannot confirm a unique embedded version for {path}")
+        version = next(iter(labels)).decode("ascii", errors="replace")
+        versions.append(f"Eclipse SUMO {name} {version}")
+
+    return tuple(versions)
+
+
+def load_context(stable_dir=STABLE, *, check_only=False):
     input_paths = required_inputs(stable_dir)
-    base = import_source_generator(input_paths["source_generator"])
     cfg = read_json(input_paths["a1_traffic_config"])
     netpath = verify_source_network(cfg, input_paths)
+    if check_only:
+        generator_rate, generator_seed, generator_hash = inspect_source_generator(input_paths["source_generator"])
+    else:
+        base = import_source_generator(input_paths["source_generator"])
+        generator_rate, generator_seed = base.DIAGNOSTIC_RATE_TOTAL, base.DIAGNOSTIC_SUMO_SEED
     network_cfg = read_json(SCENARIO_CONFIG / "network_config.json")
     rsu_cfg = read_json(SCENARIO_CONFIG / "rsu_config.json")
     uav_cfg = read_json(SCENARIO_CONFIG / "uav_config.json")
@@ -244,13 +319,13 @@ def load_context(stable_dir=STABLE):
         )
     rate = float(matching[0]["total_arrival_rate_veh_per_s"])
     per_entry_rate = rate / 12.0
-    if not math.isclose(rate, base.DIAGNOSTIC_RATE_TOTAL, rel_tol=0, abs_tol=1e-12):
+    if not math.isclose(rate, generator_rate, rel_tol=0, abs_tol=1e-12):
         raise RuntimeError("Recorded candidate rate conflicts with the existing trajectory generator constant.")
 
     if diag_cfg.get("python_master_seed") != master_seed:
         raise RuntimeError("A1 master_seed does not match the existing full-trace diagnostic.")
     sumo_seed = int(diag_cfg.get("sumo_seed", -1))
-    if sumo_seed != int(base.DIAGNOSTIC_SUMO_SEED):
+    if sumo_seed != int(generator_seed):
         raise RuntimeError("The existing SUMO seed does not match the frozen A1 diagnostic seed.")
     if not math.isclose(
         float(diag_cfg.get("total_arrival_rate_veh_per_s", -1)),
@@ -276,17 +351,25 @@ def load_context(stable_dir=STABLE):
             raise RuntimeError(f"Reverse directed exit edge is missing for inlet {entry}")
         exits.append(exit_edge)
 
-    od_detail, od_count = base.read_verified_od_summary(input_paths["od_summary"])
+    if check_only:
+        od_detail, od_count, od_rows = inspect_od_summary(input_paths["od_summary"])
+    else:
+        od_detail, od_count = base.read_verified_od_summary(input_paths["od_summary"])
+        with input_paths["od_summary"].open(encoding="utf-8-sig", newline="") as stream:
+            od_rows = sum(1 for _ in csv.DictReader(stream))
     expected_od = {
         (entry, exit_edge)
         for i, entry in enumerate(entries)
         for j, exit_edge in enumerate(exits)
         if i != j
     }
-    if od_count != 132 or set(od_detail) != expected_od:
-        raise RuntimeError("Existing verified OD summary is not the expected 132-pair set.")
+    if od_rows != 132 or od_count != 132 or set(od_detail) != expected_od:
+        raise RuntimeError("Existing verified OD summary is not the expected 132 unique pairs.")
+    if any(not math.isfinite(value) or value <= 0 for row in od_detail.values() for value in row.values()):
+        raise RuntimeError("Verified OD distance and free-flow time must be finite and positive.")
 
-    old_time = ET.parse(input_paths["a1_sumocfg"]).getroot().find("./time")
+    sumo_config = ET.parse(input_paths["a1_sumocfg"]).getroot()
+    old_time = sumo_config.find("./time")
     old_step = old_time.find("step-length") if old_time is not None else None
     if old_step is None or float(old_step.get("value")) != STEP_LENGTH_S:
         raise RuntimeError("Existing A1.sumocfg does not use the required 1-second step.")
@@ -296,9 +379,15 @@ def load_context(stable_dir=STABLE):
     if int(uav_cfg.get("count", -1)) != 3:
         raise RuntimeError("The existing three-UAV configuration is missing or changed.")
 
-    sumolib, traci, sumo, duarouter, sumo_version, duarouter_version = base.load_tools()
-    expected_sumo_version = "Eclipse SUMO sumo 1.27.1"
-    expected_duarouter_version = "Eclipse SUMO duarouter 1.27.1"
+    if check_only:
+        net_file = sumo_config.find("./input/net-file")
+        verify_source_network({"network_file": net_file.get("value") if net_file is not None else None},
+                              {**input_paths, "a1_traffic_config": input_paths["a1_sumocfg"]})
+        sumo_version, duarouter_version = inspect_sumo_tools()
+    else:
+        sumolib, traci, sumo, duarouter, sumo_version, duarouter_version = base.load_tools()
+    expected_sumo_version = f"Eclipse SUMO sumo {SUMO_TOOL_VERSION}"
+    expected_duarouter_version = f"Eclipse SUMO duarouter {SUMO_TOOL_VERSION}"
     if sumo_version != expected_sumo_version or duarouter_version != expected_duarouter_version:
         raise RuntimeError(
             f"SUMO tool version conflict: sumo={sumo_version}, duarouter={duarouter_version}"
@@ -321,8 +410,33 @@ def load_context(stable_dir=STABLE):
     normalized = {str(Path(key).resolve()).lower(): value for key, value in protected.items()}
     for name, path in input_paths.items():
         normalized_path = str(path.resolve()).lower()
-        if normalized_path in normalized and sha256_file(path) != normalized[normalized_path]:
+        if normalized_path in normalized and current_hashes[name] != normalized[normalized_path]:
             raise RuntimeError(f"Frozen A1 input changed since the previous diagnostic: {path}")
+
+    if check_only:
+        if current_hashes["source_generator"] != generator_hash:
+            raise InputUnverifiable("A1 generator bytes changed during inspection")
+        # 使用冻结运行元数据中的命名摘要，外部 bundle 移动后仍可校验。
+        archive_path = OUT / "run_metadata.json"
+        archive = read_json(archive_path) if archive_path.is_file() else {}
+        frozen_hashes = archive.get("source_hashes_after_run") or {}
+        hash_status = {}
+        for name, digest in current_hashes.items():
+            expected = frozen_hashes.get(name)
+            if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+                hash_status[name] = "missing_frozen_digest"
+            else:
+                hash_status[name] = "matched" if digest == expected else "mismatch"
+        status = ("inconsistent" if "mismatch" in hash_status.values() else
+                  "unverifiable" if "missing_frozen_digest" in hash_status.values() else "passed")
+        return {"status": status, "version_evidence": "embedded_executable_banner", "od_pairs": od_count,
+                "step_length_s": STEP_LENGTH_S, "sumo_version": sumo_version,
+                "duarouter_version": duarouter_version, "input_sha256": current_hashes,
+                "input_sha256_status": hash_status,
+                "source_generator": {"syntax": "parsed", "executed": False,
+                                     "sha256_status": hash_status["source_generator"],
+                                     "expected_sha256": frozen_hashes.get("source_generator"),
+                                     "evidence": str(archive_path)}}
 
     net = sumolib.net.readNet(str(netpath), withInternal=True)
     external_edges = list(net.getEdges(withInternal=False))
@@ -2108,11 +2222,16 @@ def main():
     args = parser.parse_args()
     if args.check_inputs:
         try:
-            inputs = required_inputs(args.a1_stable_dir)
-            verify_source_network(read_json(inputs["a1_traffic_config"]), inputs)
-        except (OSError, ValueError, RuntimeError) as error:
-            parser.exit(1, f"{error}\n")
-        print("\n".join(f"{name}: {path}" for name, path in inputs.items()))
+            checked = load_context(args.a1_stable_dir, check_only=True)
+        except FileNotFoundError as error:
+            parser.exit(1, f"missing: {error}\n")
+        except (InputUnverifiable, OSError) as error:
+            parser.exit(1, f"unverifiable: {error}\n")
+        except (ValueError, TypeError, KeyError, AttributeError, SyntaxError, RuntimeError, ET.ParseError) as error:
+            parser.exit(1, f"inconsistent: {error}\n")
+        print(json.dumps(checked, ensure_ascii=False, indent=2))
+        if checked["status"] != "passed":
+            sys.exit(1)
     elif args.prepare_only:
         prepare(args.a1_stable_dir)
     else:

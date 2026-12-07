@@ -1,5 +1,5 @@
 """模型2式(110)—(127)：共同场景下的联合UAV目标评价与搜索。"""
-from dataclasses import dataclass,replace
+from dataclasses import dataclass,field,replace
 from types import MappingProxyType
 import hashlib
 import math
@@ -9,7 +9,7 @@ from simulation.task_generation import TaskGenerator,TASK_TYPES,ZIPF_PROBABILITI
 from simulation.simulation_environment import VehicleState,calculate_vehicle_reachability
 from core.parameter_initialization import TaskReferenceProvider
 from optimization.offloading_ga import (solve_task_offloading_ga, normalized_fitness_for_system,
-                          GARandomness, ga_snapshot_identity,
+                          GARandomness, SolverWork, ga_snapshot_identity,
                           validate_ga_identity_context,
                           EvaluationUnavailable as OffloadingEvaluationUnavailable)
 from optimization.cpu_kkt import ReferenceTimePolicy
@@ -156,7 +156,8 @@ class ForwardEvaluator:
     def __init__(self,slot,demand,motion,total_slots,parameters,previous_labels,old_targets):
         self.slot,self.demand,self.motion,self.total_slots=slot,demand,motion,total_slots
         self.parameters,self.previous_labels,self.old_targets=parameters,dict(previous_labels or {}),old_targets
-        self.cache={};self.ga_calls=0;self.tasks={}
+        self.cache={};self.tasks={}
+        self.work = SolverWork()
         self.ga_seconds=0.
 
     def prepare(self):
@@ -284,7 +285,7 @@ class ForwardEvaluator:
                     result=solve_task_offloading_ga(snapshot)
                 finally:
                     self.ga_seconds+=perf_counter()-started
-                self.ga_calls+=1
+                self.work.add(result.work)
                 try:
                     normalized_delay = normalized_fitness_for_system(result)
                 except OffloadingEvaluationUnavailable as error:
@@ -308,6 +309,11 @@ class TargetSelection:
     ga_calls: int
     evaluated_joint_targets: int
     ga_seconds: float = 0.
+    evaluation_method: str = 'ga_b_kkt'
+    prediction_window: tuple[int, int] | None = None
+    search_summary: dict | None = None
+    diagnostic: dict | None = None
+    solver_work: SolverWork = field(default_factory=SolverWork)
 
 
 class UAVTargetOptimizer:
@@ -349,8 +355,12 @@ class UAVTargetOptimizer:
                         if trial_score>best_score:best_target,best_score=trial,trial_score
                 if best_target is None:break
                 current,score=best_target,best_score
-            return TargetSelection(current,'coordinated_target_selected',score,evaluator.ga_calls,len(evaluator.cache),
-                                   evaluator.ga_seconds)
+            return TargetSelection(current,'coordinated_target_selected',score,evaluator.work.ga_solver_entry_calls,
+                                   len(evaluator.cache), evaluator.ga_seconds,
+                                   prediction_window=(slot.slot+1, slot.slot+demand.horizon), solver_work=evaluator.work)
         except EvaluationUnavailable as error:
             # 链路奇异或就绪状态变化不能转成惩罚适应度。
-            return TargetSelection(dict(old_targets) if old_targets is not None and feasible(old_targets) else dict(positions),str(error),None,evaluator.ga_calls,len(evaluator.cache),evaluator.ga_seconds)
+            return TargetSelection(dict(old_targets) if old_targets is not None and feasible(old_targets) else dict(positions),
+                                   str(error),None,evaluator.work.ga_solver_entry_calls,len(evaluator.cache),
+                                   evaluator.ga_seconds, prediction_window=(slot.slot+1, slot.slot+demand.horizon),
+                                   solver_work=evaluator.work)

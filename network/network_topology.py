@@ -239,8 +239,11 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
                     else:
                         initial[identifier] = {f: int(f in services) for f in TASK_TYPES}
             if kind == 'rsu':
-                radius = number(communication.get('coverage_radius_m'), label+'.communication.coverage_radius_m')
-                if radius is not None:
+                field = label+'.communication.coverage_radius_m'
+                radius = communication.get('coverage_radius_m')
+                if (type(radius) not in (int, float) or radius != 300.0):
+                    fail(field, f'formal RSU coverage must be a finite 300 m, got {radius!r}')
+                else:
                     rsus.append(RSUState(identifier, identifier.partition(':')[2], xy, float(radius), capacity, compute))
             else:
                 height = number(position.get('z_m'), label+'.position.z_m')

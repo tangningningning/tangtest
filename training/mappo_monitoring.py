@@ -24,9 +24,7 @@ def slot_monitoring(slot, evaluation, lookahead, bandwidth_by_node):
             cloud_upload += link.rate_bps
         else:
             edge_bandwidth[link.node_id] += link.bandwidth_hz
-    diagnostic = (lookahead or {}).get('diagnostic') or {}
-    exact = [trial for row in diagnostic.get('rounds', ())
-             for trial in row['exact']]
+    search = (lookahead or {}).get('search_summary') or {}
     return {
         'completed_tasks': len(evaluation.task_delays),
         'resource_utilization': {
@@ -36,8 +34,8 @@ def slot_monitoring(slot, evaluation, lookahead, bandwidth_by_node):
             'edge_bandwidth_by_node': {node: edge_bandwidth[node]/capacity for node, capacity in bandwidth_by_node.items()},
             'cloud_upload': cloud_upload/cloud.shared_upload_capacity_bit_per_s,
         },
-        'uav_exact_comparisons': len(exact),
-        'uav_positive_exact_comparisons': sum(trial['net_gain'] > 0. for trial in exact),
+        'uav_exact_comparisons': search.get('exact_comparisons', 0),
+        'uav_positive_exact_comparisons': search.get('positive_exact_comparisons', 0),
     }
 
 

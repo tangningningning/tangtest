@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 import math
+from collections import OrderedDict
 
 import numpy as np
 
@@ -21,10 +22,28 @@ class UtilityBound:
     expected_hit: float
     delay_lower_bound: float
     movement_cost: float
+    bound_certified: bool = False
 
     @property
     def score(self):
         return math.fsum(self.steps)
+
+
+@dataclass(frozen=True)
+class CertifiedUtilityBound:
+    """与正式精评使用相同运算顺序，省略非负时延扣分。"""
+
+    steps: tuple
+    bound_certified = True
+
+    def remaining_from(self, completed_steps=0, score=0.):
+        for upper in self.steps[completed_steps:]:
+            score += upper
+        return score
+
+    @property
+    def score(self):
+        return self.remaining_from()
 
 
 class _ProxyStep:
@@ -120,9 +139,13 @@ class _ProxyStep:
             observations = self.model.urban_measurements(node,
                 [self.vehicles_at_step[i].position_xy_m for i in covered_ids], self.gain_cache)
             gains = {i: row[0] for i, row in zip(covered_ids, observations)}
+            if any(not math.isfinite(gain) or gain <= 0 for gain in gains.values()):
+                raise EvaluationUnavailable(('proxy_invalid_channel_gain',))
         admitted = covered.copy()
         if self.model.quality_gate:
             for i, gain in gains.items():
+                if not math.isfinite(self.model.full_band_snr(self.vehicles[i], node.node_id, gain)):
+                    raise EvaluationUnavailable(('proxy_nonfinite_full_band_snr',))
                 admitted[i] = self.model.qualifies(self.vehicles[i], node.node_id, gain)
         legal = admitted & services[self.services]
         cost = np.full(self.bits.shape, np.inf)
@@ -146,7 +169,10 @@ class _ProxyStep:
         return cost, np.where(admitted, service_mask, 0), snr, bandwidth
 
     def _rate(self, snr, bandwidth, counts):
-        eta = np.log1p(snr*counts) / math.log(2.)
+        allocated_snr = snr*counts
+        if not np.all(np.isfinite(allocated_snr) & (allocated_snr > 0)):
+            raise EvaluationUnavailable(('proxy_invalid_allocated_snr',))
+        eta = np.log1p(allocated_snr) / math.log(2.)
         cap = self.model.parameters.max_spectral_efficiency_bps_hz
         return bandwidth/counts*(np.minimum(eta, cap) if cap is not None else eta)
 
@@ -238,22 +264,29 @@ class PreparedProxy:
                             [baseline_assignments[step, scenario]
                              for scenario in range(evaluator.parameters.scenario_count)])
                            for step in range(1, evaluator.demand.horizon+1))
-        self.bounds = {}
+        self.bounds = OrderedDict()
+        self.bound_cache_hits = 0
 
     def bound(self, key, path, velocities):
-        if key not in self.bounds:
-            e = self.evaluator
-            weights = e.parameters.utility_weights
-            hits, delays, costs, steps = [], [], [], []
-            for step, inputs in enumerate(self.steps, 1):
-                hit, delay = inputs.bound(e.slot.uavs, path[step])
-                cost = movement_cost(velocities[step-1], e.motion)
-                hits.append(hit)
-                delays.append(delay)
-                costs.append(cost)
-                steps.append(weights.alpha_hit*hit - weights.alpha_delay*delay - weights.beta_movement*cost)
-            if not all(math.isfinite(score) for score in steps):
-                raise EvaluationUnavailable(('nonfinite_screening_bound',))
-            self.bounds[key] = UtilityBound(tuple(steps), math.fsum(hits)/len(hits),
-                                            math.fsum(delays)/len(delays), math.fsum(costs))
+        if key in self.bounds:
+            self.bounds.move_to_end(key)
+            self.bound_cache_hits += 1
+            return self.bounds[key]
+        e = self.evaluator
+        weights = e.parameters.utility_weights
+        hits, delays, costs, steps = [], [], [], []
+        for step, inputs in enumerate(self.steps, 1):
+            hit, delay = inputs.bound(e.slot.uavs, path[step])
+            cost = movement_cost(velocities[step-1], e.motion)
+            hits.append(hit)
+            delays.append(delay)
+            costs.append(cost)
+            steps.append(weights.alpha_hit*hit - weights.alpha_delay*delay - weights.beta_movement*cost)
+        if not all(math.isfinite(score) for score in steps):
+            raise EvaluationUnavailable(('nonfinite_screening_bound',))
+        self.bounds[key] = UtilityBound(tuple(steps), math.fsum(hits)/len(hits),
+                                        math.fsum(delays)/len(delays), math.fsum(costs))
+        # 限制分数缓存的内存，淘汰只会触发等价重算。
+        if len(self.bounds) > 512:
+            self.bounds.popitem(last=False)
         return self.bounds[key]

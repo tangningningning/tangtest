@@ -9,6 +9,7 @@ from optimization.offloading_ga import (
 )
 from optimization.solve_snapshot import build_solve_snapshot, prepare_lookahead_geometry, prepare_lookahead_tasks
 from uav.uav_mobility_controller import MotionUnavailable, joint_trajectory, movement_cost
+from uav.uav_screening_proxy import CertifiedUtilityBound
 from uav.uav_target_optimizer import EvaluationUnavailable, ForwardEvaluator, stream_seed
 
 
@@ -18,6 +19,9 @@ class GreedyWork:
     incremental_costs: int = 0
     initial_node_costs: int = 0
     edge_link_reprices: int = 0
+    edge_link_recomputations: int = 0
+    edge_rate_cache_hits: int = 0
+    exact_target_cache_hits: int = 0
     complete_kkt_evaluations: int = 0
     warm_selected: int = 0
 
@@ -52,9 +56,13 @@ def _complete_assignment(evaluator, seed, ordered_tasks, roots, work):
             groups[node].members.append(evaluator.tasks[task_id])
 
     def node_cost(node, members, root_sum):
+        rates_before = len(evaluator.edge_rate_cache)
         links = evaluator.communication.evaluate_edge_node(evaluator.slot, node, members, evaluator.gains,
                                                             edge_rate_cache=evaluator.edge_rate_cache)
+        new_rates = len(evaluator.edge_rate_cache) - rates_before
         work.edge_link_reprices += len(members)
+        work.edge_link_recomputations += new_rates
+        work.edge_rate_cache_hits += len(members) - new_rates
         upload = math.fsum(links[task.vehicle_id].upload_delay_s / evaluator.references[task.task_id]
                            for task in members)
         return upload + root_sum**2 / evaluator.edge_frequency[node]
@@ -84,11 +92,13 @@ def _complete_assignment(evaluator, seed, ordered_tasks, roots, work):
     return assignments
 
 
-def solve_greedy_snapshot(snapshot, work, *, task_terms=None):
+def solve_greedy_snapshot(snapshot, work, *, task_terms=None, solver_work=None):
     """固定唯一资格节点，再比较冷启动贪心与合法历史标签补全方案。"""
     if snapshot.mode != 'lookahead' or snapshot.reference_policy.raw:
         raise OffloadingUnavailable(('greedy_requires_normalized_lookahead_snapshot',))
     evaluator = FitnessEvaluator(snapshot)
+    if solver_work is not None:
+        evaluator.work = solver_work
     evaluator.prepare()
     # 节点原有成员和拟加入任务共用同一快照的链路及人数速率。
     evaluator.edge_rate_cache = {}
@@ -111,6 +121,7 @@ def solve_greedy_snapshot(snapshot, work, *, task_terms=None):
 
     cold = _complete_assignment(evaluator, fixed, ordered, roots, work)
     best = evaluator.evaluate(cold)
+    work.complete_kkt_evaluations += 1
     warm = dict(fixed)
     for task_id in ordered:
         vehicle = evaluator.tasks[task_id].vehicle_id
@@ -121,10 +132,10 @@ def solve_greedy_snapshot(snapshot, work, *, task_terms=None):
         warm = _complete_assignment(evaluator, warm, ordered, roots, work)
         if warm != cold:
             alternative = evaluator.evaluate(warm)
+            work.complete_kkt_evaluations += 1
             if alternative.objective_value < best.objective_value:
                 best = alternative
                 work.warm_selected += 1
-    work.complete_kkt_evaluations += evaluator.full_evaluations
     return best
 
 
@@ -142,6 +153,7 @@ class GreedyForwardEvaluator(ForwardEvaluator):
         self.prepared_tasks = {}
         self.predictive_step_inputs = {}
         self.task_terms = {}
+        self.expected_hit_cache = {}
         self.screening_proxy = None
         self.evaluation_details = None
 
@@ -205,13 +217,48 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                 'previous_velocities_m_per_s': velocities[step - 1], 'targets_xy_m': targets,
             })
         try:
-            return snapshot, solve_greedy_snapshot(snapshot, self.greedy_work, task_terms=self.task_terms)
+            return snapshot, solve_greedy_snapshot(snapshot, self.greedy_work, task_terms=self.task_terms,
+                                                   solver_work=self.work)
         except OffloadingUnavailable as error:
             raise EvaluationUnavailable(error.issues) from error
+
+    def _nondelay_terms(self, geometry, step, interval, prepared=None):
+        p = self.parameters
+        key = step, tuple((u.node_id, u.position_xy_m) for u in geometry.uavs)
+        if key not in self.expected_hit_cache:
+            if p.communication_model.quality_gate:
+                if prepared is None:
+                    prepared = prepare_lookahead_geometry(geometry, p.communication_model,
+                        geometry_cache=self.geometry_cache, gain_cache=self.gain_cache)
+                potential = p.communication_model.potential_solo_rates(geometry, gains=prepared.channel_gains)
+            else:
+                potential = None
+            expected, _ = hit_rates(replace(geometry, tasks=self.tasks[(0, step)]),
+                                    communication=p.communication_model, potential_rates=potential)
+            self.expected_hit_cache[key] = expected
+        expected = self.expected_hit_cache[key]
+        cost = movement_cost(interval, self.motion)
+        return expected, cost, p.utility_weights.alpha_hit * expected, p.utility_weights.beta_movement * cost
+
+    def certified_bound(self, path, velocities):
+        # 精评逐步执行 (hit - 非负 delay) - move。相同 hit、move 下省略 delay，
+        # 每一步的浮点减法和同顺序累加均单调，无需为代理的速率与对偶舍入加经验裕量。
+        weights = self.parameters.utility_weights
+        if not math.isfinite(weights.alpha_delay) or weights.alpha_delay < 0:
+            raise EvaluationUnavailable(('uncertified_delay_weight',))
+        steps = []
+        for step in range(1, self.demand.horizon + 1):
+            _, _, hit, move = self._nondelay_terms(self.state(path, step, ()), step, velocities[step - 1])
+            steps.append(hit - move)
+        bound = CertifiedUtilityBound(tuple(steps))
+        if not all(math.isfinite(value) for value in (*bound.steps, bound.score)):
+            raise EvaluationUnavailable(('nonfinite_certified_bound',))
+        return bound
 
     def evaluate(self, targets, *, observe=None, observe_step=None):
         key = tuple((node, tuple(targets[node])) for node in sorted(targets))
         if key in self.cache and observe is None and observe_step is None:
+            self.greedy_work.exact_target_cache_hits += 1
             return self.cache[key]
         feasible, reason, path, velocities = self.trajectory(targets)
         if not feasible:
@@ -238,15 +285,11 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                 warm[scenario] = {t.vehicle_id: result.assignments[t.task_id] for t in tasks}
                 if observe is not None:
                     observe(step, scenario, snapshot, result)
-            potential = (p.communication_model.potential_solo_rates(geometry, gains=prepared.channel_gains)
-                         if p.communication_model.quality_gate else None)
-            expected, _ = hit_rates(replace(geometry, tasks=self.tasks[(0, step)]),
-                                    communication=p.communication_model, potential_rates=potential)
-            weights = p.utility_weights
-            hit_term = weights.alpha_hit * expected
-            delay_term = weights.alpha_delay * sum(delays) / p.scenario_count
-            interval_cost = movement_cost(velocities[step - 1], self.motion)
-            move_term = weights.beta_movement * interval_cost
+            expected, interval_cost, hit_term, move_term = self._nondelay_terms(
+                geometry, step, velocities[step - 1], prepared)
+            delay_term = p.utility_weights.alpha_delay * sum(delays) / p.scenario_count
+            if not math.isfinite(delay_term) or delay_term < 0:
+                raise EvaluationUnavailable(('invalid_normalized_delay_cost',))
             score += (hit_term - delay_term - move_term)
             if observe_step is not None:
                 observe_step(step, score)

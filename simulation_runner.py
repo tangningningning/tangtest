@@ -1,5 +1,5 @@
 """模型2三时间尺度系统入口；默认只验证配置，不自动运行或训练。"""
-from dataclasses import dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -314,7 +314,7 @@ class SlotTrace:
                     'unassociated_task_ids': [event.task_id for event in popularity.unassociated_requests],
                     'unresolved_request_count': sum(popularity.unresolved_counts.values()),
                     'unresolved_task_ids': [event.task_id for event in popularity.unresolved_requests],
-                    'uav_rsu_demand': snapshot.uav_rsu_demand})
+                    'uav_future_rsu_weights_used': False})
         if phase == 'input_ready':
             snapshot = payload['snapshot']
             self.log.capture_snapshot(self.episode_id, snapshot)
@@ -357,6 +357,7 @@ class SlotTrace:
             'cache_event': cache['triggered'], 'cache_changed_nodes': changed,
             **({'cache_signal': cache['signal']} if cache.get('signal') is not None else {}),
             'uav_event': motion.triggered, 'uav_control_status': motion.status,
+            'actual_task_offloading_method': 'ga_b_kkt',
             'uav_lookahead': ({k:v for k,v in motion.lookahead.items() if k != 'diagnostic'}
                               if motion.lookahead else None),
             'uav_current_positions': motion.current_positions, 'uav_targets': motion.targets,
@@ -373,6 +374,8 @@ class SlotTrace:
             'ga_status': result.status, 'ga_stop_reason': result.stop_reason,
             'ga_iterations': result.iterations, 'ga_full_evaluations': result.full_evaluations,
             'ga_delta_evaluations': result.delta_evaluations, 'ga_missing_parameters': result.missing_parameters,
+            'actual_solver_work': asdict(result.work),
+            'lookahead_solver_work': motion.lookahead['solver_work'] if motion.lookahead else None,
             'ga_objective_scale': result.objective_scale,
             'ga_best_objective_value': result.best_objective_value,
             'ga_best_mean_completion_delay_s': result.best_mean_completion_delay_s,
@@ -413,6 +416,9 @@ class SlotTrace:
                 previous_interval_movement_cost=motion.previous_interval_cost,
                 target_equals_current={node:motion.targets[node]==position
                                        for node,position in motion.current_positions.items()},
+                **{name: motion.lookahead[name] for name in (
+                    'actual_task_offloading_method', 'evaluation_method', 'evaluation_is_approximate',
+                    'used_full_ga_b', 'solver_work', 'prediction_task_window', 'search_summary')},
                 **motion.lookahead['diagnostic']))
         return row
 
@@ -461,6 +467,9 @@ def run_complete_episode(components, log, episode_id):
             'seconds_by_stage': {name: math.fsum(r['seconds_by_stage'][name] for r in rows)
                                  for name in rows[0]['seconds_by_stage']},
             'lookahead_ga_calls': sum(r['lookahead_ga_calls'] for r in rows),
+            **{scope: {name: sum((r[scope] or {}).get(name, 0) for r in rows)
+                       for name in rows[0]['actual_solver_work']}
+               for scope in ('actual_solver_work', 'lookahead_solver_work')},
             'declared_slots': env.num_slots, 'cumulative_utility': total,
             'mean_expected_hit_rate': math.fsum(r['expected_hit_rate'] for r in rows)/len(rows),
             'mean_actual_hit_rate': math.fsum(r['actual_hit_rate'] for r in rows)/len(rows),

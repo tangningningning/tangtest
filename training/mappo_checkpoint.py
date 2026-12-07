@@ -1,5 +1,6 @@
 """MAPPO 完整批次边界的保存和恢复。"""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
 import math
@@ -71,6 +72,28 @@ def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=
             pending.unlink(missing_ok=True)
 
 
+def _identity_differences(saved, current):
+    if not isinstance(saved, Mapping):
+        return 'missing or invalid checkpoint identity'
+    mismatches = []
+    for field in ('code', 'inputs'):
+        before, after = saved.get(field), current[field]
+        if not isinstance(before, Mapping):
+            mismatches.append(f'{field}: missing or invalid mapping')
+            continue
+        for name in sorted(before.keys() | after.keys()):
+            label = name if field == 'code' else f'inputs/{name}'
+            if name not in before:
+                mismatches.append(f'{label} (missing in checkpoint)')
+            elif name not in after:
+                mismatches.append(f'{label} (absent from current run)')
+            elif before[name] != after[name]:
+                mismatches.append(f'{label} (SHA256 differs)')
+    mismatches.extend(key for key in sorted(saved.keys() | current.keys())
+                      if key not in ('code', 'inputs') and saved.get(key) != current.get(key))
+    return ', '.join(mismatches) or 'identity keys differ'
+
+
 def _verify_diagnostic_migration(path, payload, identity, compatibility):
     """一次性核对列明的旧检查点与诊断改动，未列字段逐项保持严格一致。"""
     original = payload['identity']
@@ -95,19 +118,22 @@ def _verify_diagnostic_migration(path, payload, identity, compatibility):
                 or not entry['reason']):
             raise ValueError(f'迁移代码未通过逐文件绑定 {key}')
         code[key] = entry['after']
-    if dict(original, code=code, runtime=runtime) != identity:
-        raise ValueError('迁移范围外的代码、冻结清单、输入或运行身份发生变化')
+    migrated_identity = dict(original, code=code, runtime=runtime)
+    if migrated_identity != identity:
+        raise ValueError('迁移范围外的训练身份不匹配: ' + _identity_differences(migrated_identity, identity))
 
 
 def restore_training_checkpoint(path, identity, trainer, *, compatibility=None):
     """严格核对冻结输入与边界账目，然后还原网络、优化器及随机状态。"""
     payload = torch.load(path, map_location='cpu', weights_only=True)
     if payload.get('kind') != 'model2_mappo_training_boundary':
-        raise ValueError('Training checkpoint differs from the current code, configuration, frozen jobs or runtime')
+        raise ValueError('Unsupported training checkpoint kind')
     if compatibility is not None and payload.get('schema_version') in (1,2):
         _verify_diagnostic_migration(path, payload, identity, compatibility)
-    elif (payload.get('schema_version') != 2 or payload.get('identity') != identity):
-        raise ValueError('Training checkpoint differs from the current code, configuration, frozen jobs or runtime')
+    elif payload.get('schema_version') != 2:
+        raise ValueError('Unsupported training checkpoint schema version')
+    elif payload.get('identity') != identity:
+        raise ValueError('Training checkpoint identity mismatch: ' + _identity_differences(payload.get('identity'), identity))
     progress = TrainingProgress(**payload['progress'])
     size, count = identity['batch_size'], len(identity['jobs'])
     interval = identity['schedule']['evaluation_interval_episodes']
