@@ -7,6 +7,7 @@ import math
 import platform
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -153,9 +154,10 @@ def generate_archive(root, config_path):
     experiment = docs['experiment']
     settings = experiment['task_arrivals']
     source_path = resolved_path(root, docs['system']['data']['split_manifest_path'])
-    source = read_json(source_path)
+    source_bytes = source_path.read_bytes()
+    source = json.loads(source_bytes)
     target, split, episode = archive_spec(root, settings, source)
-    if target.exists():
+    if target.exists() or target.is_symlink():
         raise FileExistsError(target)
     if source['dataset_id'] != docs['system']['data']['dataset_id']:
         raise ValueError('A1 source dataset identity mismatch')
@@ -166,7 +168,9 @@ def generate_archive(root, config_path):
         'metadata': traffic / 'run_metadata.json',
     }
     expected_source_hashes = dict(source['source_files_sha256'], metadata=source['source_metadata_sha256'])
-    if any(file_hash(path) != expected_source_hashes[name] for name, path in source_paths.items()):
+    metadata_bytes = source_paths['metadata'].read_bytes()
+    if (hashlib.sha256(metadata_bytes).hexdigest() != expected_source_hashes['metadata']
+        or any(file_hash(source_paths[name]) != expected_source_hashes[name] for name in ('trajectory', 'vehicle_count'))):
         raise ValueError('A1 source fingerprint mismatch')
     kwargs = build_baseline_environment_kwargs(root, baseline=docs['baseline'], network=docs['topology'])
     topology = kwargs['topology']
@@ -176,22 +180,17 @@ def generate_archive(root, config_path):
                   task_generator=root/'simulation/task_generation.py', archive_executor=Path(__file__).resolve(),
                   replay_executor=root/'simulation/simulation_environment.py', canonical_task_serializer=root/'simulation_runner.py',
                   network=root/'data/sumo'/kwargs['scenario_name']/'config/network_config.json')
-    fingerprints = {name: {'path': str(path.relative_to(root)), 'sha256': file_hash(path)}
+    fingerprints = {name: {'path': str(path.relative_to(root)),
+                           'sha256': hashlib.sha256(source_bytes).hexdigest() if name == 'split_manifest' else file_hash(path)}
                     for name, path in inputs.items()}
-    args = (root, source_paths, read_json(source_paths['metadata']), source, split, settings, episode, topology.topology_id)
+    args = (root, source_paths, json.loads(metadata_bytes), source, split, settings, episode, topology.topology_id)
     lines = collect_rows(*args)
     summary = verify_rows(lines, split, settings, episode, topology.topology_id)
     if lines != collect_rows(*args):
         raise ValueError('Arrival data replay did not reproduce original bytes')
-    if (any(file_hash(path) != expected_source_hashes[name] for name, path in source_paths.items())
-        or any(file_hash(path) != fingerprints[name]['sha256'] for name, path in inputs.items())):
-        raise ValueError('Inputs changed during task arrival preparation')
-    target.mkdir(parents=True, exist_ok=False)
-    records = target/'task_records.jsonl'
-    with records.open('xb') as stream:
-        stream.writelines(lines)
-    if file_hash(records) != hashlib.sha256(b''.join(lines)).hexdigest():
-        raise ValueError('Saved task records failed byte verification')
+    records_digest = hashlib.sha256()
+    for line in lines:
+        records_digest.update(line)
     manifest = {
         'baseline_parameters_sha256': baseline_parameters_fingerprint(docs['baseline']),
         'schema_version': 1, 'status': 'frozen', 'artifact_type': 'raw_task_arrivals',
@@ -211,16 +210,32 @@ def generate_archive(root, config_path):
                        'service_probabilities': dict(zip(map(str, TASK_TYPES), map(float, ZIPF_PROBABILITIES))),
                        'vehicle_order': 'vehicle_id lexical', 'ga_initialization': 'independent_no_history'},
         'input_fingerprints': fingerprints, 'task_columns': TASK_COLUMNS,
-        'files_sha256': {'task_records.jsonl': file_hash(records)},
+        'files_sha256': {'task_records.jsonl': records_digest.hexdigest()},
         'integrity_checks': {'consecutive_slot_and_vehicle_identity': True,
                              'unique_task_id_and_one_task_per_vehicle': True, 'model2_service_bit_cycle_formulas': True,
                              'byte_identical_independent_second_replay': True, 'written_file_sha256_verified': True},
         **summary,
     }
-    pending = target/'dataset_manifest.pending'
-    with pending.open('xb') as stream:
-        stream.write(canonical_bytes(manifest))
-    pending.rename(target/'dataset_manifest.json')
+    manifest_bytes = canonical_bytes(manifest)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=f'.{target.name}-', dir=target.parent) as directory:
+        staging = Path(directory)
+        records = staging/'task_records.jsonl'
+        with records.open('xb') as stream:
+            stream.writelines(lines)
+        manifest_path = staging/'dataset_manifest.json'
+        with manifest_path.open('xb') as stream:
+            stream.write(manifest_bytes)
+        if file_hash(records) != manifest['files_sha256'][records.name]:
+            raise ValueError('Saved task records failed byte verification')
+        if file_hash(manifest_path) != hashlib.sha256(manifest_bytes).hexdigest():
+            raise ValueError('Saved arrival manifest failed byte verification')
+        if (any(file_hash(path) != expected_source_hashes[name] for name, path in source_paths.items())
+            or any(file_hash(path) != fingerprints[name]['sha256'] for name, path in inputs.items())):
+            raise ValueError('Inputs changed during task arrival preparation')
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(target)
+        staging.rename(target)
     return target, manifest
 
 
