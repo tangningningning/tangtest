@@ -488,7 +488,3 @@ def main(argv=None):
     except (ValueError, OSError, KeyError, TypeError, RuntimeError) as error:
         print(json.dumps({'status': 'blocked_or_failed', 'reason': str(error)}, ensure_ascii=False, indent=2))
         return 2
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

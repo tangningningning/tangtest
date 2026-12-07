@@ -4,7 +4,7 @@
 
 ## 城市场景与统一通信
 
-保留 527 m × 527 m 研究范围、原 3×3 道路、9 个 RSU、3 架 UAV、原 SUMO 轨迹及正式任务。建筑物采用模型坐标，核对 SUMO 的 X/Y 各加 3.5 m。四个内部街区各放置两栋矩形建筑，屋顶高度为 18、28、32、22、34、24、20、36 m。楼间距最小 26 m，统一候选垂直净空 5 m。布局为人工仿真，未使用外部真实楼宇数据。已用 SUMO 车道中心线外扩车道半宽检验道路净空，并核对施工区域边界、楼间重叠及 RSU 点位。 [建筑物场景](<C:/Users/tangning/Desktop/code/adaptive_cache_mec/config/scenarios/A1_urban_buildings.json>) · [候选参数](<C:/Users/tangning/Desktop/code/adaptive_cache_mec/config/scenarios/A1_urban_candidate.json>)
+保留 527 m × 527 m 研究范围、原 3×3 道路、9 个 RSU、3 架 UAV、原 SUMO 轨迹及正式任务。建筑物采用模型坐标，核对 SUMO 的 X/Y 各加 3.5 m。四个内部街区各放置两栋矩形建筑，屋顶高度为 18、28、32、22、34、24、20、36 m。楼间距最小 26 m，统一候选垂直净空 5 m。布局为人工仿真，未使用外部真实楼宇数据。已用 SUMO 车道中心线外扩车道半宽检验道路净空，并核对施工区域边界、楼间重叠及 RSU 点位。 [建筑物场景](<C:/Users/tangning/Desktop/code/adaptive_cache_mec/data/scenario_assets/A1_urban/A1_urban_buildings.json>) · [候选参数](<C:/Users/tangning/Desktop/code/adaptive_cache_mec/data/scenario_assets/A1_urban/A1_urban_candidate.json>)
 
 链路三维线段对每栋建筑求共享参数区间，包围盒先行剔除。线段进入建筑物内部才记 NLoS，单点相切和只沿表面的线段按 LoS 处理。飞行按闭禁区，逐个连续运动区间检查穿越。当前最高屋顶加净空为 41 m，全部低于 50 m，因此本布局不会冻结楼上飞行。另用超过实际净空的构造盒单独验证了两端可行、区间穿越时的拒绝分支。
 

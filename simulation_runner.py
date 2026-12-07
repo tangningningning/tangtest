@@ -16,6 +16,7 @@ import random
 import shutil
 from time import perf_counter
 import uuid
+from importlib import import_module
 
 import torch
 import numpy as np
@@ -23,14 +24,15 @@ import numpy as np
 from core.system_configuration import (validate_configuration, ConfigurationError,
                                   load_policy, file_hash, episode_identity, episode_window,
                                   verify_configuration_fingerprints)
-from core.project_configuration import ADAPTIVE_UAV_SOLVER
+from core.project_configuration import ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG
 from simulation.simulation_environment import Model2Environment, CacheManager, calculate_vehicle_reachability
 from training.cache_lstm_mappo import CacheNetworks, hit_rates, system_utility, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import FrozenCollectionBatch, CachePPOTrainer
 from training.batch_results import (ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, batch_directory,
                                     committed_batches, publish_batch, selected_checkpoint)
 from training.mappo_checkpoint import (TrainingProgress, restore_training_checkpoint, save_evaluation_policy,
-                                       save_training_checkpoint, training_identity)
+                                       save_training_checkpoint, training_identity,
+                                       runtime_environment, runtime_environment_sha256)
 from training.mappo_monitoring import (development_summary, episode_monitoring, print_episode,
                                       print_ppo, print_progress, slot_monitoring, system_summary,
                                       failure_details, write_failure)
@@ -239,7 +241,7 @@ class IntegratedSystem:
                 load_policy(self.networks, p['policy_path'],
                             p['documents']['system']['data']['feature_statistics_id'], p['splits'],
                             p['documents']['system']['data']['dataset_id'],
-                            require_formal=p['formal_policy_required'])
+                            require_formal=p['formal_policy_required'], policy_identity=p['policy_identity'])
 
     def new_episode(self, batch, job):
         """加载给定完整数据窗口，首槽仍使用原基准c(0)。"""
@@ -267,11 +269,14 @@ class IntegratedSystem:
             if tuple(source) != request_identity:
                 raise ConfigurationError('Request prewarm source is not the current frozen task realization')
             request_history = registered['counts']
+        prewarm_identity = request_identity if system.get('synthetic_request_prewarm') and not request_history else None
+        history_split_start = (split['start_time_s']
+                               if p['episode_plan_path'] is not None or prewarm_identity is not None else None)
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
             observation_window_time_s=window, frozen_task_source=task_source,
-            history_split_start_time_s=split['start_time_s'] if p['episode_plan_path'] is not None else None,
+            history_split_start_time_s=history_split_start,
             urban_propagation=urban, request_history=request_history,
-            request_prewarm_identity=request_identity if system.get('synthetic_request_prewarm') and not request_history else None,
+            request_prewarm_identity=prewarm_identity,
             **deepcopy(p['environment_kwargs']))
         try:
             cache, uav = p['documents']['cache'], p['documents']['uav']
@@ -653,10 +658,7 @@ def experiment_version(prepared):
     commit = git_value('rev-parse','HEAD')
     branch = git_value('branch','--show-current')
     git_status = git_value('status','--porcelain')
-    distribution = []
-    for path in sorted((Path(sys.prefix)/'conda-meta').glob('*.json')):
-        record = json.loads(path.read_text(encoding='utf-8'))
-        distribution.append({key:record[key] for key in ('name','version','build') if key in record})
+    environment = runtime_environment()
     runtime = {}
     for name in ('numpy','torch','PyMuPDF'):
         try:
@@ -683,7 +685,8 @@ def experiment_version(prepared):
         'frozen_task_manifest_sha256':file_hash(frozen) if frozen.is_file() else None,
         'informer_weights_sha256':file_hash(weights) if weights and weights.is_file() else None,
         'conda': {'environment':Path(sys.prefix).name, 'python_version':sys.version.split()[0],
-                  'packages':distribution,'runtime_distributions':runtime},
+                  'packages':environment['conda_packages'], 'pip_packages':environment['pip_packages'],
+                  'identity_sha256':runtime_environment_sha256(environment), 'runtime_distributions':runtime},
     }
 
 
@@ -696,22 +699,8 @@ def configuration_snapshot(system):
     paths.update(model=p['root']/'模型2.pdf', source_metadata=p['metadata_path'], split_manifest=p['manifest_path'])
     if p['policy_path'] is not None:
         paths['cache_policy'] = p['policy_path']
-    for relative_path in (
-            'simulation_runner.py', 'core/system_configuration.py',
-            'simulation/simulation_environment.py', 'training/cache_lstm_mappo.py',
-            'training/cache_mappo_training.py', 'training/mappo_checkpoint.py',
-            'training/mappo_monitoring.py', 'training/training_rollout_workers.py', 'training/batch_results.py',
-            'optimization/offloading_ga.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
-            'network/communication_model.py', 'simulation/task_generation.py',
-            'uav/uav_mobility_controller.py', 'uav/uav_target_optimizer.py',
-            'uav/uav_candidate_screening.py', 'uav/uav_predictive_greedy.py',
-            'uav/uav_screening_proxy.py', 'informer/informer_predictor.py',
-            'network/network_topology.py', 'simulation/rsu_service_popularity.py',
-            'core/parameter_initialization.py', 'preparation/prepare_task_arrivals.py',
-            'core/project_configuration.py', 'optimization/solve_snapshot.py',
-            'simulation/request_prewarm.py', 'network/urban_propagation.py',
-            'network/urban_adaptation.py'):
-        paths['code:'+Path(relative_path).name] = p['root']/relative_path
+    source_files = {key: {'path': str(path), 'sha256': file_hash(path)} for key, path in paths.items()}
+    source_files.update(p['training_source_files'])
     archive = p.get('task_arrival_archive')
     return {'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
             'node_index_by_id': dict(p['topology'].node_index_by_id),
@@ -722,8 +711,7 @@ def configuration_snapshot(system):
             'registered_task_arrivals': archive['manifest']['dataset_id'] if archive else None,
             'execution_episodes': p['jobs'], 'model_selection_episodes': p['selection_jobs'],
             'source_metadata': p['metadata'], 'validated_input_sha256': {
-                str(path): digest for path, digest in p['input_fingerprints'].items()}, 'source_files': {
-                k: {'path': str(v), 'sha256': file_hash(v)} for k, v in paths.items()},
+                str(path): digest for path, digest in p['input_fingerprints'].items()}, 'source_files': source_files,
             'initial_policy_fingerprint': system.networks.fingerprint(),
             'policy_training_provenance': p['policy_metadata'],
             'randomness': 'Explicit episode task/torch seeds; versioned GA master/snapshot seeds and independent lookahead GA namespace; candidate task streams retain their existing protocol'}
@@ -862,7 +850,7 @@ def save_policy(system, directory, batch_id, training_split_ids, trained, *, sel
     return path
 
 
-def publish_selected_policy(system, directory, candidate):
+def publish_selected_policy(system, directory, candidate, *, training_environment_sha256):
     """训练正常结束后，原子发布已通过开发集选择的真实策略。"""
     checkpoint = dict(candidate['policy'])
     metadata = checkpoint['metadata'] = dict(checkpoint['metadata'])
@@ -872,10 +860,11 @@ def publish_selected_policy(system, directory, candidate):
     metadata['artifact_scope'] = 'formal_selected'
     metadata['selection_source'] = candidate['source']
     metadata['training_configuration_sha256'] = p['input_fingerprints'][p['paths']['project']]
-    plan = p['episode_plan_path']
-    if plan is not None:
-        metadata['episode_plan_sha256'] = p['input_fingerprints'][plan]
+    metadata['training_environment_sha256'] = training_environment_sha256
+    metadata.update(p['policy_identity'])
     final = Path(directory)/'mappo_formal'
+    if final.exists():
+        raise FileExistsError(final)
     pending = final.with_suffix('.pending')
     pending.mkdir()
     path, sidecar = pending/'cache_policy_best.pt', pending/'metadata.json'
@@ -884,6 +873,9 @@ def publish_selected_policy(system, directory, candidate):
         with sidecar.open('x',encoding='utf-8') as stream:
             json.dump({'checkpoint_sha256': file_hash(path), 'metadata': metadata}, stream,
                       ensure_ascii=False, indent=2, allow_nan=False)
+        data = p['documents']['system']['data']
+        load_policy(deepcopy(system.networks), path, data['feature_statistics_id'], p['splits'], data['dataset_id'],
+                    require_formal=True, policy_identity=p['policy_identity'])
         pending.rename(final)
     except BaseException:
         path.unlink(missing_ok=True)
@@ -1072,7 +1064,8 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
     status = 'paused' if progress.stage == 'between_batches' else 'completed'
     formal_policy = None
     if status == 'completed' and progress.best_candidate is not None:
-        formal_policy = publish_selected_policy(system, log.directory, progress.best_candidate)
+        formal_policy = publish_selected_policy(system, log.directory, progress.best_candidate,
+            training_environment_sha256=identity['runtime']['environment_sha256'])
     heading = 'PAUSED' if status == 'paused' else 'DONE'
     best_return_text = 'n/a' if best_dev_return is None else f'{best_dev_return:.4f}'
     final_return_text = 'n/a' if final_dev_return is None else f'{final_dev_return:.4f}'
@@ -1101,6 +1094,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     if system.mode == 'train':
         snapshot['training_result_layout'] = ATOMIC_BATCH_LAYOUT
         snapshot['rollout_workers'] = rollout_workers
+        snapshot['auto_plot'] = auto_plot
         snapshot['train_episodes_override'] = p['train_episodes_override']
         if command_line_arguments is not None:
             snapshot['command_line_arguments'] = command_line_arguments
@@ -1125,6 +1119,9 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     execution_error = None
     try:
         if system.mode == 'train':
+            identity = training_identity(p, snapshot['source_files'], rollout_workers)
+            if identity['runtime']['environment_sha256'] != snapshot['experiment_version']['conda']['identity_sha256']:
+                raise ConfigurationError('Python environment changed while starting the run')
             log.write('run', {'status': 'running', 'mode': 'train', 'output_directory': log.directory,
                               'planned_training_episodes': len(jobs), 'rollout_workers': rollout_workers,
                               'fresh_training_seed': snapshot.get('fresh_training_seed'),
@@ -1132,14 +1129,14 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                               'process_id': os.getpid()})
             if rollout_workers > 1:
                 from training.training_rollout_workers import EpisodeWorkers
-                workers = EpisodeWorkers(p, rollout_workers, torch.get_num_threads())
+                workers = EpisodeWorkers(p, rollout_workers, torch.get_num_threads(),
+                                         identity['runtime']['environment_sha256'])
             if auto_plot:
                 try:
                     from tools.plot_training_results import TrainingPlotUpdates
                     plotter = TrainingPlotUpdates(log.directory)
                 except Exception as error:
                     _plot_warning(log, f'Could not initialize training plotting: {error}')
-            identity = training_identity(p, snapshot['source_files'], rollout_workers)
             summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
                                              resume_train_checkpoint=resume_train_checkpoint,
                                              on_committed_boundary=plotter.request if plotter else None,
@@ -1224,13 +1221,51 @@ def _plot_warning(log, message):
         pass
 
 
+OFFLINE_COMMANDS = {
+    'prepare-run-inputs': 'preparation.prepare_run_inputs',
+    'prepare-task-arrivals': 'preparation.prepare_task_arrivals',
+    'verify-a1': 'preparation.verify_a1',
+    'prepare-informer-data': 'informer.prepare_informer_data',
+    'train-informer': 'informer.informer_training',
+    'plot-training-results': 'tools.plot_training_results',
+    'generate-network': 'data.sumo.scenario_A_3x3.scripts.generate_network',
+    'generate-a1-demand': 'data.sumo.scenario_A_3x3.traffic.A1_stable.scripts.generate_A1_demand',
+    'generate-a1-10h': 'data.sumo.scenario_A_3x3.traffic.A1_10h.scripts.generate_A1_10h',
+}
+FROZEN_GENERATOR_SCRIPTS = {
+    'generate-a1-demand': Path('data/sumo/scenario_A_3x3/traffic/A1_stable/scripts/generate_A1_demand.py'),
+    'generate-a1-10h': Path('data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py'),
+}
+
+
+def dispatch_offline_command(command, arguments):
+    """分派离线工具；冻结来源生成器保留原脚本执行语义和字节身份。"""
+    if command in FROZEN_GENERATOR_SCRIPTS:
+        script = Path(__file__).resolve().parent / FROZEN_GENERATOR_SCRIPTS[command]
+        previous_argv = sys.argv
+        try:
+            sys.argv = [str(script), *arguments]
+            import_module(OFFLINE_COMMANDS[command]).main()
+        except SystemExit as error:
+            return error.code if isinstance(error.code, int) else (0 if error.code is None else 1)
+        finally:
+            sys.argv = previous_argv
+        return 0
+    return import_module(OFFLINE_COMMANDS[command]).main(arguments)
+
+
 def main(argv=None):
-    """默认validate；明确选择其他模式且预检通过后才运行。"""
+    """唯一正式CLI；在线运行和离线准备工具均由此分派。"""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in OFFLINE_COMMANDS:
+        command, *tool_args = argv
+        return dispatch_offline_command(command, tool_args)
     parser = argparse.ArgumentParser(description='Model 2 integrated system')
-    parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate', 'joint-trial'),
+    parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate', 'joint-trial',
+                                                     *OFFLINE_COMMANDS),
                         default='validate')
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
-    parser.add_argument('--config', help='Project configuration (train defaults to the formal candidate)')
+    parser.add_argument('--config', help='The unique formal configuration: config/project_config.json')
     parser.add_argument('--for-mode', choices=('ga', 'run', 'train', 'evaluate'), default='run')
     parser.add_argument('--snapshot-slot', type=int)
     parser.add_argument('--static-initial-cache', action='store_true')
@@ -1242,8 +1277,9 @@ def main(argv=None):
     parser.add_argument('--no-auto-plot', action='store_true', help='Disable automatic MAPPO training figures')
     parser.add_argument('--rollout-workers', type=int, default=1,
                         help='Independent CPU processes collecting frozen MAPPO episodes')
-    argv = sys.argv[1:] if argv is None else list(argv)
     args = parser.parse_args(argv)
+    if args.mode in OFFLINE_COMMANDS:
+        parser.error(f'Place {args.mode} before its options')
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
     if args.resume_compatibility_record is not None and args.resume_train_checkpoint is None:
@@ -1267,6 +1303,13 @@ def main(argv=None):
         parser.error('ga-snapshot requires --snapshot-slot')
     if args.mode != 'ga-snapshot' and (args.snapshot_slot is not None or args.static_initial_cache):
         parser.error('Snapshot options require ga-snapshot mode')
+    canonical_config = (Path(args.project_root).resolve() / DEFAULT_PROJECT_CONFIG).resolve()
+    if args.config is not None:
+        requested_config = Path(args.config)
+        if not requested_config.is_absolute():
+            requested_config = Path(args.project_root) / requested_config
+        if requested_config.resolve() != canonical_config:
+            parser.error(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG}')
     target_mode = {'validate': args.for_mode, 'ga-snapshot': 'ga', 'joint-trial': 'train'}.get(args.mode, args.mode)
     validation = validate_configuration(args.project_root, args.config,
                                         target_mode, train_episodes=args.train_episodes)

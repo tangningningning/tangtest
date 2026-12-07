@@ -68,20 +68,9 @@ class NetworkTopology:
         from network.communication_model import CommunicationParameters
         propagation = dict(propagation)
         urban_path = propagation.pop('urban_scenario_path', None)
-        scenario_digest = propagation.pop('urban_scenario_sha256',None)
-        buildings_digest = propagation.pop('urban_buildings_sha256',None)
-        if urban_path is not None:
-            from network.urban_propagation import load_candidate
-            if project_root is None:
-                raise TopologyConfigurationError('Urban propagation needs the project root')
-            root = Path(project_root)
-            candidate = root/urban_path
-            metadata = json.loads(candidate.read_text(encoding='utf-8'))
-            for path,digest in ((candidate,scenario_digest),(root/metadata['buildings_path'],buildings_digest)):
-                if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-                    raise TopologyConfigurationError(f'Urban scenario input differs from the pinned configuration: {path.name}')
-            _, _, urban = load_candidate(root,candidate)
-            propagation['urban'] = urban
+        buildings_path = propagation.pop('urban_buildings_path', None)
+        scenario_digest = propagation.pop('urban_scenario_sha256', None)
+        buildings_digest = propagation.pop('urban_buildings_sha256', None)
         reference = propagation.pop('air_to_ground_reference', None)
         if reference is not None:
             try:
@@ -95,6 +84,14 @@ class NetworkTopology:
                     raise ValueError('carrier_frequency_hz must be finite and positive')
             except (KeyError, TypeError, ValueError, ArithmeticError) as error:
                 raise TopologyConfigurationError(f'system.communication.air_to_ground_reference: {error}') from error
+        assets = (urban_path, buildings_path, scenario_digest, buildings_digest)
+        if any(value is not None for value in assets):
+            from network.urban_propagation import load_urban_scene
+            if project_root is None or reference is None or not all(isinstance(value, str) and value for value in assets):
+                raise TopologyConfigurationError('Urban propagation needs two pinned assets and air_to_ground_reference')
+            root = Path(project_root)
+            propagation['urban'] = load_urban_scene(
+                (root / urban_path, scenario_digest), (root / buildings_path, buildings_digest), reference)
         allowed = ('beta_g', 'alpha_g', 'beta_L', 'alpha_L', 'beta_N', 'alpha_N', 'eta_1', 'eta_2',
                    'noise_power_spectral_density_w_per_hz', 'max_spectral_efficiency_bps_hz', 'urban')
         if set(propagation)-set(allowed):

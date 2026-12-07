@@ -97,7 +97,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -124,7 +124,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -151,7 +151,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -178,7 +178,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -205,7 +205,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -232,7 +232,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -259,7 +259,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -286,7 +286,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -313,7 +313,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "coverage_radius_m": 300
             },
@@ -349,7 +349,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "max_3d_distance_m": 190.5255888325765
             },
@@ -384,7 +384,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "max_3d_distance_m": 190.5255888325765
             },
@@ -419,7 +419,7 @@
             },
             "communication": {
               "uplink_bandwidth_hz": 20000000,
-              "uplink_noise_power_w": 1e-13,
+              "uplink_noise_power_w": 4.013389186937506e-13,
               "node_transmit_power_w": null,
               "max_3d_distance_m": 190.5255888325765
             },
@@ -479,13 +479,18 @@
         "los_excess_loss_db": 1,
         "nlos_excess_loss_db": 20
       },
-      "noise_power_spectral_density_w_per_hz": 5e-21
+      "noise_power_spectral_density_w_per_hz": 2.006694593468753e-20,
+      "urban_scenario_path": "data/scenario_assets/A1_urban/A1_urban_candidate.json",
+      "urban_scenario_sha256": "c5c65b97207f6a02e374ceb561ceb11785ae62ca29becab73e4eeee3a5cb233f",
+      "urban_buildings_path": "data/scenario_assets/A1_urban/A1_urban_buildings.json",
+      "urban_buildings_sha256": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b",
+      "max_spectral_efficiency_bps_hz": 7.40625
     },
     "data": {
       "dataset_id": "A1_10h_development_candidate_82002f2542ad",
       "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
       "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
-      "feature_statistics_id": "d5aae1578122c0e7d05cdabdf07ad8654ab6dc747741e998d0e9e01778f69dd5",
+      "feature_statistics_id": "ae56f4668bc7ac54e3c1423b0c246faf8c94909d62d2de41d405e84bbfc4524e",
       "feature_statistics_frozen": true,
       "feature_statistics_training_split_ids": [
         "train_6h"
@@ -513,11 +518,12 @@
     "reference_calibration": {
       "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
-      "output_directory": "results/model2/A1_10h/calibration/orthogonal_equal",
+      "output_directory": "results/model2/A1_10h/urban_calibration",
       "frozen_task_manifest_path": "results/model2/A1_10h/calibration/orthogonal_equal/calibration_task_manifest.json",
       "frozen_task_records_path": "results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl",
       "event_threshold_manifest_path": "results/model2/A1_10h/calibration/calibration_manifest.json"
-    }
+    },
+    "synthetic_request_prewarm": true
   },
   "cache_mappo": {
     "status": "parameters_configured_no_production_training",
@@ -528,7 +534,9 @@
     },
     "trigger": {
       "ema_delta": 0.8,
-      "hit_threshold": 0.7788194728644293
+      "hit_threshold": 0.7788194728644293,
+      "supply_gap_threshold": 0.011271100731059374,
+      "rising_edge_only": true
     },
     "utility": {
       "alpha_hit": 0.5,
@@ -549,7 +557,7 @@
     },
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
-    "training_feature_statistics_path": "results/model2/A1_10h/mappo_preparation/training_feature_statistics.json",
+    "training_feature_statistics_path": "results/model2/A1_10h/urban_calibration/cache_statistics.json",
     "training_feature_collection": {
       "geometry": "fixed_initial_topology",
       "approval_reference": "本阶段授权离线准备节点训练统计，使用 train_6h 全窗和冻结初始几何",
@@ -568,7 +576,8 @@
       "evaluation_interval_episodes": 8,
       "evaluation_episodes": 20,
       "early_stopping_patience": 50
-    }
+    },
+    "state_feature_mode": "communication_quality_45"
   },
   "uav_control": {
     "status": "physics_configured_joint_execution_pending",
@@ -634,7 +643,7 @@
       }
     },
     "control": {
-      "load_imbalance_threshold": 1.9405155555555553,
+      "load_imbalance_threshold": 1.937066666666667,
       "coordination_rounds": 2
     },
     "forward_evaluation": {
@@ -646,12 +655,12 @@
       "task_reference": {
         "mode": "by_service",
         "by_service_s": {
-          "1": 3.0049770927955115,
-          "2": 2.687547364942093,
-          "3": 2.3069600264021735,
-          "4": 1.9549521756982466,
-          "5": 1.6534493627232922,
-          "6": 1.434829095864952,
+          "1": 2.850851016086091,
+          "2": 2.5444510493782397,
+          "3": 2.194270710182294,
+          "4": 1.8616843927985172,
+          "5": 1.5611407176158651,
+          "6": 1.3005004999830083,
           "7": 5.68662085918746,
           "8": 4.196275746678602,
           "9": 2.794514297275819,

@@ -1,15 +1,43 @@
 # Adaptive Cache MEC
 
-## 正式 MAPPO 训练
+## 正式运行入口
 
-在项目根目录运行。
+在项目根目录使用 `adaptive_cache_mec` 环境。正式程序入口为 `simulation_runner.py`，唯一运行配置为 `config/project_config.json`。省略 `--config` 时使用同一文件。
+
+[Windows 环境锁定清单](environment.lock.json)记录 Python、Conda 包的归档 SHA256 和 pip 安装清单的 SHA256。训练检查点和 Worker 启动校验使用当前环境的身份摘要，正式发布的策略侧车也记录训练环境摘要。
+
+### 从头训练
 
 ```powershell
 conda activate adaptive_cache_mec
-python -B -u -X utf8 simulation_runner.py train --config config/project_config.final_candidate.json --rollout-workers 2
+python -B -u -X utf8 simulation_runner.py train --config config/project_config.json --rollout-workers 2
 ```
 
-`simulation_runner.py` 管理训练入口和运行目录，正式配置在 `config/`，数据在 `data/`，输出保存在 `results/model2/A1_10h/`。
+当前配置的策略路径为空，以上命令从冻结计划的第一回合初始化。冻结计划包含 496 个 TRAIN 回合、20 个 DEV 选模回合和 20 个独立评价回合。只有显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
+
+### 开发回放与独立评价
+
+先运行只读预检。
+
+```powershell
+python -B -X utf8 simulation_runner.py validate --for-mode run
+python -B -X utf8 simulation_runner.py validate --for-mode evaluate
+```
+
+两种模式均从 `runtime.policy.checkpoint_path` 读取已发布的正式策略。当前配置为空。新训练正常结算或达到早停条件，并选出训练后的策略时，在该运行目录发布 `mappo_formal/cache_policy_best.pt` 和同目录的 `metadata.json`。登记时核对发布运行的配置、冻结回合计划与 DEV 选模来源，并保留配对的元数据。
+
+正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品和模型结构。发布时的原始配置 SHA256 用于追溯来源；登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
+
+`run` 还需要在 `runtime.execution.episodes_by_mode.run` 声明开发回合，绑定已登记的任务档案划分、任务种子及该划分的首槽，并提供显式 Torch 种子。当前该列表为空。`evaluate` 从冻结回合计划读取独立评价回合。
+
+对应预检显示 `ready=true` 后，使用以下命令。
+
+```powershell
+python -B -u -X utf8 simulation_runner.py run
+python -B -u -X utf8 simulation_runner.py evaluate
+```
+
+### 源码目录
 
 | 目录 | 职责 |
 | --- | --- |
@@ -23,20 +51,23 @@ python -B -u -X utf8 simulation_runner.py train --config config/project_config.f
 | `preparation/` | 训练制品准备、冻结到达构建和 A1 轨迹校验 |
 | `tools/` | 训练与开发集绘图 |
 
-## 离线工具入口
+## 统一命令入口
 
 从项目根目录查看参数。
 
 ```powershell
-python -B -m preparation.prepare_run_inputs --help
-python -B -m preparation.prepare_task_arrivals --help
-python -B -m preparation.verify_a1 --help
-python -B -m informer.prepare_informer_data --help
-python -B -m informer.informer_training --help
-python -B -m tools.plot_training_results --help
+python -B -u -X utf8 simulation_runner.py prepare-run-inputs --help
+python -B -u -X utf8 simulation_runner.py prepare-task-arrivals --help
+python -B -u -X utf8 simulation_runner.py verify-a1 --help
+python -B -u -X utf8 simulation_runner.py prepare-informer-data --help
+python -B -u -X utf8 simulation_runner.py train-informer --help
+python -B -u -X utf8 simulation_runner.py plot-training-results --help
+python -B -u -X utf8 simulation_runner.py generate-network --help
+python -B -u -X utf8 simulation_runner.py generate-a1-demand --help
+python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 ```
 
-正式训练省略 `--config` 时默认使用 `config/project_config.final_candidate.json`。运行配置会记录 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境，源码版本或配置不同需要通过原有兼容性核验。
+当前前瞻求解模式为 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 
 新运行把已结算日志和训练检查点发布到 `batches/batch-<累计训练回合数>/`。该目录的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线只读取这些批次，历史运行仍按原边界文件统计。续训可把新运行目录或具体批次内的 `training_checkpoint.pt` 传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，相应 DEV 策略独立保存在 `evaluation_strategies/`。这两类文件均不作为续训入口。
 
@@ -48,15 +79,15 @@ GitHub 仓库不包含全部大型实验制品。从实验人员保存的冻结�
 | --- | --- |
 | A1_10h 轨迹与逐秒车辆计数 | MAPPO、Informer 样本制备和 GA 快照共用。恢复到 `data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv` 与 `statistics/vehicle_count_per_second.csv`（相对于同一个 `A1_10h` 目录）。对应 `run_metadata.json` 已随仓库提供。重新采集仅用于新的实验，流程见下节。 |
 | 冻结划分、回合计划、缓存统计和校准制品 | 正式 MAPPO 需要 `split_manifest.json`、`results/model2/A1_10h/mappo_preparation/episode_plan.json`，以及 `results/model2/A1_10h/urban_calibration/` 内的 `cache_statistics.json`、`service_reference_delays.json`、`calibration_manifest.json` 和 `calibration_task_manifest.json`。按当前正式配置恢复对应版本。 |
-| Informer XY 统计和权重 | MAPPO 推理需要 `data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json` 与 `results/model2/A1_10h/informer_v1/informer_best.pt`，权重须和 `informer_best.pt.sha256.json` 匹配。正式权重优先从冻结制品包获取。确需重训时，用 `python -B -m informer.informer_training train --config <新实验配置>`，配置必须关联对应的样本和新输出目录。 |
-| Informer NPZ | `train.npz` 和 `development.npz` 供 Informer 重训与离线样本检查。MAPPO 读取清单的样本摘要和已训练权重，不读取 NPZ 本体。生成新样本用 `python -B -m informer.prepare_informer_data --manifest <新实验的划分清单>`，制品与清单保存在同一父目录。 |
-| 冻结任务 JSONL | `data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/` 中的 `task_records.jsonl` 与 `dataset_manifest.json` 用于登记的 GA 快照复验及消费该归档的开发运行。正式 MAPPO 训练和开发选模按回合计划使用轨迹与冻结随机种子生成当槽任务。参考时延重校准用的是另行登记的校准任务批次。新 GA 到达批次可用 `python -B -m preparation.prepare_task_arrivals --config <新实验配置>` 生成，要求不同的任务数据集 ID。 |
+| Informer XY 统计和权重 | MAPPO 推理需要 `data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json` 与 `results/model2/A1_10h/informer_v1/informer_best.pt`，权重须和 `informer_best.pt.sha256.json` 匹配。正式权重优先从冻结制品包获取。独立实验的重训入口见 `simulation_runner.py train-informer --help`。 |
+| Informer NPZ | `train.npz` 和 `development.npz` 供 Informer 重训与离线样本检查。MAPPO 使用清单的样本摘要和已训练权重。独立实验的样本准备入口见 `simulation_runner.py prepare-informer-data --help`。 |
+| 冻结任务 JSONL | `data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/` 中的 `task_records.jsonl` 与 `dataset_manifest.json` 用于登记的 GA 快照复验和开发回放。正式 MAPPO 训练和开发选模按回合计划使用轨迹与冻结随机种子生成当槽任务。参考时延重校准使用另行登记的校准任务批次。 |
 
 恢复制品后，在项目根目录和 `adaptive_cache_mec` 环境运行只读预检。根据用途选对应命令。
 
 ```powershell
-python -B -X utf8 simulation_runner.py validate --config config/project_config.final_candidate.json --for-mode train
-python -B -X utf8 simulation_runner.py validate --config config/project_config.final_candidate.json --for-mode ga
+python -B -X utf8 simulation_runner.py validate --config config/project_config.json --for-mode train
+python -B -X utf8 simulation_runner.py validate --config config/project_config.json --for-mode ga
 ```
 
 检查输出中的 `ready`、`issues` 和 `warnings`。预检读取已登记的输入与摘要，不训练、不生成数据、不执行 GA 搜索。A1_10h 当前仍标记为开发候选数据。
@@ -66,7 +97,7 @@ python -B -X utf8 simulation_runner.py validate --config config/project_config.f
 训练回放读取冻结的 A1 轨迹。准备或重新生成 SUMO 轨迹需要原始 `A1_stable` 来源包，包含需求生成器、交通及 SUMO 配置、OD 预览、路线预览和诊断配置。该来源包由实验人员提供。默认路径为场景的 `traffic/A1_stable`。外置来源包可通过 `--a1-stable-dir` 指定，其交通配置应指向项目使用的场景路网。以下入口只读核对路径、内容和版本，外部生成器仅作静态检查。
 
 ```powershell
-python -B data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py --check-inputs
+python -B -u -X utf8 simulation_runner.py generate-a1-10h --check-inputs
 ```
 
-`--prepare-only` 生成配置及路线，`--run` 消费已准备的路线并输出轨迹和逐秒计数。两个入口沿用冻结来源核验及防覆盖检查。已有冻结轨迹、NPZ、权重和任务 JSONL 需要恢复原始版本，新的制备结果应使用独立路径。
+`--prepare-only` 生成配置及路线，`--run` 消费已准备的路线并输出轨迹和逐秒计数。该生成器仍通过项目内部动态加载A1稳定需求模块，且沿用冻结来源核验及防覆盖检查。已有冻结轨迹、NPZ、权重和任务 JSONL 需要恢复原始版本，新的制备结果应使用独立路径。

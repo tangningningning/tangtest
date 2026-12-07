@@ -148,12 +148,13 @@ def audit(root):
         hourly=[dict(c,hour=i+1) for i,c in enumerate(by_hour)])
 
 
-if __name__=='__main__':
+def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path)
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
     payload=json.dumps(audit(Path(__file__).resolve().parents[1]),ensure_ascii=False,indent=2,allow_nan=False)+'\n'
     if args.output is not None:
         with args.output.open('x',encoding='utf-8',newline='\n') as stream:
             stream.write(payload)
     print(payload,end='')
+    return 0

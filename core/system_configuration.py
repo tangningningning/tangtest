@@ -4,12 +4,14 @@ from pathlib import Path
 import hashlib
 import json
 import math
+import re
 
 import torch
 
 from core.parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
 from core.project_configuration import (
-    ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG, TRAINING_PROJECT_CONFIG, calibration_basis_sha256, read_project_config,
+    ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config,
+    training_parameters_sha256,
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
@@ -19,6 +21,7 @@ from optimization.offloading_ga import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
 from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import TriggerParameters, PPOParameters, TrainingSchedule
+from training.mappo_checkpoint import training_source_paths
 from informer.informer_predictor import InformerParameters, InformerPredictor, FORMAL_INFORMER_CHECKPOINT
 from uav.uav_mobility_controller import MotionParameters, joint_trajectory
 
@@ -106,10 +109,15 @@ def load_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, *, include_cach
     documents = dict(system=system, baseline=baseline, topology=topology, uav=uav, experiment=experiment)
     if include_cache:
         documents['cache'] = project['cache_mappo']
-    return root, documents, {'project': path, 'ga_candidate_source': source}
+    paths = {'project': path, 'ga_candidate_source': source}
+    communication = system.get('communication', {})
+    if communication.get('urban_scenario_path') is not None:
+        for name in ('urban_scenario', 'urban_buildings'):
+            paths[name] = resolved_path(root, communication.get(name + '_path'))
+    return root, documents, paths
 
 
-def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_formal=False):
+def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_formal=False, policy_identity=None):
     """严格核对策略制品的节点、网络、统计来源和训练样本标识。"""
     checkpoint = torch.load(path, map_location='cpu', weights_only=True)
     meta = checkpoint.get('metadata', {})
@@ -132,6 +140,15 @@ def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_fo
         sidecar = json.loads(path.with_name('metadata.json').read_text(encoding='utf-8-sig'))
         if (sidecar.get('checkpoint_sha256') != file_hash(path) or sidecar.get('metadata') != meta):
             raise ConfigurationError('Formal policy and its metadata sidecar do not match')
+        configuration_digest = meta.get('training_configuration_sha256')
+        if (not isinstance(configuration_digest, str)
+                or re.fullmatch(r'[0-9a-f]{64}', configuration_digest) is None):
+            raise ConfigurationError('Formal policy has no valid source configuration fingerprint')
+        if not policy_identity:
+            raise ConfigurationError('Formal policy checking requires the active training identity')
+        mismatches = [name for name, value in policy_identity.items() if name not in meta or meta[name] != value]
+        if mismatches:
+            raise ConfigurationError('Formal policy training identity mismatch: ' + ', '.join(mismatches))
         selection = meta.get('selection', {}).get('split_ids')
         if not selection or any(i not in splits or splits[i]['role'] != 'development' for i in selection):
             raise ConfigurationError('Formal policy must be selected with development episodes only')
@@ -275,6 +292,9 @@ def verify_configuration_fingerprints(prepared):
     for path, expected in prepared['input_fingerprints'].items():
         if file_hash(path) != expected:
             raise ConfigurationError(f'Validated input fingerprint changed: {path}')
+    for source in prepared.get('training_source_files', {}).values():
+        if file_hash(source['path']) != source['sha256']:
+            raise ConfigurationError(f"Validated training source fingerprint changed: {source['path']}")
 
 
 def feature_statistics_provenance(statistics, *, topology_id, dataset_id, split_ids,
@@ -351,7 +371,7 @@ def load_rsu_popularity_settings(system):
 def validate_configuration(root, config_path=None, mode='run', *, train_episodes=None):
     """只检查文件、参数和几何，不推进环境，不执行GA或训练。"""
     if config_path is None:
-        config_path = TRAINING_PROJECT_CONFIG if mode == 'train' else DEFAULT_PROJECT_CONFIG
+        config_path = DEFAULT_PROJECT_CONFIG
     result = ValidationResult(mode)
     standalone = mode == 'ga'
     if mode not in ('ga', 'run', 'train', 'evaluate'):
@@ -363,6 +383,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
     try:
         root, docs, paths = load_configuration(root, config_path)
         config_hashes = {path: file_hash(path) for path in paths.values()}
+        parameters_digest = None if standalone else training_parameters_sha256(docs)
     except (OSError, ValueError, KeyError, TypeError) as error:
         result.issues.append(f'configuration_files: {error}')
         return result
@@ -500,6 +521,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         issues.append(f'system.execution.output_directory: {error}')
 
     env = None
+    plan_digest = None
     prepared = {'root': root, 'documents': docs, 'paths': paths, 'network': network,
                 'trigger': trigger, 'weights': weights, 'ppo': ppo, 'training_schedule': schedule, 'ga': ga,
                 'reference_artifacts': (),
@@ -594,17 +616,19 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids) or any(i not in splits or splits[i]['role'] != role for i in ids):
                 issues.append(f'system.data.{key}: explicit compatible split IDs required')
         episode_plan = None
-        if mode in ('train', 'evaluate') and execution.get('episode_plan_path') is not None:
+        if not standalone and execution.get('episode_plan_path') is not None:
             try:
-                episode_plan = resolved_path(root, execution['episode_plan_path'])
+                plan_path = resolved_path(root, execution['episode_plan_path'])
                 jobs_from_plan, plan_digest = load_mappo_episode_plan(
-                    episode_plan, dataset_id=data.get('dataset_id'), split_manifest_path=manifest_path,
+                    plan_path, dataset_id=data.get('dataset_id'), split_manifest_path=manifest_path,
                     master_seed=seed)
-                inline = execution.get('episodes_by_mode', {})
-                if any(inline.get(key) is not None for key in jobs_from_plan):
-                    raise ConfigurationError('Choose an episode plan or inline MAPPO jobs, not both')
-                execution = dict(execution, episodes_by_mode={**inline, **jobs_from_plan})
-                trajectory_inputs[episode_plan] = plan_digest
+                if mode in ('train', 'evaluate'):
+                    inline = execution.get('episodes_by_mode', {})
+                    if any(inline.get(key) is not None for key in jobs_from_plan):
+                        raise ConfigurationError('Choose an episode plan or inline MAPPO jobs, not both')
+                    execution = dict(execution, episodes_by_mode={**inline, **jobs_from_plan})
+                    episode_plan = plan_path
+                trajectory_inputs[plan_path] = plan_digest
             except (OSError, ValueError, TypeError, KeyError) as error:
                 issues.append(f'execution.episode_plan_path: {error}')
         if not standalone:
@@ -816,9 +840,23 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                         issues.append('Informer fitting/model-selection and evaluation splits overlap')
             except Exception as error:
                 issues.append(f'Informer artifacts: {error}')
+    training_sources, informer_hashes = {}, {}
+    policy_identity = None
+    if not standalone:
+        try:
+            training_sources = {key: {'path': str(path), 'sha256': file_hash(path)}
+                                for key, path in training_source_paths(root).items()}
+            code_hashes = {key: entry['sha256'] for key, entry in training_sources.items()}
+            code_digest = hashlib.sha256(json.dumps(code_hashes, sort_keys=True,
+                separators=(',', ':')).encode('utf-8')).hexdigest()
+            informer_hashes = {name: file_hash(path) for name, path in artifact_paths.items()}
+            policy_identity = {'training_parameters_sha256': parameters_digest, 'episode_plan_sha256': plan_digest,
+                               'training_code_fingerprint': code_digest, 'informer_artifact_sha256': informer_hashes}
+        except OSError as error:
+            issues.append(f'training_policy_identity: {error}')
     policy_meta = None
     policy_path = None if standalone else system.get('policy', {}).get('checkpoint_path')
-    formal_policy_required = mode in ('run','evaluate') and execution.get('episode_plan_path') is not None
+    formal_policy_required = mode in ('run', 'evaluate')
     policy_metadata_path = None
     if mode in ('run', 'evaluate') or policy_path is not None:
         try:
@@ -828,7 +866,8 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             with torch.random.fork_rng():
                 nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'])
                 policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'],
-                                          data.get('dataset_id'), require_formal=formal_policy_required)
+                                          data.get('dataset_id'), require_formal=formal_policy_required,
+                                          policy_identity=policy_identity)
             if formal_policy_required:
                 policy_metadata_path = policy_path.with_name('metadata.json')
             if mode == 'train' and ppo is not None and policy_meta.get('lambda_gae') != ppo.lambda_gae:
@@ -841,13 +880,14 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         except Exception as error:
             issues.append(f'system.policy.checkpoint_path: {error}')
     prepared.update(predictor=predictor, policy_path=policy_path, policy_metadata=policy_meta,
-                    formal_policy_required=formal_policy_required,
+                    formal_policy_required=formal_policy_required, policy_identity=policy_identity,
+                    training_source_files=training_sources,
                     informer_artifact_paths=artifact_paths)
     result.issues = list(dict.fromkeys(issues))
     if not result.issues:
         scenario_network = (root/'data'/'sumo'/prepared['environment_kwargs']['scenario_name']
                             /'config'/'network_config.json')
-        input_paths = {*paths.values(), *artifact_paths.values(), *prepared['reference_artifacts'], prepared['manifest_path'],
+        input_paths = {*paths.values(), *prepared['reference_artifacts'], prepared['manifest_path'],
                        prepared['metadata_path'], scenario_network, root/'模型2.pdf'}
         if policy_path is not None:
             input_paths.add(policy_path)
@@ -855,6 +895,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             input_paths.add(policy_metadata_path)
         try:
             prepared['input_fingerprints'] = {path: file_hash(path) for path in input_paths}
+            prepared['input_fingerprints'].update({path: informer_hashes[name] for name, path in artifact_paths.items()})
             prepared['input_fingerprints'].update(prepared['trajectory_inputs'])
             if any(prepared['input_fingerprints'][path] != value for path, value in config_hashes.items()):
                 raise ConfigurationError('Configuration changed during validation')

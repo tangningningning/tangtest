@@ -345,17 +345,13 @@ def require_registered_snapshot(archive, slot, episode_id, previous_by_vehicle):
         raise ValueError('GA snapshot differs from frozen task arrivals')
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description='从冻结的 A1 划分生成已选 GA-B 的原始任务到达制品')
     parser.add_argument('--project-root', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     path, manifest = generate_archive(args.project_root, args.config)
     print(json.dumps({'path': str(path), 'tasks': manifest['task_count'], 'slots': manifest['slot_count'],
                       'ga_snapshots': len(manifest['ga_snapshot_slots']),
                       'task_sha256': manifest['canonical_task_batch_sha256'],
                       'files_sha256': manifest['files_sha256']}, ensure_ascii=False))
-
-
-if __name__ == '__main__':
-    main()

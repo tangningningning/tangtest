@@ -241,9 +241,10 @@ def prepare(root, manifest_path):
         return preparation
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description='Prepare declared Informer data without training')
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument('--manifest', required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     print(json.dumps(prepare(args.project_root, args.manifest), ensure_ascii=False, indent=2))
+    return 0

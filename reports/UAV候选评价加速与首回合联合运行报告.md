@@ -1,5 +1,7 @@
 # UAV 候选评价加速与首回合联合运行报告
 
+对应的 60 秒历史运行制品已在本次第四轮清理中删除。本文保留原审计结论和原路径。 [第四轮删除清单](第四轮_历史版本与训练结果统一清理报告.md)
+
 冻结计划的首个 **60 秒回合已完整结算**，实测 **183.92 秒**。本次以轻量化 UAV 模式执行一次联合试验，未进入正式 PPO 批次。第 36 槽的轻量化目标选择由 **13.90 秒降至 2.67 秒**，代理分数、入选目标和最终效用均复现。 [首回合日志](<C:/Users/tangning/Desktop/code/adaptive_cache_mec/results/model2/A1_10h/20261204T114806Z-e6f34d54>) · [回合汇总与资源复核](<C:/Users/tangning/Desktop/code/adaptive_cache_mec/results/model2/A1_10h/uav_greedy_first_joint_episode_summary.json>)
 
 ## 第 36 槽瓶颈与等价验证

@@ -2,11 +2,15 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
+from importlib.metadata import distributions
 import json
 import math
 import os
 from pathlib import Path
 import random
+import sys
+import sysconfig
 from tempfile import NamedTemporaryFile
 
 import numpy as np
@@ -14,6 +18,56 @@ import torch
 
 from training.batch_results import ATOMIC_BATCH_LAYOUT, checkpoint_commit, result_jsonl, run_snapshot, selected_checkpoint
 from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS, policy_state_fingerprint
+
+
+def training_source_paths(root):
+    """复用训练快照与检查点的源码范围。"""
+    files = (
+        'simulation_runner.py', 'core/system_configuration.py',
+        'simulation/simulation_environment.py', 'training/cache_lstm_mappo.py',
+        'training/cache_mappo_training.py', 'training/mappo_checkpoint.py',
+        'training/mappo_monitoring.py', 'training/training_rollout_workers.py', 'training/batch_results.py',
+        'optimization/offloading_ga.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
+        'network/communication_model.py', 'simulation/task_generation.py',
+        'uav/uav_mobility_controller.py', 'uav/uav_target_optimizer.py',
+        'uav/uav_candidate_screening.py', 'uav/uav_predictive_greedy.py',
+        'uav/uav_screening_proxy.py', 'informer/informer_predictor.py',
+        'network/network_topology.py', 'simulation/rsu_service_popularity.py',
+        'core/parameter_initialization.py', 'preparation/prepare_task_arrivals.py',
+        'core/project_configuration.py', 'optimization/solve_snapshot.py',
+        'simulation/request_prewarm.py', 'network/urban_propagation.py', 'network/urban_adaptation.py',
+        'tools/plot_training_results.py',
+    )
+    sources = {'code:' + Path(name).name: root / name for name in files}
+    for package in sorted({Path(name).parent for name in files if '/' in name}):
+        initializer = package / '__init__.py'
+        sources['code:' + initializer.as_posix()] = root / initializer
+    return sources
+
+
+def runtime_environment():
+    """记录当前解释器、Conda 发布包及 pip 安装清单的可比较身份。"""
+    conda_packages = []
+    for path in (Path(sys.prefix) / 'conda-meta').glob('*.json'):
+        record = json.loads(path.read_text(encoding='utf-8'))
+        conda_packages.append({key: record.get(key) for key in
+                               ('name', 'version', 'build', 'subdir', 'fn', 'sha256')})
+    pip_packages = []
+    for package in distributions():
+        if (package.read_text('INSTALLER') or '').strip() != 'pip':
+            continue
+        record = package.read_text('RECORD')
+        pip_packages.append({'name': package.metadata['Name'], 'version': package.version,
+                             'record_sha256': sha256(record.encode('utf-8')).hexdigest() if record else None})
+    return {'python_version': sys.version.split()[0], 'implementation': sys.implementation.name,
+            'abi': sys.implementation.cache_tag, 'platform': sysconfig.get_platform(),
+            'conda_packages': sorted(conda_packages, key=lambda item: item['name']),
+            'pip_packages': sorted(pip_packages, key=lambda item: (item['name'].lower(), item['version'],
+                                                                  item['record_sha256'] or ''))}
+
+
+def runtime_environment_sha256(environment):
+    return sha256(json.dumps(environment, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
 
 
 @dataclass
@@ -40,6 +94,7 @@ def training_identity(settings, source_files, rollout_workers):
         'batch_size': settings['documents']['cache']['complete_episodes_per_batch'],
         'schedule': vars(settings['training_schedule']),
         'runtime': {'numpy': np.__version__, 'torch': str(torch.__version__),
+                    'environment_sha256': runtime_environment_sha256(runtime_environment()),
                     'torch_cpu_threads': torch.get_num_threads(), 'rollout_workers': rollout_workers,
                     'ppo_epochs': settings['ppo'].epochs},
     }

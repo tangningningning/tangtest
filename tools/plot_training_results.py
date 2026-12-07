@@ -472,8 +472,9 @@ class TrainingPlotUpdates:
 
     def _run(self):
         try:
+            runner = Path(__file__).resolve().parents[1] / 'simulation_runner.py'
             result = subprocess.run(
-                [sys.executable, '-B', str(Path(__file__).resolve()), '--run-dir', str(self.run_dir)],
+                [sys.executable, '-B', str(runner), 'plot-training-results', '--run-dir', str(self.run_dir)],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace',
                 timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             if result.returncode:
@@ -513,7 +514,3 @@ def main(argv=None):
         return 1
     print(f'Wrote {count} training figures (PDF and PNG) and two curve CSV files.')
     return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())

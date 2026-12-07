@@ -6,26 +6,54 @@ import multiprocessing
 from os.path import samestat
 from pathlib import Path
 from shutil import rmtree
+import sys
 
 import torch
 
 from training.batch_results import result_jsonl
+from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256
 from training.mappo_monitoring import failure_details, write_failure
 
 
 _system = _policy = _batch = None
+_startup_error = None
 
 
-def _initialize(root, config_path, threads, train_episodes=None):
-    from simulation_runner import IntegratedSystem
+def _verify_worker_identity(root, config_path, threads, train_episodes, input_fingerprints,
+                            training_source_files, executable, environment_sha256):
     from core.system_configuration import validate_configuration
-    global _system
+    if (Path(sys.executable).resolve() != executable
+            or runtime_environment_sha256(runtime_environment()) != environment_sha256):
+        raise ValueError('Rollout worker Python environment differs from the parent run')
     torch.set_num_threads(threads)
     torch.set_num_interop_threads(1)
-    _system = IntegratedSystem(validate_configuration(root, config_path, mode='train', train_episodes=train_episodes))
+    validation = validate_configuration(root, config_path, mode='train', train_episodes=train_episodes)
+    prepared = validation.require_ready()
+    if prepared['input_fingerprints'] != input_fingerprints:
+        raise ValueError('Rollout worker inputs differ from the parent run')
+    if prepared['training_source_files'] != training_source_files:
+        raise ValueError('Rollout worker training source differs from the parent run')
+    return validation
+
+
+def _initialize(*identity):
+    global _system, _startup_error
+    try:
+        validation = _verify_worker_identity(*identity)
+        from simulation_runner import IntegratedSystem
+        _system = IntegratedSystem(validation)
+    except Exception as error:
+        # A raised initializer exception reaches the parent only as BrokenProcessPool.
+        _startup_error = error
+
+
+def _require_worker_ready():
+    if _startup_error is not None:
+        raise _startup_error
 
 
 def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_id=None, batch_id=None):
+    _require_worker_ready()
     from training.cache_mappo_training import FrozenCollectionBatch
     from simulation_runner import ExperimentLog, run_complete_episode
     global _policy, _batch
@@ -68,10 +96,12 @@ def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_
 
 
 class EpisodeWorkers:
-    def __init__(self, settings, workers, threads):
+    def __init__(self, settings, workers, threads, environment_sha256):
         self.pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
             initializer=_initialize, initargs=(settings['root'], settings['paths']['project'], threads,
-                                               settings.get('train_episodes_override')))
+                                               settings.get('train_episodes_override'), settings['input_fingerprints'],
+                                               settings['training_source_files'], Path(sys.executable).resolve(),
+                                               environment_sha256))
 
     def collect(self, system, jobs, episode_ids, log, phase, *, keep_record, on_episode=None,
                 evaluation_policy=None):

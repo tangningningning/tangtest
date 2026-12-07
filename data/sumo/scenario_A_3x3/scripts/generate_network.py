@@ -33,7 +33,7 @@ def write_xml(root: ET.Element, destination: Path) -> None:
     ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
 
 
-def main() -> None:
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Generate the scenario A 3x3 SUMO network.")
     parser.add_argument(
         "--output-dir",
@@ -41,7 +41,7 @@ def main() -> None:
         default=ROOT / "network",
         help="empty directory for the generated .nod.xml, .edg.xml, and .net.xml files",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     network_dir = args.output_dir.resolve()
     network_dir.mkdir(parents=True, exist_ok=True)
 
@@ -111,7 +111,3 @@ def main() -> None:
     ]
     subprocess.run(command, check=True)
     print(f"Generated {node_path.name}, {edge_path.name}, and {net_path.name} using {netconvert}.")
-
-
-if __name__ == "__main__":
-    main()

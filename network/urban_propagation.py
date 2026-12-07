@@ -123,12 +123,22 @@ def flight_segment_blocked(start, end, boxes):
     return bool(_intersects(start, end, low[:, :2], high[:, :2], closed=True)[0])
 
 
-def load_candidate(root, path):
-    config = json.loads(path.read_text(encoding='utf-8'))
-    scene = json.loads((root/config['buildings_path']).read_text(encoding='utf-8'))
-    if config['status'] != 'candidate_only' or scene['coordinate_frame'] != 'model2_xy_m':
-        raise ValueError('候选配置状态或坐标系不符')
-    propagation = UrbanPropagation(scene['scenario_version'], tuple(Building(**b) for b in scene['buildings']),
-        **{key: config[key] for key in ('carrier_hz', 'rsu_antenna_m', 'vehicle_antenna_m',
-                                      'los_excess_db', 'nlos_excess_db', 'flight_clearance_m')})
-    return config, scene, propagation
+def load_urban_scene(scenario_asset, buildings_asset, reference):
+    """从冻结资产读取场景几何，无线参考值由正式配置提供。"""
+    def read_pinned(asset):
+        path, digest = asset
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError(f'Urban scenario input differs from the pinned configuration: {path.name}')
+        return json.loads(content)
+
+    metadata = read_pinned(scenario_asset)
+    scene = read_pinned(buildings_asset)
+    if metadata['status'] != 'candidate_only' or scene['coordinate_frame'] != 'model2_xy_m':
+        raise ValueError('场景资产状态或坐标系不符')
+    return UrbanPropagation(scene['scenario_version'], tuple(Building(**b) for b in scene['buildings']),
+        carrier_hz=reference['carrier_frequency_hz'],
+        los_excess_db=float(reference['los_excess_loss_db']),
+        nlos_excess_db=float(reference['nlos_excess_loss_db']),
+        rsu_antenna_m=metadata['rsu_antenna_m'], vehicle_antenna_m=metadata['vehicle_antenna_m'],
+        flight_clearance_m=metadata['flight_clearance_m'])

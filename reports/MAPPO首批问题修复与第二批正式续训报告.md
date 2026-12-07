@@ -4,7 +4,7 @@
 
 ## 检查点兼容与修复范围
 
-本轮使用 Conda 环境 `adaptive_cache_mec`，运行代码提交为 `561b2dd`，继续显式加载 `config/project_config.final_candidate.json`。经 Git 核对，`request_prewarm.py`、`urban_propagation.py`、`urban_adaptation.py` 与首批 `c18c1a5` 一致，已纳入新检查点的代码身份。原检查点作为只读恢复来源。兼容记录逐文件绑定明确的诊断或恢复改动，未列出的代码、输入身份、冻结清单和运行环境仍须完全一致。错误的 Worker 数、冻结清单或依赖身份在定向核验中被拒绝。 [兼容声明](../config/mappo_checkpoint_compat_c18c1a5.json) · [运行迁移凭据](../results/model2/A1_10h/20261205T093933Z-948e531b/checkpoint_migration.json)
+本轮使用 Conda 环境 `adaptive_cache_mec`，运行代码提交为 `561b2dd`，继续显式加载 `config/project_config.final_candidate.json`。经 Git 核对，`request_prewarm.py`、`urban_propagation.py`、`urban_adaptation.py` 与首批 `c18c1a5` 一致，已纳入新检查点的代码身份。原检查点作为只读恢复来源。兼容记录逐文件绑定明确的诊断或恢复改动，未列出的代码、输入身份、冻结清单和运行环境仍须完全一致。错误的 Worker 数、冻结清单或依赖身份在定向核验中被拒绝。 [兼容声明](archive/checkpoint_compat/mappo_checkpoint_compat_c18c1a5.json) · [运行迁移凭据](../results/model2/A1_10h/20261205T093933Z-948e531b/checkpoint_migration.json)
 
 | 修改范围 | 实际修改 |
 |---|---|

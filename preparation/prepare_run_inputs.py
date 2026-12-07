@@ -53,10 +53,6 @@ def load_inputs(project_root, config_path):
         'simulation/simulation_environment.py', 'network/communication_model.py', 'optimization/cpu_kkt.py', 'optimization/offloading_ga.py',
         'optimization/solve_snapshot.py', 'optimization/cloud_kkt.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py',
         'core/project_configuration.py'))}
-    urban_path = docs['system']['communication'].get('urban_scenario_path')
-    if urban_path is not None:
-        scenario = resolved_path(root,urban_path)
-        protocol_files.update((scenario, resolved_path(root,json.loads(scenario.read_text(encoding='utf-8'))['buildings_path'])))
     return dict(root=root, docs=docs, kwargs=kwargs, manifest=manifest, splits=splits,
                 metadata=metadata, trajectory=trajectory, vehicle_count=counts,
                 manifest_path=manifest_path,
@@ -686,7 +682,3 @@ def main(argv=None):
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
         print(json.dumps(dict(status='blocked', reason=str(error)), ensure_ascii=False, indent=2))
         return 2
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())
