@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+import sys
 
 import torch
 
@@ -21,7 +22,7 @@ from optimization.offloading_ga import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
 from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import TriggerParameters, PPOParameters, TrainingSchedule
-from training.mappo_checkpoint import training_source_paths
+from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256, training_source_paths
 from informer.informer_predictor import InformerParameters, InformerPredictor, FORMAL_INFORMER_CHECKPOINT
 from uav.uav_mobility_controller import MotionParameters, joint_trajectory
 
@@ -37,6 +38,24 @@ def file_hash(path):
         for block in iter(lambda: stream.read(1024*1024), b''):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _validate_environment_lock(path):
+    """Return the verified runtime identity and the digest of the lock bytes read."""
+    raw = path.read_bytes()
+    lock = json.loads(raw.decode('utf-8-sig'))
+    if (not isinstance(lock, dict) or type(lock.get('schema_version')) is not int
+            or lock['schema_version'] != 1 or lock.get('environment') != 'adaptive_cache_mec'):
+        raise ConfigurationError('Invalid adaptive_cache_mec environment lock schema')
+    identity = lock.get('identity')
+    digest = lock.get('identity_sha256')
+    if not isinstance(identity, dict) or runtime_environment_sha256(identity) != digest:
+        raise ConfigurationError('Environment lock identity SHA256 does not match its contents')
+    if Path(sys.prefix).name.casefold() != lock['environment']:
+        raise ConfigurationError('Active Conda environment must be adaptive_cache_mec')
+    if runtime_environment_sha256(runtime_environment()) != digest:
+        raise ConfigurationError('Active Python/Conda packages differ from environment.lock.json')
+    return digest, hashlib.sha256(raw).hexdigest()
 
 
 def resolved_path(root, value):
@@ -146,6 +165,10 @@ def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_fo
             raise ConfigurationError('Formal policy has no valid source configuration fingerprint')
         if not policy_identity:
             raise ConfigurationError('Formal policy checking requires the active training identity')
+        environment_digest = policy_identity.get('training_environment_sha256')
+        if (not isinstance(environment_digest, str)
+                or re.fullmatch(r'[0-9a-f]{64}', environment_digest) is None):
+            raise ConfigurationError('Formal policy checking requires a valid training environment identity')
         mismatches = [name for name, value in policy_identity.items() if name not in meta or meta[name] != value]
         if mismatches:
             raise ConfigurationError('Formal policy training identity mismatch: ' + ', '.join(mismatches))
@@ -289,6 +312,9 @@ def verify_reference_artifacts(root, project_path, topology_id):
 
 def verify_configuration_fingerprints(prepared):
     """执行入口拒绝使用自预检查后已变化的配置和制品。"""
+    lock = prepared['paths']['environment_lock']
+    if file_hash(lock) != prepared['environment_lock_sha256']:
+        raise ConfigurationError(f'Validated environment lock fingerprint changed: {lock}')
     for path, expected in prepared['input_fingerprints'].items():
         if file_hash(path) != expected:
             raise ConfigurationError(f'Validated input fingerprint changed: {path}')
@@ -386,6 +412,12 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         parameters_digest = None if standalone else training_parameters_sha256(docs)
     except (OSError, ValueError, KeyError, TypeError) as error:
         result.issues.append(f'configuration_files: {error}')
+        return result
+    paths['environment_lock'] = root/'environment.lock.json'
+    try:
+        environment_digest, environment_lock_sha256 = _validate_environment_lock(paths['environment_lock'])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        result.issues.append(f'environment.lock.json: {error}')
         return result
     system, cache, uav = docs['system'], docs.get('cache', {}), docs['uav']
     experiment = docs.get('experiment')
@@ -851,7 +883,8 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                 separators=(',', ':')).encode('utf-8')).hexdigest()
             informer_hashes = {name: file_hash(path) for name, path in artifact_paths.items()}
             policy_identity = {'training_parameters_sha256': parameters_digest, 'episode_plan_sha256': plan_digest,
-                               'training_code_fingerprint': code_digest, 'informer_artifact_sha256': informer_hashes}
+                               'training_code_fingerprint': code_digest, 'informer_artifact_sha256': informer_hashes,
+                               'training_environment_sha256': environment_digest}
         except OSError as error:
             issues.append(f'training_policy_identity: {error}')
     policy_meta = None
@@ -882,12 +915,12 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
     prepared.update(predictor=predictor, policy_path=policy_path, policy_metadata=policy_meta,
                     formal_policy_required=formal_policy_required, policy_identity=policy_identity,
                     training_source_files=training_sources,
-                    informer_artifact_paths=artifact_paths)
+                    informer_artifact_paths=artifact_paths, environment_lock_sha256=environment_lock_sha256)
     result.issues = list(dict.fromkeys(issues))
     if not result.issues:
         scenario_network = (root/'data'/'sumo'/prepared['environment_kwargs']['scenario_name']
                             /'config'/'network_config.json')
-        input_paths = {*paths.values(), *prepared['reference_artifacts'], prepared['manifest_path'],
+        input_paths = {*config_hashes, *prepared['reference_artifacts'], prepared['manifest_path'],
                        prepared['metadata_path'], scenario_network, root/'模型2.pdf'}
         if policy_path is not None:
             input_paths.add(policy_path)
@@ -899,6 +932,8 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             prepared['input_fingerprints'].update(prepared['trajectory_inputs'])
             if any(prepared['input_fingerprints'][path] != value for path, value in config_hashes.items()):
                 raise ConfigurationError('Configuration changed during validation')
+            if file_hash(paths['environment_lock']) != environment_lock_sha256:
+                raise ConfigurationError('Environment lock changed during validation')
             result.prepared = prepared
         except (OSError, ConfigurationError) as error:
             result.issues.append(f'input_fingerprints: {error}')

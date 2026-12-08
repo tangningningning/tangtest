@@ -95,6 +95,32 @@ def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_
             failure.add_note(f'Could not close worker log: {error!r}')
 
 
+def _forward_child_diagnostics(log, directories, futures):
+    """Forward each worker log once and use its returned summary if no row was written."""
+    destination = getattr(log, 'diagnostic_log', None) or log
+    errors = []
+    for index, folder in enumerate(directories):
+        fallback = None
+        if index < len(futures):
+            future = futures[index]
+            if not future.cancelled() and future.exception() is None:
+                status, summary, _, _ = future.result()
+                if status != 'completed':
+                    fallback = summary
+        try:
+            for row in result_jsonl(folder / 'diagnostics.jsonl'):
+                destination.write('diagnostics', row)
+                if row == fallback:
+                    fallback = None
+            if fallback is not None:
+                destination.write('diagnostics', fallback)
+        except Exception as error:
+            error.add_note(f'Worker diagnostics source: {folder}')
+            errors.append(error)
+    if errors:
+        raise ExceptionGroup('Could not forward all worker diagnostics', errors)
+
+
 class EpisodeWorkers:
     def __init__(self, settings, workers, threads, environment_sha256):
         self.pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
@@ -119,19 +145,7 @@ class EpisodeWorkers:
         submitting = False
         worker_processes = {}
         operation, episode_id, fingerprint = 'worker_policy', None, None
-        reporting = set()
-
-        def report_child_failures(error):
-            destination = getattr(log, 'diagnostic_log', None) or log
-            try:
-                for folder in directories:
-                    for row in result_jsonl(folder / 'diagnostics.jsonl'):
-                        key = (row.get('episode_id'), row.get('phase'), row.get('current_slot'))
-                        if key not in reporting:
-                            destination.write('diagnostics', row)
-                            reporting.add(key)
-            except BaseException as log_error:
-                error.add_note(f'Could not forward worker diagnostics: {log_error!r}')
+        status = None
 
         try:
             fingerprint = system.networks.fingerprint()
@@ -150,6 +164,7 @@ class EpisodeWorkers:
             # Future 缓存先完成的结果，主进程只按冻结回合顺序输出及合并。
             for index, (episode_id, folder, future) in enumerate(zip(episode_ids, directories, futures, strict=True)):
                 operation = 'worker_result'
+                status = None
                 status, summary, rng, motion_metrics = future.result()
                 operation = 'worker_log_merge'
                 if on_episode is not None:
@@ -164,10 +179,6 @@ class EpisodeWorkers:
                         raise ValueError('Worker returned an incomplete or foreign policy rollout')
                     torch.set_rng_state(torch.tensor(list(rng), dtype=torch.uint8))
                 outcomes.append(EpisodeOutcome(episode_id, status, record, summary, motion_metrics))
-            # 把已返回的子进程异常写入主日志，暂存随清理机制释放。
-            for outcome in outcomes:
-                if outcome.status != 'completed':
-                    (getattr(log, 'diagnostic_log', None) or log).write('diagnostics', outcome.summary)
             return outcomes
         except BaseException as error:
             failure = error
@@ -202,10 +213,11 @@ class EpisodeWorkers:
                             worker_id=None, worker_exit_status='pool_closed',
                             worker_states=[{'worker_id': p.name, 'process_id': pid, 'exitcode': p.exitcode}
                                            for pid, p in worker_processes.items()]))
-                    report_child_failures(failure)
                 if (staging.resolve() != staging or
                         not samestat(staging.stat(follow_symlinks=False), owned_directory)):
                     raise RuntimeError(f'Worker temporary directory identity changed: {staging}')
+                # Keep all staged evidence if the destination fails or a worker log cannot be read.
+                _forward_child_diagnostics(log, directories, futures)
                 rmtree(staging)
             except BaseException as cleanup_error:
                 write_failure(log, cleanup_error, failure_details(

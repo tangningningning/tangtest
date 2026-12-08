@@ -4,7 +4,7 @@
 
 在项目根目录使用 `adaptive_cache_mec` 环境。正式程序入口为 `simulation_runner.py`，唯一运行配置为 `config/project_config.json`。省略 `--config` 时使用同一文件。
 
-[Windows 环境锁定清单](environment.lock.json)记录 Python、Conda 包的归档 SHA256 和 pip 安装清单的 SHA256。训练检查点和 Worker 启动校验使用当前环境的身份摘要，正式发布的策略侧车也记录训练环境摘要。
+[Windows 环境锁定清单](environment.lock.json)记录 Python、Conda 包的归档 SHA256 和 pip 安装清单的 SHA256。正式预检要求使用清单登记的 Conda 环境名称和包身份。训练检查点、Worker 启动和正式策略发布及加载都校验对应的环境摘要。
 
 ### 从头训练
 
@@ -26,7 +26,7 @@ python -B -X utf8 simulation_runner.py validate --for-mode evaluate
 
 两种模式均从 `runtime.policy.checkpoint_path` 读取已发布的正式策略。当前配置为空。新训练正常结算或达到早停条件，并选出训练后的策略时，在该运行目录发布 `mappo_formal/cache_policy_best.pt` 和同目录的 `metadata.json`。登记时核对发布运行的配置、冻结回合计划与 DEV 选模来源，并保留配对的元数据。
 
-正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品和模型结构。发布时的原始配置 SHA256 用于追溯来源；登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
+正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
 
 `run` 还需要在 `runtime.execution.episodes_by_mode.run` 声明开发回合，绑定已登记的任务档案划分、任务种子及该划分的首槽，并提供显式 Torch 种子。当前该列表为空。`evaluate` 从冻结回合计划读取独立评价回合。
 

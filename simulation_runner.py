@@ -130,6 +130,8 @@ class ExperimentLog:
     def merge_episode_logs(self, directory):
         """按冻结回合顺序追加工作进程日志与原始任务摘要。"""
         for path in sorted(directory.glob('*.jsonl')):
+            if path.stem == 'diagnostics':
+                continue  # EpisodeWorkers forwards these to the run diagnostic log.
             with path.open(encoding='utf-8') as stream:
                 for line in stream:
                     record = json.loads(line)
@@ -857,10 +859,11 @@ def publish_selected_policy(system, directory, candidate, *, training_environmen
     if metadata.get('trained') is not True or metadata.get('artifact_scope') != 'selection_candidate':
         return None
     p = system.settings
+    if training_environment_sha256 != p['policy_identity']['training_environment_sha256']:
+        raise ConfigurationError('Policy publication environment differs from the locked training identity')
     metadata['artifact_scope'] = 'formal_selected'
     metadata['selection_source'] = candidate['source']
     metadata['training_configuration_sha256'] = p['input_fingerprints'][p['paths']['project']]
-    metadata['training_environment_sha256'] = training_environment_sha256
     metadata.update(p['policy_identity'])
     final = Path(directory)/'mappo_formal'
     if final.exists():
@@ -877,10 +880,15 @@ def publish_selected_policy(system, directory, candidate, *, training_environmen
         load_policy(deepcopy(system.networks), path, data['feature_statistics_id'], p['splits'], data['dataset_id'],
                     require_formal=True, policy_identity=p['policy_identity'])
         pending.rename(final)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        sidecar.unlink(missing_ok=True)
-        pending.rmdir()
+    except BaseException as error:
+        for artifact in (path, sidecar, pending):
+            try:
+                if artifact == pending:
+                    pending.rmdir()
+                else:
+                    artifact.unlink(missing_ok=True)
+            except BaseException as cleanup_error:
+                error.add_note(f'Could not remove failed policy publication artifact {artifact}: {cleanup_error!r}')
         raise
     return final/path.name
 
@@ -1088,6 +1096,9 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     p = system.settings
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     snapshot = configuration_snapshot(system)
+    environment_digest = snapshot['experiment_version']['conda']['identity_sha256']
+    if environment_digest != p['policy_identity']['training_environment_sha256']:
+        raise ConfigurationError('Python environment changed after validation of the locked identity')
     if resume_train_checkpoint is not None:
         resume_train_checkpoint = selected_checkpoint(resume_train_checkpoint)
     snapshot['resume_training_checkpoint'] = resume_train_checkpoint
@@ -1120,7 +1131,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     try:
         if system.mode == 'train':
             identity = training_identity(p, snapshot['source_files'], rollout_workers)
-            if identity['runtime']['environment_sha256'] != snapshot['experiment_version']['conda']['identity_sha256']:
+            if identity['runtime']['environment_sha256'] != environment_digest:
                 raise ConfigurationError('Python environment changed while starting the run')
             log.write('run', {'status': 'running', 'mode': 'train', 'output_directory': log.directory,
                               'planned_training_episodes': len(jobs), 'rollout_workers': rollout_workers,
