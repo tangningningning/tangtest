@@ -8,12 +8,14 @@
 
 ### 从头训练
 
+只有 `validate --for-mode train` 显示 `ready=true`，且研究者已经确认数据来源和校准适用性时，才启动下方命令。当前 RSU/UAV 总上行带宽为 10/8 MHz。基于该配置的 [校准候选](results/model2/A1_10h/calibration_10_8_candidate/calibration_manifest.json) 仍待审核，预检会阻止训练。
+
 ```powershell
 conda activate adaptive_cache_mec
 python -B -u -X utf8 simulation_runner.py train --config config/project_config.json --rollout-workers 2
 ```
 
-当前配置的策略路径为空，以上命令从冻结计划的第一回合初始化。冻结计划包含 496 个 TRAIN 回合、20 个 DEV 选模回合和 20 个独立评价回合。只有显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
+以上命令从冻结计划的第一回合初始化。冻结计划包含 496 个 TRAIN 回合、20 个 DEV 选模回合和 20 个独立评价回合。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
 
 ### 开发回放与独立评价
 
@@ -28,7 +30,7 @@ python -B -X utf8 simulation_runner.py validate --for-mode evaluate
 
 正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
 
-`run` 还需要在 `runtime.execution.episodes_by_mode.run` 声明开发回合，绑定已登记的任务档案划分、任务种子及该划分的首槽，并提供显式 Torch 种子。当前该列表为空。`evaluate` 从冻结回合计划读取独立评价回合。
+`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的完整窗口 22201–25800 s，任务和 Torch 种子均登记为 20261203。20 个 DEV 选模回合和 20 个独立评价回合各自来自冻结回合计划。
 
 对应预检显示 `ready=true` 后，使用以下命令。
 
@@ -75,12 +77,45 @@ python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 
 ## 外置数据与制品
 
-GitHub 仓库不包含全部大型实验制品。从实验人员保存的冻结制品包恢复到项目对应路径，按 [制品清单](data/artifact_inventory.json) 核对文件相对路径、大小和 SHA256。清单覆盖主要轨迹和模型制品，其他配置指定的依赖以对应清单、权重侧车或正式预检为准。
+从研究者处取得与 [冻结包清单](data/a1_10h_frozen_bundle_manifest.json) 匹配的 A1_10h ZIP。当前包保存在 `C:\Users\tangning\Desktop\code\adaptive_cache_mec_artifacts\`，尚待登记经批准的远程存储地址。包名包含数据集 ID 和轨迹 SHA256。ZIP 的 SHA256 为 `7c024c247fe6a81a248c8153209e5be28c003868d92ea0eefab24559b902b43c`。
+
+在项目根目录运行以下 PowerShell。脚本先核验 ZIP 和工作区已有文件，再按原始相对路径提取缺失制品。
+
+```powershell
+$assetDirectory = 'C:\Users\tangning\Desktop\code\adaptive_cache_mec_artifacts'
+$manifest = Get-Content -Raw -Encoding utf8 data/a1_10h_frozen_bundle_manifest.json | ConvertFrom-Json
+$archivePath = Join-Path $assetDirectory ($manifest.dataset_id + '__' + $manifest.trajectory_sha256 + '.zip')
+$expectedHash = '7c024c247fe6a81a248c8153209e5be28c003868d92ea0eefab24559b902b43c'
+if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine $expectedHash) { throw 'Frozen ZIP SHA256 mismatch' }
+$projectRoot = (Get-Location).Path
+foreach ($asset in $manifest.files) {
+    $target = Join-Path $projectRoot $asset.path
+    if ((Test-Path -LiteralPath $target) -and
+        ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ine $asset.sha256)) {
+        throw "Existing file differs from the frozen version: $($asset.path)"
+    }
+}
+$archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+try {
+    foreach ($asset in $manifest.files) {
+        $target = Join-Path $projectRoot $asset.path
+        if (-not (Test-Path -LiteralPath $target)) {
+            $entry = $archive.GetEntry($asset.path)
+            if ($null -eq $entry -or $entry.Length -ne $asset.size_bytes) { throw "ZIP entry mismatch: $($asset.path)" }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target)
+        }
+        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ine $asset.sha256) { throw "SHA256 mismatch: $($asset.path)" }
+    }
+} finally {
+    $archive.Dispose()
+}
+```
 
 | 制品 | 用途和获取方式 |
 | --- | --- |
 | A1_10h 轨迹与逐秒车辆计数 | MAPPO、Informer 样本制备和 GA 快照共用。恢复到 `data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv` 与 `statistics/vehicle_count_per_second.csv`（相对于同一个 `A1_10h` 目录）。对应 `run_metadata.json` 已随仓库提供。重新采集仅用于新的实验，流程见下节。 |
-| 冻结划分、回合计划、缓存统计和校准制品 | 正式 MAPPO 需要 `split_manifest.json`、`results/model2/A1_10h/mappo_preparation/episode_plan.json`，以及 `results/model2/A1_10h/urban_calibration/` 内的 `cache_statistics.json`、`service_reference_delays.json`、`calibration_manifest.json` 和 `calibration_task_manifest.json`。按当前正式配置恢复对应版本。 |
+| 冻结划分、回合计划、校准任务与缓存统计 | 冻结包包括拆分清单、回合计划和原校准任务。10/8 MHz 的参考时延、阈值和训练统计候选须经审核并正式发布，`urban_calibration/` 保留 20/20 MHz 历史记录。 |
 | Informer XY 统计和权重 | MAPPO 推理需要 `data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json` 与 `results/model2/A1_10h/informer_v1/informer_best.pt`，权重须和 `informer_best.pt.sha256.json` 匹配。正式权重优先从冻结制品包获取。独立实验的重训入口见 `simulation_runner.py train-informer --help`。 |
 | Informer NPZ | `train.npz` 和 `development.npz` 供 Informer 重训与离线样本检查。MAPPO 使用清单的样本摘要和已训练权重。独立实验的样本准备入口见 `simulation_runner.py prepare-informer-data --help`。 |
 | 冻结任务 JSONL | `data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/` 中的 `task_records.jsonl` 与 `dataset_manifest.json` 用于登记的 GA 快照复验和开发回放。正式 MAPPO 训练和开发选模按回合计划使用轨迹与冻结随机种子生成当槽任务。参考时延重校准使用另行登记的校准任务批次。 |

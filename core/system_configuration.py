@@ -283,9 +283,11 @@ def verify_reference_artifacts(root, project_path, topology_id):
     manifest_path = directory/'calibration_manifest.json'
     reference_path = directory/'service_reference_delays.json'
     task_path = directory/'calibration_task_manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
+    if manifest.get('status') == 'candidate_only_approval_required':
+        raise ConfigurationError(f'Calibration {manifest["calibration_id"]} requires approval and formal publication')
     task = json.loads(task_path.read_text(encoding='utf-8-sig'))
     reference = json.loads(reference_path.read_text(encoding='utf-8-sig'))
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
     basis = calibration_basis_sha256(project)
     referenced_files = {path.name: file_hash(path) for path in (reference_path, task_path)}
     method = settings['aggregation']
@@ -477,7 +479,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                                                 optional=('supply_gap_threshold','rising_edge_only'))
     weights = construct(UtilityWeights, cache.get('utility'), 'cache.utility')
     seed = cache.get('torch_random_seed')
-    fresh_training = mode == 'train' and system.get('policy', {}).get('checkpoint_path') is None
+    fresh_training = mode == 'train'
     if (fresh_training or (not standalone and seed is not None)) and (
             type(seed) is not int or not -(2**63) <= seed < 2**64):
         issues.append('cache.torch_random_seed: explicit valid Torch integer required for fresh training')
@@ -888,25 +890,22 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         except OSError as error:
             issues.append(f'training_policy_identity: {error}')
     policy_meta = None
-    policy_path = None if standalone else system.get('policy', {}).get('checkpoint_path')
     formal_policy_required = mode in ('run', 'evaluate')
+    policy_path = None
     policy_metadata_path = None
-    if mode in ('run', 'evaluate') or policy_path is not None:
+    if formal_policy_required:
         try:
-            policy_path = resolved_path(root, policy_path)
+            policy_path = resolved_path(root, system.get('policy', {}).get('checkpoint_path'))
             if network is None or 'node_ids' not in prepared or 'splits' not in prepared:
                 raise ConfigurationError('Policy checking requires valid network/node/split definitions')
             with torch.random.fork_rng():
                 nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'])
                 policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'],
-                                          data.get('dataset_id'), require_formal=formal_policy_required,
+                                          data.get('dataset_id'), require_formal=True,
                                           policy_identity=policy_identity)
-            if formal_policy_required:
-                policy_metadata_path = policy_path.with_name('metadata.json')
-            if mode == 'train' and ppo is not None and policy_meta.get('lambda_gae') != ppo.lambda_gae:
-                raise ConfigurationError('Training checkpoint lambda_gae differs from current configuration')
+            policy_metadata_path = policy_path.with_name('metadata.json')
             selected = {j['split_id'] for j in prepared.get('jobs', []) if isinstance(j, dict) and 'split_id' in j}
-            if mode != 'train' and selected & set(policy_meta['training_split_ids']):
+            if selected & set(policy_meta['training_split_ids']):
                 issues.append('Policy training and execution splits overlap')
             if mode == 'evaluate' and selected & set(policy_meta.get('selection', {}).get('split_ids', ())):
                 issues.append('Policy model selection and final evaluation splits overlap')
