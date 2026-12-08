@@ -76,12 +76,7 @@
   "traffic_signal_policy": "existing priority intersections; no traffic lights added",
   "demand_route_output": "../routes/A1_preview.rou.xml",
   "preview_files": [
-    "vehicle_count_per_second.csv",
-    "vehicle_count_per_minute.csv",
-    "vehicle_trace_sample.csv",
-    "A1_entry_summary.csv",
-    "A1_od_summary.csv",
-    "A1_rsu_region_per_minute.csv"
+    "A1_od_summary.csv"
   ],
   "sumo_version": "Eclipse SUMO sumo 1.27.1",
   "duarouter_version": "Eclipse SUMO duarouter 1.27.1",

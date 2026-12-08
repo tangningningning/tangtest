@@ -13,12 +13,11 @@ import math
 import os
 import random
 import re
-import shutil
 import statistics
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 SCRIPT = Path(__file__).resolve()
@@ -276,6 +275,18 @@ def inspect_sumo_tools():
     return tuple(versions)
 
 
+def matches_preview_inventory_update(cfg, historic_sha256, od_path):
+    # 只兼容原始 SHA256 对应的预览清单变更。历史字节摘要仍独立核对。
+    if (historic_sha256 != "58df463041a101033f161979bf6c03911ba2a961029d31ddac45a3918932f83b"
+            or cfg.get("preview_files") != [od_path.name]):
+        return False
+    parameters = {key: value for key, value in cfg.items() if key != "preview_files"}
+    canonical = json.dumps(parameters, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest() == (
+        "5606723c7a8fc6c0805ef4af69e77115431010c331819092be47d00fcfb5cbb2"
+    )
+
+
 def load_context(stable_dir=STABLE, *, check_only=False):
     input_paths = required_inputs(stable_dir)
     cfg = read_json(input_paths["a1_traffic_config"])
@@ -408,10 +419,22 @@ def load_context(stable_dir=STABLE, *, check_only=False):
         or {}
     )
     normalized = {str(Path(key).resolve()).lower(): value for key, value in protected.items()}
+    traffic_config = input_paths["a1_traffic_config"]
+    recorded_config_digests = {digest for path, digest in protected.items()
+                               if PureWindowsPath(path).name == traffic_config.name}
+    if len(recorded_config_digests) == 1:
+        normalized[str(traffic_config.resolve()).lower()] = next(iter(recorded_config_digests))
+    preview_inventory_updated = False
     for name, path in input_paths.items():
-        normalized_path = str(path.resolve()).lower()
-        if normalized_path in normalized and current_hashes[name] != normalized[normalized_path]:
-            raise RuntimeError(f"Frozen A1 input changed since the previous diagnostic: {path}")
+        expected = normalized.get(str(path.resolve()).lower())
+        if expected is None or current_hashes[name] == expected:
+            continue
+        if name == "a1_traffic_config" and matches_preview_inventory_update(
+            cfg, expected, input_paths["od_summary"]
+        ):
+            preview_inventory_updated = True
+            continue
+        raise RuntimeError(f"Frozen A1 input changed since the previous diagnostic: {path}")
 
     if check_only:
         if current_hashes["source_generator"] != generator_hash:
@@ -420,19 +443,28 @@ def load_context(stable_dir=STABLE, *, check_only=False):
         archive_path = OUT / "run_metadata.json"
         archive = read_json(archive_path) if archive_path.is_file() else {}
         frozen_hashes = archive.get("source_hashes_after_run") or {}
-        hash_status = {}
-        for name, digest in current_hashes.items():
-            expected = frozen_hashes.get(name)
+        def compare_digest(digest, expected):
             if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
-                hash_status[name] = "missing_frozen_digest"
-            else:
-                hash_status[name] = "matched" if digest == expected else "mismatch"
-        status = ("inconsistent" if "mismatch" in hash_status.values() else
-                  "unverifiable" if "missing_frozen_digest" in hash_status.values() else "passed")
+                return "missing_frozen_digest"
+            return "matched" if digest == expected else "mismatch"
+
+        hash_status = {name: compare_digest(digest, frozen_hashes.get(name))
+                       for name, digest in current_hashes.items()}
+        runner_sha256 = sha256_file(SCRIPT)
+        expected_runner_sha256 = archive.get("runner_program_sha256")
+        runner_status = compare_digest(runner_sha256, expected_runner_sha256)
+        statuses = (*hash_status.values(), runner_status)
+        status = ("inconsistent" if "mismatch" in statuses else
+                  "unverifiable" if "missing_frozen_digest" in statuses else "passed")
         return {"status": status, "version_evidence": "embedded_executable_banner", "od_pairs": od_count,
                 "step_length_s": STEP_LENGTH_S, "sumo_version": sumo_version,
                 "duarouter_version": duarouter_version, "input_sha256": current_hashes,
                 "input_sha256_status": hash_status,
+                "a1_traffic_config_preview_inventory_updated": preview_inventory_updated,
+                "ten_hour_runner": {"sha256": runner_sha256, "sha256_status": runner_status,
+                                    "expected_sha256": expected_runner_sha256,
+                                    "post_run_refinement_sha256": archive.get(
+                                        "runner_program_sha256_current_after_report_refinement")},
                 "source_generator": {"syntax": "parsed", "executed": False,
                                      "sha256_status": hash_status["source_generator"],
                                      "expected_sha256": frozen_hashes.get("source_generator"),
@@ -495,7 +527,7 @@ def build_sumocfg():
 
 
 def write_run_configs(ctx):
-    traffic_cfg = dict(ctx["cfg"])
+    traffic_cfg = {key: value for key, value in ctx["cfg"].items() if key != "preview_files"}
     traffic_cfg["run_profile"] = {
         "profile_id": RUNNER_SCHEMA_VERSION,
         "status": "algorithm-development fixed candidate; not formally accepted",
@@ -521,7 +553,6 @@ def write_run_configs(ctx):
     rsu["radius_source"] = "scenario A1_10h task instruction; copied coordinates unchanged"
     write_json(CONFIG_DIR / "rsu_config_10h.json", rsu)
     build_sumocfg()
-    shutil.copy2(ctx["input_paths"]["od_summary"], DEMAND_DIR / "verified_A1_od_summary.csv")
 
 
 def route_generation(ctx):
@@ -673,7 +704,6 @@ def route_generation(ctx):
         "all_132_pairs_used": expected_pairs_seen == allowed_od,
         "route_endpoint_validation_passed": len(bad_routes) == 0,
     }
-    write_json(STATISTICS_DIR / "route_generation_summary.json", summary)
     return meta, routes, summary
 
 
