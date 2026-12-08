@@ -180,36 +180,7 @@ def _identity_differences(saved, current):
     return ', '.join(mismatches) or 'identity keys differ'
 
 
-def _verify_diagnostic_migration(path, payload, identity, compatibility):
-    """一次性核对列明的旧检查点与诊断改动，未列字段逐项保持严格一致。"""
-    original = payload['identity']
-    snapshot = json.loads((path.parent/'configuration_snapshot.json').read_text(encoding='utf-8'))
-    previous_code = {key: val['sha256'] for key,val in snapshot['source_files'].items() if key.startswith('code:')}
-    if (compatibility['kind'] != 'model2_mappo_checkpoint_diagnostic_migration'
-            or payload['schema_version'] != compatibility.get('source_schema_version',1)
-            or path.parent.name != compatibility['source_run_id']
-            or snapshot['experiment_version']['git']['commit'] != compatibility['source_git_commit']
-            or payload['log_boundary']['run_id'] != path.parent.name
-            or payload['progress']['completed_episodes'] != compatibility['source_completed_episodes']
-            or payload['policy_fingerprint'] != compatibility['source_policy_fingerprint']
-            or previous_code != original['code']):
-        raise ValueError('旧检查点、原始日志与已审核的迁移范围不一致')
-    runtime = dict(original['runtime'], rollout_workers=snapshot['rollout_workers'],
-                   ppo_epochs=snapshot['configurations']['cache']['ppo']['epochs'])
-    if runtime != identity['runtime'] or original['batch_size'] != snapshot['configurations']['cache']['complete_episodes_per_batch']:
-        raise ValueError('检查点运行环境与原始 Worker、Torch 线程或 PPO 批次设置不一致')
-    code = dict(original['code'])
-    for key, entry in compatibility['code_changes'].items():
-        if (code.get(key) != entry['before'] or identity['code'].get(key) != entry['after']
-                or not entry['reason']):
-            raise ValueError(f'迁移代码未通过逐文件绑定 {key}')
-        code[key] = entry['after']
-    migrated_identity = dict(original, code=code, runtime=runtime)
-    if migrated_identity != identity:
-        raise ValueError('迁移范围外的训练身份不匹配: ' + _identity_differences(migrated_identity, identity))
-
-
-def restore_training_checkpoint(path, identity, trainer, *, compatibility=None):
+def restore_training_checkpoint(path, identity, trainer):
     """严格核对冻结输入与边界账目，然后还原网络、优化器及随机状态。"""
     path = selected_checkpoint(path)
     payload = torch.load(path, map_location='cpu', weights_only=True)
@@ -217,8 +188,6 @@ def restore_training_checkpoint(path, identity, trainer, *, compatibility=None):
         raise ValueError('Unsupported training checkpoint kind')
     boundary = payload.get('log_boundary') or {}
     if boundary.get('result_layout') == ATOMIC_BATCH_LAYOUT:
-        if compatibility is not None:
-            raise ValueError('Legacy diagnostic migration does not apply to published training batches')
         commit = checkpoint_commit(path)
         if (commit['run_id'] != boundary.get('run_id')
                 or commit['batch_id'] != boundary.get('batch_id')
@@ -231,11 +200,9 @@ def restore_training_checkpoint(path, identity, trainer, *, compatibility=None):
         if not end or any(end[-1].get(key) != payload['progress'][key]
                           for key in ('completed_episodes', 'ppo_updates', 'stage')):
             raise ValueError('Legacy training checkpoint is ahead of its recorded complete boundary')
-    if compatibility is not None and payload.get('schema_version') in (1,2):
-        _verify_diagnostic_migration(path, payload, identity, compatibility)
-    elif payload.get('schema_version') != 2:
+    if payload.get('schema_version') != 2:
         raise ValueError('Unsupported training checkpoint schema version')
-    elif payload.get('identity') != identity:
+    if payload.get('identity') != identity:
         raise ValueError('Training checkpoint identity mismatch: ' + _identity_differences(payload.get('identity'), identity))
     progress = TrainingProgress(**payload['progress'])
     size, count = identity['batch_size'], len(identity['jobs'])

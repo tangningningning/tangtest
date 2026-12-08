@@ -71,6 +71,8 @@ python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 
 新运行把已结算日志和训练检查点发布到 `batches/batch-<累计训练回合数>/`。该目录的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线只读取这些批次，历史运行仍按原边界文件统计。续训可把新运行目录或具体批次内的 `training_checkpoint.pt` 传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，相应 DEV 策略独立保存在 `evaluation_strategies/`。这两类文件均不作为续训入口。
 
+`reports/archive/checkpoint_compat/` 中的文件记录历史实验的一次性迁移，仅供追溯。当前续训要求检查点身份与本次训练身份一致。
+
 ## 外置数据与制品
 
 GitHub 仓库不包含全部大型实验制品。从实验人员保存的冻结制品包恢复到项目对应路径，按 [制品清单](data/artifact_inventory.json) 核对文件相对路径、大小和 SHA256。清单覆盖主要轨迹和模型制品，其他配置指定的依赖以对应清单、权重侧车或正式预检为准。

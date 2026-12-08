@@ -894,7 +894,7 @@ def publish_selected_policy(system, directory, candidate, *, training_environmen
 
 
 def train_complete_batches(system, log, identity, *, max_train_batches=None, resume_train_checkpoint=None,
-                           on_committed_boundary=None, workers=None, resume_compatibility=None):
+                           on_committed_boundary=None, workers=None):
     """只有已完成采集、更新和应做评价的批次对正式读取器可见。"""
     p = system.settings
     size, jobs, schedule = identity['batch_size'], p['jobs'], p['training_schedule']
@@ -907,12 +907,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
         progress = TrainingProgress(trained=bool(initial.get('trained')),
                                     training_split_ids=sorted(initial.get('training_split_ids', ())))
     else:
-        progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer,
-                                               compatibility=resume_compatibility)
-        if resume_compatibility is not None:
-            log.write('checkpoint_migration', dict(source_checkpoint=resume_train_checkpoint,
-                      resumed_after=progress.completed_episodes, previous_updates=progress.ppo_updates,
-                      runtime=identity['runtime'], compatibility=resume_compatibility))
+        progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer)
     starting_episode = progress.completed_episodes
     end = len(jobs) if max_train_batches is None else min(len(jobs), starting_episode + size*max_train_batches)
     batch_total = end//size
@@ -1090,7 +1085,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
 
 
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
-                   auto_plot=True, rollout_workers=1, resume_compatibility=None, command_line_arguments=None):
+                   auto_plot=True, rollout_workers=1, command_line_arguments=None):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
     system = IntegratedSystem(validation, joint_trial=joint_trial)
     p = system.settings
@@ -1151,7 +1146,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
             summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
                                              resume_train_checkpoint=resume_train_checkpoint,
                                              on_committed_boundary=plotter.request if plotter else None,
-                                             workers=workers, resume_compatibility=resume_compatibility)
+                                             workers=workers)
             summary.update(mode=system.mode, output_directory=str(log.directory))
         else:
             batch = FrozenCollectionBatch(system.networks)
@@ -1284,7 +1279,6 @@ def main(argv=None):
     parser.add_argument('--train-episodes', type=int, default=None, metavar='N',
                         help='Use the first N TRAIN episodes as the target, in complete PPO batches')
     parser.add_argument('--resume-train-checkpoint', type=Path)
-    parser.add_argument('--resume-compatibility-record', type=Path)
     parser.add_argument('--no-auto-plot', action='store_true', help='Disable automatic MAPPO training figures')
     parser.add_argument('--rollout-workers', type=int, default=1,
                         help='Independent CPU processes collecting frozen MAPPO episodes')
@@ -1293,8 +1287,6 @@ def main(argv=None):
         parser.error(f'Place {args.mode} before its options')
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
-    if args.resume_compatibility_record is not None and args.resume_train_checkpoint is None:
-        parser.error('A compatibility record requires an explicit training checkpoint')
     if args.mode != 'train' and args.no_auto_plot:
         parser.error('--no-auto-plot requires train mode')
     if args.rollout_workers < 1 or (args.mode != 'train' and args.rollout_workers != 1):
@@ -1336,12 +1328,10 @@ def main(argv=None):
             return 2
         print(json.dumps(json_value(result), ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if result['result'].evaluation is not None else 1
-    compatibility = (json.loads(args.resume_compatibility_record.read_text(encoding='utf-8'))
-                     if args.resume_compatibility_record is not None else None)
     result = execute_system(validation, max_train_batches=args.max_train_batches,
                             resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial',
                             auto_plot=not args.no_auto_plot, rollout_workers=args.rollout_workers,
-                            resume_compatibility=compatibility, command_line_arguments=argv)
+                            command_line_arguments=argv)
     if args.mode != 'train':
         print(json.dumps(json_value(result), ensure_ascii=False, indent=2))
     elif result['status'] == 'interrupted':
