@@ -1,0 +1,226 @@
+{
+  "status": "candidate_only_approval_required",
+  "formal_reference_frozen": false,
+  "topology_id": "af02d0bbeb9e7579b095a51113ac3c3f7d009cd71b0a02ad9cd6f7af09cc4442",
+  "protocol": "nearest_legal_static_urban_orthogonal_kkt_self_consistent_abc_v1",
+  "calibration_task_manifest": {
+    "task_seed_candidate": 2026120301,
+    "windows": [
+      {
+        "split_id": "calibration_1h",
+        "start_s": 25801,
+        "end_s": 29400,
+        "active_slots": 3600,
+        "empty_slots": 0,
+        "generated_tasks": 99984
+      }
+    ],
+    "canonical_task_batch_sha256": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c",
+    "actual_task_count": 99984,
+    "tasks_by_service": {
+      "1": 28248,
+      "2": 16211,
+      "3": 11694,
+      "4": 9000,
+      "5": 7681,
+      "6": 6714,
+      "7": 5966,
+      "8": 5278,
+      "9": 4738,
+      "10": 4454
+    },
+    "service_slots": {
+      "1": 3600,
+      "2": 3544,
+      "3": 3431,
+      "4": 3293,
+      "5": 3143,
+      "6": 2987,
+      "7": 2862,
+      "8": 2711,
+      "9": 2592,
+      "10": 2545
+    }
+  },
+  "input_fingerprints": {
+    "config/project_config.json": "6e4be2ec9ac9aab46c6788983f1af34780964fc87fe29c9c05750ac9ff270cd7",
+    "core/parameter_initialization.py": "111dc87db00dcb4cb763e283fe086ccd75f54f3c8e4f8ceedb992ce208b7f29a",
+    "core/project_configuration.py": "9d1605536c95d2d59ca9e94e58987878aa13396c5e3ffecc658062c1529a7811",
+    "core/system_configuration.py": "2b462534eda3d5f89134e32460a230d04162190f15e1620f4feb77bf06881a10",
+    "data/model2_preparation/A1_10h_stage6/split_manifest.json": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+    "data/scenario_assets/A1_urban/A1_urban_buildings.json": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b",
+    "data/scenario_assets/A1_urban/A1_urban_candidate.json": "c5c65b97207f6a02e374ceb561ceb11785ae62ca29becab73e4eeee3a5cb233f",
+    "data/sumo/scenario_A_3x3/config/network_config.json": "45f01fd41fda28ea89ffc9c1150afab845a3d354464fd3fcf67f570444d3a38c",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/run_metadata.json": "ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_second.csv": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac",
+    "data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+    "network/communication_model.py": "fc9a11735a44b48b83be70a6c5d92618bdd0dcfb828fd1e4149e099c8bea959f",
+    "network/network_topology.py": "082342566ff16d13c8dfc8bd690872b84ed0766b9548571c02ffcc34b3d69d2b",
+    "network/urban_adaptation.py": "7b76323a4133695bc326d215e89a48ceadba0cb2d9e22fdf12f1572015f1e2bc",
+    "network/urban_propagation.py": "c6325d2a1c9f9f9ba4f915dfbf99e044e968980c8e562b8cf3ec57620b6664a9",
+    "optimization/cloud_kkt.py": "4ee232d4342d80609a407630004a14ea8b4dcda29ac913d797985509c592dc0c",
+    "optimization/cpu_kkt.py": "12545d47dc7134349e70903ee5d66bedd8ab314a3a3d60c488368607dff05fdf",
+    "optimization/offloading_ga.py": "926eb4735d53d1f9c86d9da6c793fc2ce15a916f7bc9bd126a94c48149388758",
+    "optimization/solve_snapshot.py": "915cc3190162b20bc8a3c171dabeda22f5faa067e344f203aea8dfa28b713e28",
+    "preparation/prepare_run_inputs.py": "2803fd0ecb0f2b2b84ddc00ee02517e66ba5cd5d4d8fbcbc5913937bceaaf372",
+    "reports/GA-KKT正式参数建议_v2.json": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813",
+    "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
+    "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c",
+    "simulation/request_prewarm.py": "d044adca8c3fbc5c583d25dfaeb2551847864a1600856082b01c3e82577929e1",
+    "simulation/rsu_service_popularity.py": "7e3dc2667b279c392321c27a6bc1897dabfb39f3a05564c644397c25e2063e90",
+    "simulation/simulation_environment.py": "c17da223e9be0979af1206b91f507a4788b9704bf473705450128315a7b74884",
+    "simulation/task_generation.py": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
+    "training/cache_lstm_mappo.py": "4aae2fe9f8d86ebf62f41fcc8c3736fae2791e60481775ef468195844efda157",
+    "uav/uav_mobility_controller.py": "0fae94ee1b5dce7f673f4feeccc35b3efd744f852f46763f7f7071039b655b50",
+    "模型2.pdf": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66"
+  },
+  "candidates": {
+    "task_pooled_s": {
+      "seconds": {
+        "1": 4.623550055429545,
+        "2": 4.150377860285473,
+        "3": 3.6160714877895743,
+        "4": 3.1009575058825916,
+        "5": 2.641561922316387,
+        "6": 2.2079592773022423,
+        "7": 6.002730206849948,
+        "8": 4.444784757383739,
+        "9": 2.963778182974829,
+        "10": 1.437031718308817
+      },
+      "iterations": 28,
+      "maximum_log_residual": 5.297762228906322e-12,
+      "denominator": [
+        28248.0,
+        16211.0,
+        11694.0,
+        9000.0,
+        7681.0,
+        6714.0,
+        5966.0,
+        5278.0,
+        4738.0,
+        4454.0
+      ]
+    },
+    "equal_nonempty_slot_s": {
+      "seconds": {
+        "1": 4.176768421853534,
+        "2": 3.802008774737111,
+        "3": 3.3167297510097815,
+        "4": 2.848478695479662,
+        "5": 2.4415564243382644,
+        "6": 2.0820640576681586,
+        "7": 5.3290091541280615,
+        "8": 4.025732615421892,
+        "9": 2.71472450228295,
+        "10": 1.3297037439324837
+      },
+      "iterations": 31,
+      "maximum_log_residual": 5.95790083934844e-12,
+      "denominator": [
+        3600.0,
+        3544.0,
+        3431.0,
+        3293.0,
+        3143.0,
+        2987.0,
+        2862.0,
+        2711.0,
+        2592.0,
+        2545.0
+      ]
+    },
+    "system_vehicle_weighted_s": {
+      "seconds": {
+        "1": 4.212200562423911,
+        "2": 3.7876793221757143,
+        "3": 3.2974617150689194,
+        "4": 2.8251590242282556,
+        "5": 2.391498522038694,
+        "6": 2.00806957295167,
+        "7": 5.68662085918746,
+        "8": 4.196275746678602,
+        "9": 2.794514297275819,
+        "10": 1.351147843571413
+      },
+      "iterations": 27,
+      "maximum_log_residual": 8.989475830389893e-12,
+      "denominator": [
+        1017.6069476362834,
+        584.3879959071451,
+        421.2036091210552,
+        324.14368101319116,
+        276.7491749551775,
+        241.39032769569835,
+        213.54189386369964,
+        190.97741191777467,
+        169.52276899861002,
+        160.47618889136464
+      ]
+    }
+  },
+  "event_thresholds": {
+    "ema_delta": 0.8,
+    "hit_threshold": {
+      "value": 0.7788194728644293,
+      "quantile": 0.25,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.6890040255017388,
+      "maximum": 0.878995011606677
+    },
+    "load_imbalance_threshold": {
+      "value": 1.937066666666667,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.21304888888888893,
+      "maximum": 4.853048888888889
+    },
+    "supply_gap_threshold": {
+      "value": 0.0,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.0,
+      "maximum": 0.0
+    },
+    "ground_quality_gap_diagnostic_threshold": {
+      "value": 0.0,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.0,
+      "maximum": 0.0
+    },
+    "diagnostic_exceedance": {
+      "hit": 0.24979160878021672,
+      "gap": 0.0,
+      "both": 0.0,
+      "either": 0.24979160878021672,
+      "eligible_slots": 3599,
+      "hit_count": 899,
+      "gap_count": 0,
+      "both_count": 0,
+      "either_count": 899,
+      "rising_count": 295,
+      "repeated_count": 604
+    }
+  },
+  "schema_version": 2,
+  "calibration_id": "A1_10h_development_candidate_82002f2542ad_reference_candidate_57e785ac577298de",
+  "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+  "aggregation": "system_vehicle_weighted_s",
+  "git": {
+    "commit": "22fc6877fcab5d8968d978c8ca3b8f44bc82f942",
+    "working_tree_clean": true
+  },
+  "frozen_task_records_sha256": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c",
+  "current_inputs": {
+    "configuration_sha256": "6e4be2ec9ac9aab46c6788983f1af34780964fc87fe29c9c05750ac9ff270cd7",
+    "calibration_basis_sha256": "206dfd07ccd4f2461424c816022e55baf739f4d0979aa6186a919882f69da36a",
+    "communication_sha256": "e33e32d0841541c73f336f88af19be037e527c1e9db8ce363748ffbecb78ea18",
+    "frozen_task_manifest_sha256": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31"
+  }
+}
