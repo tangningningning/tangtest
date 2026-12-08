@@ -1,0 +1,74 @@
+{
+  "sampling_semantics": "Post-step instantaneous position snapshots at t=601,...,2400; the source calls simulationStep(), reads getTime(), then getIDList()/getPosition().",
+  "sampling_step_s": 1.0,
+  "trajectory_rows": 49646,
+  "timestamp_count": 1800,
+  "trace_counts_match_per_second_file": true,
+  "recomputed_reachability_label_mismatches": 0,
+  "original_dwell_summary": {
+    "episodes": 5239,
+    "rows": 5239,
+    "left_flag_count": 76,
+    "right_flag_count": 1674,
+    "complete_flag_count": 3512,
+    "both_left_and_right_count": 23,
+    "reason_counts": {
+      "complete_observed_episode": 3455,
+      "network_exit_right_censoring": 1603,
+      "observation_end_right_censoring": 105,
+      "observation_start_left_truncation": 53,
+      "observation_start_and_simulation_or_network_exit": 23
+    }
+  },
+  "rechecked_episode_count": 5239,
+  "rechecked_mutually_exclusive_class_counts": {
+    "left_truncated_at_observation_start": 53,
+    "interior_two_sided_sample_bounded": 3512,
+    "network_exit_interval_censored_within_next_step": 1603,
+    "right_censored_at_observation_end": 48,
+    "left_truncated_and_network_exit_interval_censored": 23
+  },
+  "episode_partition_sum": 5239,
+  "episode_partition_passed": true,
+  "episode_key_boundary_mismatches_vs_original": 0,
+  "duplicate_episode_keys": 0,
+  "overlapping_episode_pairs": 0,
+  "old_flag_reconciliation_mismatches": {
+    "left": 0,
+    "right_any": 0,
+    "complete": 0
+  },
+  "old_duration_minus_rechecked_sample_span_s_stats": {
+    "count": 5239,
+    "mean": 1.0,
+    "std_population": 0.0,
+    "min": 1.0,
+    "p05": 1.0,
+    "median": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+  },
+  "old_reason_field_overlabelled_observation_end_count": 57,
+  "old_observation_end_reason_label_count": 105,
+  "rechecked_observation_end_right_censored_count": 48,
+  "old_formula": "N covered samples × 1 s",
+  "rechecked_sample_span": "last covered sample time − first covered sample time = (N−1)×1 s",
+  "formula_verdict": "N×1 s can count per-sample occupancy under an explicitly chosen sample-hold convention; it is not exact continuous dwell duration for the instantaneous post-step snapshots actually written.",
+  "interior_sample_bounded_episode_count": 3512,
+  "interior_sample_span_stats_s": {
+    "count": 3512,
+    "mean": 24.218963553530752,
+    "std_population": 30.446546651894803,
+    "min": 2.0,
+    "p05": 3.0,
+    "median": 8.0,
+    "p95": 78.0,
+    "max": 267.0
+  },
+  "interior_actual_duration_mean_bounds_s": {
+    "lower": 24.218963553530752,
+    "upper": 25.785876993166287,
+    "interpretation": "For a run bracketed by uncovered samples, the crossing times lie within the adjacent 1 s intervals; exact subsecond crossing times are unavailable."
+  },
+  "censoring_note": "A vehicle still active and covered at t=2400 is right-censored by observation end. A vehicle whose last covered sample is t and whose arrived event is t+1 is separately interval-censored at network exit, not at observation end."
+}

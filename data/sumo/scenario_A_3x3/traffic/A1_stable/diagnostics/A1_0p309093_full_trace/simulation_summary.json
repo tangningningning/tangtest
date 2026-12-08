@@ -1,0 +1,385 @@
+{
+  "run_status": "completed",
+  "sumo_command": [
+    "C:\\software\\Eclipse\\Sumo\\bin\\sumo.exe",
+    "-c",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_stable\\config\\A1.sumocfg",
+    "--net-file",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.net.xml",
+    "--route-files",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_stable\\diagnostics\\A1_0p309093_full_trace\\routes\\A1_diagnostic_2400.rou.xml",
+    "--begin",
+    "0",
+    "--end",
+    "2400",
+    "--step-length",
+    "1.0",
+    "--seed",
+    "23423",
+    "--tripinfo-output",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_stable\\diagnostics\\A1_0p309093_full_trace\\tripinfo.tmp.xml",
+    "--no-step-log",
+    "--duration-log.disable"
+  ],
+  "warmup_s": 600,
+  "observation_s": 1800,
+  "total_simulation_s": 2400,
+  "step_length_s": 1.0,
+  "observation_time_start_s": 601,
+  "observation_time_end_s": 2400,
+  "observed_slots": 1800,
+  "trajectory_rows": 49646,
+  "trajectory_vehicle_id_count": 571,
+  "generated_vehicle_count": 706,
+  "departed_vehicle_count": 706,
+  "arrived_vehicle_count": 687,
+  "simulation_end_active_vehicle_count": 19,
+  "simulation_end_pending_vehicle_count": 0,
+  "pending_due_vehicle_count_at_end": 0,
+  "sumo_pending_api_count_at_end": 0,
+  "teleport_start_vehicle_count": 0,
+  "teleport_end_vehicle_count": 0,
+  "active_vehicle_count_per_second": {
+    "mean": 27.58111111111111,
+    "min": 12,
+    "max": 45,
+    "std": 6.4145735883991275,
+    "cv": 0.23257125365826914,
+    "p05": 17.0,
+    "p50": 27.0,
+    "p95": 40.0
+  },
+  "pending_vehicle_count_per_second": {
+    "mean": 0.3288888888888889,
+    "min": 0,
+    "max": 3,
+    "std": 0.5504027705930842,
+    "cv": 1.6735219376141073,
+    "p05": 0.0,
+    "p50": 0.0,
+    "p95": 1.0
+  },
+  "network_stopped_vehicle_count_per_second": {
+    "mean": 4.038888888888889,
+    "min": 0,
+    "max": 21,
+    "std": 4.500819541284662,
+    "cv": 1.1143707254900128,
+    "p05": 0.0,
+    "p50": 3.0,
+    "p95": 14.0
+  },
+  "entry_stopped_vehicle_count_per_second": {
+    "mean": 3.718888888888889,
+    "min": 0,
+    "max": 20,
+    "std": 4.4646611030885754,
+    "cv": 1.2005362990079826,
+    "p05": 0.0,
+    "p50": 2.0,
+    "p95": 13.0
+  },
+  "active_vehicle_linear_trend_per_second": -0.002390313494952725,
+  "first_5_minute_mean": 26.656666666666666,
+  "last_5_minute_mean": 24.95,
+  "segments": [
+    {
+      "segment": "前段",
+      "start_s": 601,
+      "end_s": 1200,
+      "seconds": 600,
+      "active_vehicle_count": {
+        "mean": 26.94,
+        "min": 12,
+        "max": 40,
+        "std": 5.547047262583341,
+        "cv": 0.2059037588189807,
+        "p05": 16.950000000000003,
+        "p50": 27.0,
+        "p95": 36.0
+      },
+      "pending_vehicle_count": {
+        "mean": 0.3433333333333333,
+        "min": 0,
+        "max": 2,
+        "std": 0.5646139290602817,
+        "cv": 1.6445065894959663,
+        "p05": 0.0,
+        "p50": 0.0,
+        "p95": 1.0
+      },
+      "network_stopped_vehicle_count_mean": 2.933333333333333,
+      "network_stopped_vehicle_fraction": 0.10888393961890622,
+      "entry_stopped_vehicle_count_mean": 2.555,
+      "entry_stopped_vehicle_fraction": 0.09484038604305865
+    },
+    {
+      "segment": "中段",
+      "start_s": 1201,
+      "end_s": 1800,
+      "seconds": 600,
+      "active_vehicle_count": {
+        "mean": 30.601666666666667,
+        "min": 14,
+        "max": 45,
+        "std": 7.614218972130731,
+        "cv": 0.2488171332323097,
+        "p05": 19.0,
+        "p50": 31.0,
+        "p95": 42.0
+      },
+      "pending_vehicle_count": {
+        "mean": 0.33166666666666667,
+        "min": 0,
+        "max": 3,
+        "std": 0.5700852762720874,
+        "cv": 1.7188500792123238,
+        "p05": 0.0,
+        "p50": 0.0,
+        "p95": 1.0
+      },
+      "network_stopped_vehicle_count_mean": 6.405,
+      "network_stopped_vehicle_fraction": 0.20930232558139536,
+      "entry_stopped_vehicle_count_mean": 6.211666666666667,
+      "entry_stopped_vehicle_fraction": 0.20298458689613855
+    },
+    {
+      "segment": "后段",
+      "start_s": 1801,
+      "end_s": 2400,
+      "seconds": 600,
+      "active_vehicle_count": {
+        "mean": 25.201666666666668,
+        "min": 14,
+        "max": 33,
+        "std": 4.4156159127452295,
+        "cv": 0.17521126563369735,
+        "p05": 17.0,
+        "p50": 26.0,
+        "p95": 32.0
+      },
+      "pending_vehicle_count": {
+        "mean": 0.31166666666666665,
+        "min": 0,
+        "max": 2,
+        "std": 0.5143253401841635,
+        "cv": 1.65024173321122,
+        "p05": 0.0,
+        "p50": 0.0,
+        "p95": 1.0
+      },
+      "network_stopped_vehicle_count_mean": 2.7783333333333333,
+      "network_stopped_vehicle_fraction": 0.11024403147939951,
+      "entry_stopped_vehicle_count_mean": 2.39,
+      "entry_stopped_vehicle_fraction": 0.09483499768533828
+    }
+  ],
+  "entry_cumulative_stats": {
+    "entry_00": {
+      "entry_edge_id": "H_r0_c0_c1_E",
+      "generated_total": 49,
+      "inserted_total": 49,
+      "completed_total": 47,
+      "pending_at_end": 0,
+      "planned_departures_observation": 38,
+      "inserted_observation": 38,
+      "completed_observation": 39,
+      "entry_stopped_vehicle_seconds_observation": 1
+    },
+    "entry_01": {
+      "entry_edge_id": "V_c0_r0_r1_N",
+      "generated_total": 63,
+      "inserted_total": 63,
+      "completed_total": 62,
+      "pending_at_end": 0,
+      "planned_departures_observation": 50,
+      "inserted_observation": 50,
+      "completed_observation": 50,
+      "entry_stopped_vehicle_seconds_observation": 0
+    },
+    "entry_02": {
+      "entry_edge_id": "V_c1_r0_r1_N",
+      "generated_total": 55,
+      "inserted_total": 55,
+      "completed_total": 52,
+      "pending_at_end": 0,
+      "planned_departures_observation": 45,
+      "inserted_observation": 45,
+      "completed_observation": 43,
+      "entry_stopped_vehicle_seconds_observation": 79
+    },
+    "entry_03": {
+      "entry_edge_id": "H_r0_c2_c1_W",
+      "generated_total": 74,
+      "inserted_total": 74,
+      "completed_total": 70,
+      "pending_at_end": 0,
+      "planned_departures_observation": 56,
+      "inserted_observation": 56,
+      "completed_observation": 55,
+      "entry_stopped_vehicle_seconds_observation": 0
+    },
+    "entry_04": {
+      "entry_edge_id": "V_c2_r0_r1_N",
+      "generated_total": 45,
+      "inserted_total": 45,
+      "completed_total": 45,
+      "pending_at_end": 0,
+      "planned_departures_observation": 34,
+      "inserted_observation": 34,
+      "completed_observation": 36,
+      "entry_stopped_vehicle_seconds_observation": 26
+    },
+    "entry_05": {
+      "entry_edge_id": "H_r1_c0_c1_E",
+      "generated_total": 65,
+      "inserted_total": 65,
+      "completed_total": 65,
+      "pending_at_end": 0,
+      "planned_departures_observation": 45,
+      "inserted_observation": 45,
+      "completed_observation": 51,
+      "entry_stopped_vehicle_seconds_observation": 3574
+    },
+    "entry_06": {
+      "entry_edge_id": "H_r1_c2_c1_W",
+      "generated_total": 61,
+      "inserted_total": 61,
+      "completed_total": 61,
+      "pending_at_end": 0,
+      "planned_departures_observation": 45,
+      "inserted_observation": 45,
+      "completed_observation": 48,
+      "entry_stopped_vehicle_seconds_observation": 2992
+    },
+    "entry_07": {
+      "entry_edge_id": "H_r2_c0_c1_E",
+      "generated_total": 57,
+      "inserted_total": 57,
+      "completed_total": 57,
+      "pending_at_end": 0,
+      "planned_departures_observation": 40,
+      "inserted_observation": 40,
+      "completed_observation": 41,
+      "entry_stopped_vehicle_seconds_observation": 0
+    },
+    "entry_08": {
+      "entry_edge_id": "V_c0_r2_r1_S",
+      "generated_total": 62,
+      "inserted_total": 62,
+      "completed_total": 61,
+      "pending_at_end": 0,
+      "planned_departures_observation": 49,
+      "inserted_observation": 49,
+      "completed_observation": 50,
+      "entry_stopped_vehicle_seconds_observation": 19
+    },
+    "entry_09": {
+      "entry_edge_id": "V_c1_r2_r1_S",
+      "generated_total": 57,
+      "inserted_total": 57,
+      "completed_total": 53,
+      "pending_at_end": 0,
+      "planned_departures_observation": 46,
+      "inserted_observation": 46,
+      "completed_observation": 43,
+      "entry_stopped_vehicle_seconds_observation": 3
+    },
+    "entry_10": {
+      "entry_edge_id": "H_r2_c2_c1_W",
+      "generated_total": 70,
+      "inserted_total": 70,
+      "completed_total": 67,
+      "pending_at_end": 0,
+      "planned_departures_observation": 57,
+      "inserted_observation": 57,
+      "completed_observation": 57,
+      "entry_stopped_vehicle_seconds_observation": 0
+    },
+    "entry_11": {
+      "entry_edge_id": "V_c2_r2_r1_S",
+      "generated_total": 48,
+      "inserted_total": 48,
+      "completed_total": 47,
+      "pending_at_end": 0,
+      "planned_departures_observation": 40,
+      "inserted_observation": 40,
+      "completed_observation": 40,
+      "entry_stopped_vehicle_seconds_observation": 0
+    }
+  },
+  "vehicle_count_per_second_rows": 1800,
+  "entry_statistics_rows": 21600,
+  "generated_equals_departed_plus_pending": true,
+  "departed_equals_arrived_plus_active_at_end": true,
+  "tripinfo": {
+    "tripinfo_records": 687,
+    "completed_trip_duration_s": {
+      "mean": 87.58515283842794,
+      "min": 31.0,
+      "max": 313.0,
+      "std": 37.442294631948066,
+      "cv": 0.42749591019175887,
+      "p05": 39.300000000000004,
+      "p50": 82.0,
+      "p95": 158.0
+    },
+    "completed_trip_distance_m": {
+      "mean": 876.7169868995634,
+      "min": 494.17,
+      "max": 1284.42,
+      "std": 231.95337390933267,
+      "cv": 0.26457041140450177,
+      "p05": 499.03,
+      "p50": 763.82,
+      "p95": 1284.42
+    },
+    "completed_trip_waiting_s": {
+      "mean": 11.167394468704513,
+      "min": 0.0,
+      "max": 186.0,
+      "std": 25.76457487030587,
+      "cv": 2.30712499164496,
+      "p05": 0.0,
+      "p50": 0.0,
+      "p95": 62.399999999999864
+    }
+  },
+  "quality_validation": {
+    "passed": true,
+    "checks": {
+      "exactly_1800_sequential_seconds": true,
+      "every_active_vehicle_saved_once_per_second": true,
+      "no_empty_trajectory_fields": true,
+      "coordinates_and_speed_finite": true,
+      "model2_shift_exact": true,
+      "all_12_entries_recorded_each_observation_second": true,
+      "events_match_cumulative_vehicle_statistics": true,
+      "vehicle_end_states_consistent": true,
+      "observed_no_teleports": true
+    },
+    "errors": [],
+    "trajectory_rows": 49646,
+    "entry_statistics_rows": 21600,
+    "event_counts": {
+      "generated": 706,
+      "departed": 706,
+      "arrived": 687,
+      "simulation_end_active": 19
+    },
+    "empty_fields": 0,
+    "bad_ids": 0,
+    "duplicate_vehicle_time_rows": 0,
+    "bad_numeric_values": 0,
+    "coordinate_transform_errors": 0,
+    "model2_coordinate_min_xy": [
+      1.75,
+      1.75
+    ],
+    "model2_coordinate_max_xy": [
+      525.25,
+      525.25
+    ]
+  },
+  "protected_inputs_unchanged": true
+}

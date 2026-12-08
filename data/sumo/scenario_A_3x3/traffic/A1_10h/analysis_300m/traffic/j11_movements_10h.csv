@@ -1,0 +1,13 @@
+﻿junction_id,from_edge,to_edge,direction,state,via,from_lane,to_lane,incoming_priority,outgoing_priority,planned_actual_route_count,observed_trajectory_movement_count
+J11,H_r1_c0_c1_E,H_r1_c1_c2_E,s,m,:J11_10_0,0,0,1,1,781,770
+J11,H_r1_c0_c1_E,V_c1_r1_r0_S,r,m,:J11_9_0,0,0,1,1,877,865
+J11,H_r1_c0_c1_E,V_c1_r1_r2_N,l,m,:J11_11_0,0,0,1,1,875,860
+J11,H_r1_c2_c1_W,H_r1_c1_c0_W,s,m,:J11_4_0,0,0,1,1,779,770
+J11,H_r1_c2_c1_W,V_c1_r1_r0_S,l,m,:J11_5_0,0,0,1,1,863,853
+J11,H_r1_c2_c1_W,V_c1_r1_r2_N,r,m,:J11_3_0,0,0,1,1,863,854
+J11,V_c1_r0_r1_N,H_r1_c1_c0_W,l,m,:J11_8_0,0,0,1,1,855,843
+J11,V_c1_r0_r1_N,H_r1_c1_c2_E,r,M,:J11_6_0,0,0,1,1,860,850
+J11,V_c1_r0_r1_N,V_c1_r1_r2_N,s,M,:J11_7_0,0,0,1,1,775,760
+J11,V_c1_r2_r1_S,H_r1_c1_c0_W,r,M,:J11_0_0,0,0,1,1,845,834
+J11,V_c1_r2_r1_S,H_r1_c1_c2_E,l,m,:J11_2_0,0,0,1,1,851,838
+J11,V_c1_r2_r1_S,V_c1_r1_r0_S,s,M,:J11_1_0,0,0,1,1,763,750

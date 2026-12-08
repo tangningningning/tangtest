@@ -1,0 +1,13 @@
+﻿j11_inbound_edge,j11_outbound_edge,turn_code,route_vehicle_count,departed_in_observation_count,trace_observed_vehicle_count,connection_state,via_internal_lane
+H_r1_c0_c1_E,H_r1_c1_c2_E,s,52,40,42,m,:J11_10_0
+H_r1_c0_c1_E,V_c1_r1_r0_S,r,58,42,47,m,:J11_9_0
+H_r1_c0_c1_E,V_c1_r1_r2_N,l,60,45,48,m,:J11_11_0
+H_r1_c2_c1_W,H_r1_c1_c0_W,s,43,33,36,m,:J11_4_0
+H_r1_c2_c1_W,V_c1_r1_r0_S,l,46,36,36,m,:J11_5_0
+H_r1_c2_c1_W,V_c1_r1_r2_N,r,49,38,40,m,:J11_3_0
+V_c1_r0_r1_N,H_r1_c1_c0_W,l,52,41,43,m,:J11_8_0
+V_c1_r0_r1_N,H_r1_c1_c2_E,r,53,42,44,M,:J11_6_0
+V_c1_r0_r1_N,V_c1_r1_r2_N,s,49,38,39,M,:J11_7_0
+V_c1_r2_r1_S,H_r1_c1_c0_W,r,53,42,44,M,:J11_0_0
+V_c1_r2_r1_S,H_r1_c1_c2_E,l,55,42,44,m,:J11_2_0
+V_c1_r2_r1_S,V_c1_r1_r0_S,s,50,39,40,M,:J11_1_0
