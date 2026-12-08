@@ -1,6 +1,0 @@
-{"epoch": 1, "training_loss": 0.015202597111871061, "development_loss": 0.008263474214060219, "best_development_loss": 0.008263474214060219, "best_epoch": 1, "bad_epochs": 0, "optimizer_steps": 10294, "device": "cuda"}
-{"epoch": 2, "training_loss": 0.008422195428408257, "development_loss": 0.008615619864878488, "best_development_loss": 0.008263474214060219, "best_epoch": 1, "bad_epochs": 1, "optimizer_steps": 20588, "device": "cuda"}
-{"epoch": 3, "training_loss": 0.0067711404819315825, "development_loss": 0.005099440403850313, "best_development_loss": 0.005099440403850313, "best_epoch": 3, "bad_epochs": 0, "optimizer_steps": 30882, "device": "cuda"}
-{"epoch": 4, "training_loss": 0.005904450414741349, "development_loss": 0.005404810468552993, "best_development_loss": 0.005099440403850313, "best_epoch": 3, "bad_epochs": 1, "optimizer_steps": 41176, "device": "cuda"}
-{"epoch": 5, "training_loss": 0.0053243300181198125, "development_loss": 0.005138066849968427, "best_development_loss": 0.005099440403850313, "best_epoch": 3, "bad_epochs": 2, "optimizer_steps": 51470, "device": "cuda"}
-{"epoch": 6, "training_loss": 0.0049466882233364295, "development_loss": 0.0048539948891687425, "best_development_loss": 0.0048539948891687425, "best_epoch": 6, "bad_epochs": 0, "optimizer_steps": 61764, "device": "cuda"}
