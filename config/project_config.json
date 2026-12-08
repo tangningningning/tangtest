@@ -527,7 +527,7 @@
       "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
       "output_directory": "results/model2/A1_10h/calibration",
-      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest.json",
+      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v2.json",
       "frozen_task_manifest_path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
       "frozen_task_records_path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
       "event_threshold_manifest_path": "results/model2/A1_10h/calibration/legacy_event_threshold_source.json"
