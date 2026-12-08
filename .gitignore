@@ -27,6 +27,10 @@ __pycache__/
 *.zip
 *.gz
 
+# A1_10h 冻结轨迹随冻结包分发，逐车可达性明细保存在本地
+/data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv
+/data/sumo/scenario_A_3x3/traffic/A1_10h/analysis_300m/coverage/vehicle_rsu_reachability_300m.csv
+
 # 已提交批次及正式发布策略使用固定路径，暂存仍由 *.pending 规则排除。
 !/results/model2/**/batches/batch-*/training_checkpoint.pt
 !/results/model2/**/mappo_formal/cache_policy_best.pt
