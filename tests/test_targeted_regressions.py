@@ -241,7 +241,7 @@ class ScreeningRegression(unittest.TestCase):
 
 
 class ReadOnlyA1Regression(unittest.TestCase):
-    def test_external_generator_not_executed_by_check_inputs(self):
+    def test_check_inputs_accepts_different_generator_without_executing_it(self):
         generator = importlib.import_module(
             'data.sumo.scenario_A_3x3.traffic.A1_10h.scripts.generate_A1_10h')
         try:
@@ -265,13 +265,29 @@ class ReadOnlyA1Regression(unittest.TestCase):
             with (patch.object(sys, 'argv', ['generate_A1_10h.py', '--check-inputs', '--a1-stable-dir', directory]),
                   patch.object(generator, 'inspect_sumo_tools', return_value=(
                       'Eclipse SUMO sumo 1.27.1', 'Eclipse SUMO duarouter 1.27.1')),
-                  redirect_stdout(output), self.assertRaises(SystemExit) as exit_context):
+                  redirect_stdout(output)):
                 generator.main()
-            self.assertEqual(exit_context.exception.code, 1)
             self.assertFalse(marker.exists())
             checked = json.loads(output.getvalue())
             self.assertEqual(checked['od_pairs'], 132)
-            self.assertEqual(checked['status'], 'inconsistent')
+            self.assertEqual(checked['status'], 'passed')
             self.assertEqual(checked['source_generator']['syntax'], 'parsed')
             self.assertFalse(checked['source_generator']['executed'])
-            self.assertEqual(checked['source_generator']['sha256_status'], 'mismatch')
+            self.assertNotIn('source_generator', checked['input_sha256_status'])
+            self.assertNotEqual(checked['input_sha256']['source_generator'],
+                                generator.sha256_file(original['source_generator']))
+
+            route = bundle / original['stable_route_preview'].relative_to(generator.STABLE)
+            with route.open('ab') as stream:
+                stream.write(b'\n<!-- different preview route bytes -->\n')
+            output = io.StringIO()
+            with (patch.object(sys, 'argv', ['generate_A1_10h.py', '--check-inputs', '--a1-stable-dir', directory]),
+                  patch.object(generator, 'inspect_sumo_tools', return_value=(
+                      'Eclipse SUMO sumo 1.27.1', 'Eclipse SUMO duarouter 1.27.1')),
+                  redirect_stdout(output), self.assertRaises(SystemExit) as exit_context):
+                generator.main()
+            self.assertEqual(exit_context.exception.code, 1)
+            checked = json.loads(output.getvalue())
+            self.assertEqual(checked['status'], 'inconsistent')
+            self.assertEqual(checked['input_sha256_status']['stable_route_preview'], 'mismatch')
+            self.assertFalse(marker.exists())

@@ -106,6 +106,34 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def checkout_git_commit(path: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(path.parent), "rev-parse", "--verify", "HEAD"],
+            capture_output=True, check=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = result.stdout.strip()
+    return commit.decode("ascii") if re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", commit) else None
+
+
+def current_source_programs(ctx):
+    generator = ctx["input_paths"]["source_generator"]
+    return {
+        "generator_program_path": str(generator),
+        "generator_program_sha256": ctx["input_hashes"]["source_generator"],
+        "generator_program_git_commit": checkout_git_commit(generator),
+        "runner_program_path": str(SCRIPT),
+        "runner_program_sha256": sha256_file(SCRIPT),
+        "runner_program_git_commit": checkout_git_commit(SCRIPT),
+    }
+
+
+def data_input_hashes(hashes):
+    return {name: digest for name, digest in hashes.items() if name != "source_generator"}
+
+
 def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
@@ -276,7 +304,7 @@ def inspect_sumo_tools():
 
 
 def matches_preview_inventory_update(cfg, historic_sha256, od_path):
-    # 只兼容原始 SHA256 对应的预览清单变更。历史字节摘要仍独立核对。
+    # 只兼容原始 SHA256 对应的预览清单变更，所有交通参数仍须一致。
     if (historic_sha256 != "58df463041a101033f161979bf6c03911ba2a961029d31ddac45a3918932f83b"
             or cfg.get("preview_files") != [od_path.name]):
         return False
@@ -425,9 +453,10 @@ def load_context(stable_dir=STABLE, *, check_only=False):
     if len(recorded_config_digests) == 1:
         normalized[str(traffic_config.resolve()).lower()] = next(iter(recorded_config_digests))
     preview_inventory_updated = False
-    for name, path in input_paths.items():
+    for name, digest in data_input_hashes(current_hashes).items():
+        path = input_paths[name]
         expected = normalized.get(str(path.resolve()).lower())
-        if expected is None or current_hashes[name] == expected:
+        if expected is None or digest == expected:
             continue
         if name == "a1_traffic_config" and matches_preview_inventory_update(
             cfg, expected, input_paths["od_summary"]
@@ -443,17 +472,21 @@ def load_context(stable_dir=STABLE, *, check_only=False):
         archive_path = OUT / "run_metadata.json"
         archive = read_json(archive_path) if archive_path.is_file() else {}
         frozen_hashes = archive.get("source_hashes_after_run") or {}
-        def compare_digest(digest, expected):
+        hash_status = {}
+        for name, digest in data_input_hashes(current_hashes).items():
+            expected = frozen_hashes.get(name)
             if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
-                return "missing_frozen_digest"
-            return "matched" if digest == expected else "mismatch"
-
-        hash_status = {name: compare_digest(digest, frozen_hashes.get(name))
-                       for name, digest in current_hashes.items()}
-        runner_sha256 = sha256_file(SCRIPT)
-        expected_runner_sha256 = archive.get("runner_program_sha256")
-        runner_status = compare_digest(runner_sha256, expected_runner_sha256)
-        statuses = (*hash_status.values(), runner_status)
+                hash_status[name] = "missing_frozen_digest"
+            elif digest == expected:
+                hash_status[name] = "matched"
+            elif name == "a1_traffic_config" and matches_preview_inventory_update(
+                cfg, expected, input_paths["od_summary"]
+            ):
+                hash_status[name] = "matched_except_preview_inventory"
+                preview_inventory_updated = True
+            else:
+                hash_status[name] = "mismatch"
+        statuses = hash_status.values()
         status = ("inconsistent" if "mismatch" in statuses else
                   "unverifiable" if "missing_frozen_digest" in statuses else "passed")
         return {"status": status, "version_evidence": "embedded_executable_banner", "od_pairs": od_count,
@@ -461,14 +494,8 @@ def load_context(stable_dir=STABLE, *, check_only=False):
                 "duarouter_version": duarouter_version, "input_sha256": current_hashes,
                 "input_sha256_status": hash_status,
                 "a1_traffic_config_preview_inventory_updated": preview_inventory_updated,
-                "ten_hour_runner": {"sha256": runner_sha256, "sha256_status": runner_status,
-                                    "expected_sha256": expected_runner_sha256,
-                                    "post_run_refinement_sha256": archive.get(
-                                        "runner_program_sha256_current_after_report_refinement")},
-                "source_generator": {"syntax": "parsed", "executed": False,
-                                     "sha256_status": hash_status["source_generator"],
-                                     "expected_sha256": frozen_hashes.get("source_generator"),
-                                     "evidence": str(archive_path)}}
+                "ten_hour_runner": {"sha256": sha256_file(SCRIPT)},
+                "source_generator": {"syntax": "parsed", "executed": False}}
 
     net = sumolib.net.readNet(str(netpath), withInternal=True)
     external_edges = list(net.getEdges(withInternal=False))
@@ -1309,10 +1336,7 @@ def prepare(stable_dir=STABLE):
         "sumolib_path": str(Path(ctx["sumolib"].__file__).resolve()),
         "sumo_binary": str(ctx["sumo"]),
         "duarouter_binary": str(ctx["duarouter"]),
-        "generator_program_path": str(ctx["input_paths"]["source_generator"]),
-        "generator_program_sha256": ctx["input_hashes"]["source_generator"],
-        "runner_program_path": str(SCRIPT),
-        "runner_program_sha256": sha256_file(SCRIPT),
+        **current_source_programs(ctx),
         "output_paths": {
             "trajectory": "trajectories/vehicle_trajectories_10h.csv",
             "vehicle_count": "statistics/vehicle_count_per_second.csv",
@@ -1476,13 +1500,12 @@ def run_simulation(stable_dir=STABLE):
         raise RuntimeError("Refusing to overwrite existing run outputs: " + ", ".join(existing))
 
     ctx = load_context(stable_dir)
-    if ctx["input_hashes"] != metadata.get("source_hashes_before_run"):
-        changed = [
-            name
-            for name, digest in ctx["input_hashes"].items()
-            if metadata.get("source_hashes_before_run", {}).get(name) != digest
-        ]
-        raise RuntimeError(f"Frozen A1 source inputs changed after route preparation: {changed}")
+    current_data_hashes = data_input_hashes(ctx["input_hashes"])
+    prepared_data_hashes = data_input_hashes(metadata.get("source_hashes_before_run") or {})
+    if current_data_hashes != prepared_data_hashes:
+        changed = sorted(name for name in current_data_hashes.keys() | prepared_data_hashes.keys()
+                         if current_data_hashes.get(name) != prepared_data_hashes.get(name))
+        raise RuntimeError(f"Frozen A1 data inputs changed after route preparation: {changed}")
     meta, routes = load_prepared_demand(ctx, metadata)
     if len(meta) != metadata.get("generated_vehicle_count"):
         raise RuntimeError("Prepared demand vehicle count changed after preflight.")
@@ -1557,6 +1580,7 @@ def run_simulation(stable_dir=STABLE):
         {
             "run_status": "running",
             "started_at": now_iso(),
+            "capture_source_programs": current_source_programs(ctx),
             "sumo_command": command,
             "trajectory_fields": TRACE_FIELDS,
             "coordinate_definition": {

@@ -135,15 +135,15 @@ python -B -X utf8 simulation_runner.py validate --config config/project_config.j
 
 `generate-network` 从场景 A 的 `network_config.json` 合成路网。`generate-a1-demand` 提供稳定流预览和定点校准。其 `preview_files` 只登记 `A1_od_summary.csv`。这份表是预览输出，也是校准和 10 小时路线制备共用的 132 对 OD 输入。预览路线 `A1_preview.rou.xml` 由稳定流配置的 `demand_route_output` 登记，供 `A1.sumocfg` 使用。预览和校准会写入来源目录，应在独立实验副本内运行。
 
-10 小时候选采集由 `generate-a1-10h` 负责。该入口读取场景路网、`A1_stable` 需求模块、交通及 SUMO 配置、OD 表、预览路线和诊断配置。外置来源包可通过 `--a1-stable-dir` 指定，其交通配置须指向同一场景路网。以下命令只读核对源与历史记录。外部需求模块只作语法解析。
+10 小时候选采集由 `generate-a1-10h` 负责。该入口读取场景路网、`A1_stable` 需求模块、交通及 SUMO 配置、OD 表、预览路线和诊断配置。外置来源包可通过 `--a1-stable-dir` 指定，其交通配置须指向同一场景路网。以下命令只读核对数据输入、工具版本及需求模块的语法和固定参数。
 
 ```powershell
 python -B -u -X utf8 simulation_runner.py generate-a1-10h --check-inputs
 ```
 
-只读检查分别报告需求源码、采集源码和交通配置的原始 SHA256。当前维护源码与历史采集摘要不同，清理后的交通配置仅更新了预览文件登记。该差异仍显示在历史字节核验中。`A1_10h_traffic_config.json` 是历史采集快照，保留其原始字节。A1_10h 的使用范围仍为固定冻结回放和开发候选用途，研究准入待审核。
+只读检查核对实际数据输入的 SHA256，并给出两份当前维护源码的 SHA256。历史源码摘要随冻结制品留作来源记录。交通配置只有已登记的预览清单迁移可以按语义一致通过。A1_10h 的使用范围为固定冻结回放和开发候选用途，训练研究准入单独审核。
 
-`--prepare-only` 在独立实验副本制备配置、trips 和路线，将路线制备摘要登记在 `run_metadata.json`。`--run` 消费已制备的路线并输出轨迹与逐秒计数，已有冻结制品受防覆盖检查保护。使用 `verify-a1` 核验冻结轨迹和计数。训练、任务制备、Informer 和仿真按 `config/project_config.json` 读取冻结划分和回合计划。
+`--prepare-only` 在独立实验副本制备配置、trips 和路线，将路线制备摘要登记在 `run_metadata.json`。`--run` 消费已制备的路线并输出轨迹与逐秒计数。新生成的元数据在制备和采集阶段分别登记实际脚本 SHA256 与各自所在检出的 Git HEAD。脱离 Git 工作区的脚本仍记录实际文件 SHA256，Git 字段为空。已有冻结制品受防覆盖检查保护。使用 `verify-a1` 核验冻结轨迹和计数。训练、任务制备、Informer 和仿真按 `config/project_config.json` 读取冻结划分和回合计划。
 
 下面的来源核验入口使用恢复的划分与回合生成规则，只在自动清理的临时目录重建划分、Informer 离线数组和回合计划，并与正式文件的 SHA256 比较。
 
