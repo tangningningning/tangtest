@@ -22,7 +22,7 @@ import torch
 import numpy as np
 
 from core.system_configuration import (validate_configuration, ConfigurationError,
-                                  load_policy, file_hash, episode_identity, episode_window,
+                                  load_policy, file_hash, episode_history_floor, episode_identity, episode_window,
                                   verify_configuration_fingerprints)
 from core.project_configuration import ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG
 from simulation.simulation_environment import Model2Environment, CacheManager, calculate_vehicle_reachability
@@ -272,7 +272,7 @@ class IntegratedSystem:
                 raise ConfigurationError('Request prewarm source is not the current frozen task realization')
             request_history = registered['counts']
         prewarm_identity = request_identity if system.get('synthetic_request_prewarm') and not request_history else None
-        history_split_start = (split['start_time_s']
+        history_split_start = (episode_history_floor(job, split)
                                if p['episode_plan_path'] is not None or prewarm_identity is not None else None)
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
             observation_window_time_s=window, frozen_task_source=task_source,

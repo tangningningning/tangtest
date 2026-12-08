@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "status": "historical_threshold_source",
+  "source_manifest_path": "results/model2/A1_10h/calibration/legacy_calibration_manifest.json",
+  "source_manifest_sha256": "0e00db1c1b03a32c18a5efc5e80c1e558fbfe5e0960472334b4a4373b68d28f6",
+  "source_record_commit": "c510dc53fb0204ec6760531ca857d2a50ad59e21",
+  "source_recorded_at": "2026-12-04T14:11:01+08:00",
+  "extracted_field": "event_thresholds",
+  "applicability": {
+    "protocol": "nearest_legal_static_c0_kkt_self_consistent_abc_v1",
+    "configuration_sha256": "8448bf5e01bc341d3a16a23d86dc587c76a61d431cc5bf0da57d0f1b30cbe2f4",
+    "configuration_basis_sha256": "27b60bd26422e0f353614927065f9066b1765014bd2cd7ca08b42d033c4bd014",
+    "scope": "historical_C0_only"
+  },
+  "event_thresholds": {
+    "ema_delta": 0.8,
+    "hit_threshold": {
+      "value": 0.7788194728644293,
+      "quantile": 0.25,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.6890040255017388,
+      "maximum": 0.878995011606677
+    },
+    "load_imbalance_threshold": {
+      "value": 1.9405155555555553,
+      "quantile": 0.75,
+      "method": "linear",
+      "samples": 3600,
+      "minimum": 0.21304888888888893,
+      "maximum": 4.853048888888889
+    }
+  }
+}

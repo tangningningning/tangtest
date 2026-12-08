@@ -16,7 +16,7 @@ from core.project_configuration import (
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
-from simulation.simulation_environment import Model2Environment
+from simulation.simulation_environment import HISTORY_WINDOW_SAMPLES, Model2Environment
 from network.communication_model import CommunicationModel
 from optimization.offloading_ga import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
@@ -213,7 +213,10 @@ def episode_identity(job):
     """任务编号只在回合内唯一；复用现有实际快照身份规则。"""
     identity = f"{job['split_id']}:{job['task_seed']}:{job['torch_seed']}"
     window = job.get('window_time_s')
-    return identity if window is None else f'{identity}:{window[0]}-{window[1]}'
+    if window is not None:
+        identity = f'{identity}:{window[0]}-{window[1]}'
+    floor = job.get('history_start_time_s')
+    return identity if floor is None else f'{identity}:history-from-{floor}'
 
 
 def episode_window(job, split):
@@ -224,6 +227,31 @@ def episode_window(job, split):
         or not start <= values[0] < values[1] <= end):
         raise ConfigurationError('Episode must contain at least two complete slots inside its split')
     return tuple(values)
+
+
+def episode_history_floor(job, split):
+    """限制轨迹历史及合成请求预热的最早来源时刻。"""
+    start, _ = episode_window(job, split)
+    floor = job.get('history_start_time_s', split['start_time_s'])
+    if type(floor) is not int or not split['start_time_s'] <= floor <= start:
+        raise ConfigurationError('Episode history starts outside the declared split or after the episode start')
+    return floor
+
+
+def verify_run_selection_isolation(run_jobs, selection_jobs, splits, system):
+    """核对实际经验窗口以及选模可读的轨迹和合成需求历史。"""
+    history = HISTORY_WINDOW_SAMPLES - 1
+    if system.get('synthetic_request_prewarm'):
+        history = max(history, system['popularity_window_slots'])
+    for run in run_jobs or ():
+        run_start, run_end = episode_window(run, splits[run['split_id']])
+        run_start = max(episode_history_floor(run, splits[run['split_id']]), run_start - history)
+        for selection in selection_jobs:
+            split = splits[selection['split_id']]
+            start, end = episode_window(selection, split)
+            first_observed = max(episode_history_floor(selection, split), start - history)
+            if max(run_start, first_observed) <= min(run_end, end):
+                raise ConfigurationError('Development replay overlaps model-selection observations or history')
 
 
 def load_mappo_episode_plan(path, *, dataset_id, split_manifest_path, master_seed):
@@ -275,6 +303,19 @@ def load_task_reference_provider(forward, policy, *, require_lookahead=False):
     return provider
 
 
+def read_calibration_threshold_source(root, settings):
+    """验证历史阈值提取件及其不可变原始清单。"""
+    path = resolved_path(root, settings['event_threshold_manifest_path'])
+    source = json.loads(path.read_text(encoding='utf-8-sig'))
+    history = resolved_path(root, source['source_manifest_path'])
+    raw = history.read_bytes()
+    if (source['status'] != 'historical_threshold_source'
+            or hashlib.sha256(raw).hexdigest() != source['source_manifest_sha256']
+            or source['event_thresholds'] != json.loads(raw)['event_thresholds']):
+        raise ConfigurationError('Historical event thresholds differ from their recorded source manifest')
+    return path, history, source
+
+
 def verify_reference_artifacts(root, project_path, topology_id):
     """校验正式参考表、事件阈值和独立校准清单的绑定。"""
     _, project, _ = read_project_config(root, project_path)
@@ -283,9 +324,25 @@ def verify_reference_artifacts(root, project_path, topology_id):
     manifest_path = directory/'calibration_manifest.json'
     reference_path = directory/'service_reference_delays.json'
     task_path = directory/'calibration_task_manifest.json'
+    if not manifest_path.exists() and settings.get('candidate_manifest_path'):
+        candidate_path = resolved_path(root, settings['candidate_manifest_path'])
+        candidate = json.loads(candidate_path.read_text(encoding='utf-8-sig'))
+        identity = candidate['current_inputs']
+        frozen_task = resolved_path(root, settings['frozen_task_manifest_path'])
+        frozen_records = resolved_path(root, settings['frozen_task_records_path'])
+        if (candidate['status'] != 'candidate_only_approval_required'
+                or candidate['formal_reference_frozen'] is not False
+                or candidate['topology_id'] != topology_id
+                or identity['calibration_basis_sha256'] != calibration_basis_sha256(project)
+                or identity['frozen_task_manifest_sha256'] != file_hash(frozen_task)
+                or candidate['calibration_task_manifest']['canonical_task_batch_sha256'] != file_hash(frozen_records)):
+            raise ConfigurationError('Calibration candidate differs from the active calibration inputs')
+        raise ConfigurationError(f'Calibration {candidate["calibration_id"]} requires approval and formal publication')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
     if manifest.get('status') == 'candidate_only_approval_required':
         raise ConfigurationError(f'Calibration {manifest["calibration_id"]} requires approval and formal publication')
+    if task_path.name not in manifest['file_sha256']:
+        task_path = resolved_path(root, settings['frozen_task_manifest_path'])
     task = json.loads(task_path.read_text(encoding='utf-8-sig'))
     reference = json.loads(reference_path.read_text(encoding='utf-8-sig'))
     basis = calibration_basis_sha256(project)
@@ -621,6 +678,16 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             issues.append('split manifest dataset/metadata identity mismatch')
         source_hashes = manifest.get('source_files_sha256', {})
         trajectory_inputs = {}
+        if data.get('frozen_bundle_manifest_path'):
+            bundle_path = resolved_path(root, data['frozen_bundle_manifest_path'])
+            bundle_bytes = bundle_path.read_bytes()
+            bundle = json.loads(bundle_bytes)
+            if (bundle['dataset_id'] != data['dataset_id']
+                    or bundle['trajectory_sha256'] != source_hashes.get('trajectory')):
+                issues.append('data.frozen_bundle_manifest_path: dataset or trajectory identity differs')
+            elif mode == 'train' and bundle['research_training_acceptance'] != 'approved':
+                issues.append('data.frozen_bundle_manifest_path: research training acceptance is pending')
+            trajectory_inputs[bundle_path] = hashlib.sha256(bundle_bytes).hexdigest()
         for name, relative in (('trajectory', 'trajectories/vehicle_trajectories_10h.csv'),
                                ('vehicle_count', 'statistics/vehicle_count_per_second.csv')):
             expected_hash = source_hashes.get(name)
@@ -656,6 +723,8 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                 jobs_from_plan, plan_digest = load_mappo_episode_plan(
                     plan_path, dataset_id=data.get('dataset_id'), split_manifest_path=manifest_path,
                     master_seed=seed)
+                verify_run_selection_isolation(
+                    execution.get('episodes_by_mode', {}).get('run'), jobs_from_plan['selection'], splits, system)
                 if mode in ('train', 'evaluate'):
                     inline = execution.get('episodes_by_mode', {})
                     if any(inline.get(key) is not None for key in jobs_from_plan):
@@ -732,6 +801,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                 continue
             try:
                 window = episode_window(job, split)
+                episode_history_floor(job, split)
             except ConfigurationError as error:
                 issues.append(f'{prefix}.window_time_s: {error}')
                 continue
@@ -789,6 +859,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                             if split is None or split['role'] != 'development':
                                 raise ConfigurationError('model selection uses only development splits')
                             start, end = episode_window(job, split)
+                            episode_history_floor(job, split)
                             if (type(job.get('task_seed')) is not int or job['task_seed'] < 0
                                     or type(job.get('torch_seed')) is not int or not -(2**63) <= job['torch_seed'] < 2**64):
                                 raise ConfigurationError('need explicit task and Torch seeds for model selection')

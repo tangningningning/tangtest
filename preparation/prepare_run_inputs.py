@@ -15,7 +15,8 @@ from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
 from simulation.simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
 from core.system_configuration import (ConfigurationError, cache_statistics_windows, feature_statistics_provenance,
-                                  file_hash, load_configuration, quality_statistics_basis, resolved_path)
+                                  file_hash, load_configuration, quality_statistics_basis,
+                                  read_calibration_threshold_source, resolved_path)
 from simulation.task_generation import TASK_TYPES, ZIPF_EXPONENT, ZIPF_PROBABILITIES, Task, task_parameters
 from uav.uav_mobility_controller import load_imbalance
 
@@ -490,21 +491,24 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
         thresholds = result['event_thresholds']
         history_digest = inputs['fingerprints'][task_path]
         bound_task = dict(task_manifest,configuration_basis_sha256=basis_sha256,source_task_manifest_sha256=history_digest)
-        artifacts = {task_path.name:encoded(bound_task)}
-        task_manifest_digest = hashlib.sha256(artifacts[task_path.name]).hexdigest()
+        published_task_name = 'calibration_task_manifest.json'
+        artifacts = {published_task_name:encoded(bound_task)}
+        task_manifest_digest = hashlib.sha256(artifacts[published_task_name]).hexdigest()
         trigger['hit_threshold'] = thresholds['hit_threshold']['value']
         trigger['supply_gap_threshold'] = thresholds['supply_gap_threshold']['value']
         trigger['rising_edge_only'] = thresholds['diagnostic_exceedance']['repeated_count'] > 0
         control['load_imbalance_threshold'] = thresholds['load_imbalance_threshold']['value']
         threshold_provenance = dict(status='recomputed_on_reused_frozen_task_batch',source_task_manifest_sha256=history_digest)
     else:
-        historical_calibration = resolved_path(root,settings['event_threshold_manifest_path'])
-        thresholds = json.loads(historical_calibration.read_text(encoding='utf-8-sig'))['event_thresholds']
+        published_task_name = task_path.name
+        threshold_path, historical_calibration, source = read_calibration_threshold_source(root, settings)
+        thresholds = source['event_thresholds']
         if (trigger['ema_delta'] != thresholds['ema_delta']
                 or trigger['hit_threshold'] != thresholds['hit_threshold']['value']
                 or control['load_imbalance_threshold'] != thresholds['load_imbalance_threshold']['value']):
             raise ConfigurationError('Approved event thresholds must retain their original calibration values')
-        history_digest = file_hash(historical_calibration)
+        history_digest = source['source_manifest_sha256']
+        inputs['fingerprints'][threshold_path] = file_hash(threshold_path)
         inputs['fingerprints'][historical_calibration] = history_digest
         if task_manifest['configuration_basis_sha256'] != basis_sha256:
             raise ConfigurationError('The active frozen batch uses a different calibration input configuration')
@@ -531,7 +535,7 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
     artifacts['calibration_manifest.json'] = encoded(dict(
         status='frozen', protocol=result['protocol'], topology_id=result['topology_id'],
         aggregation=method, configuration_basis_sha256=basis_sha256, configuration_sha256=configuration_sha256,
-        input_fingerprints=fingerprints, file_sha256={task_path.name: task_manifest_digest,
+        input_fingerprints=fingerprints, file_sha256={published_task_name: task_manifest_digest,
             'service_reference_delays.json': hashlib.sha256(reference_bytes).hexdigest()},
         aggregation_results=result['candidates'], event_thresholds=thresholds,
         event_threshold_provenance=threshold_provenance))
@@ -634,7 +638,10 @@ def prepare_cache_statistics(inputs):
                         split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']],
                         **({'quality_basis': quality_statistics_basis(model, references)}
                            if quality else {})))
-    return dict(statistics_by_node=stats, provenance=provenance)
+    return dict(statistics_by_node=stats, provenance=provenance,
+                source_code_sha256={p.relative_to(inputs['root']).as_posix(): digest
+                                    for p, digest in inputs['fingerprints'].items() if p.suffix == '.py'},
+                service_order=list(TASK_TYPES))
 
 
 def main(argv=None):
@@ -661,7 +668,9 @@ def main(argv=None):
         elif args.operation == 'freeze-calibration-tasks':
             result = freeze_calibration_tasks(inputs, args.config)
         elif args.operation == 'reference-candidate':
-            result = calibration_candidates(inputs, args.task_seed)
+            settings = inputs['docs']['system']['reference_calibration']
+            task_seed = settings['task_seed'] if args.task_seed is None else args.task_seed
+            result = calibration_candidates(inputs, task_seed, ema_delta=inputs['docs']['cache']['trigger']['ema_delta'])
         elif args.operation == 'reference-calibration':
             result = publish_reference_calibration(inputs,args.config,publish_urban=args.publish_urban)
         else:

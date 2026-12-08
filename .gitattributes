@@ -10,19 +10,14 @@
 /data/model2_preparation/**/training_xy_statistics.json -text
 /data/artifact_inventory.json -text
 /data/a1_10h_frozen_bundle_manifest.json text eol=lf
-/results/model2/A1_10h/informer_v1/informer_best.pt.sha256.json -text whitespace=cr-at-eol
+/results/model2/A1_10h/informer/informer_best.pt.sha256.json -text whitespace=cr-at-eol
 /data/sumo/scenario_A_3x3/**/run_metadata.json -text
 /data/sumo/scenario_A_3x3/config/network_config.json -text
 /data/sumo/scenario_A_3x3/network/scenario_A.net.xml -text
 /reports/GA-KKT正式参数建议_v2.json -text
 /results/model2/A1_10h/calibration/*.json text eol=lf
-/results/model2/A1_10h/calibration/orthogonal_equal/*.json text eol=lf
-/results/model2/A1_10h/urban_calibration/*.json text eol=lf
-/results/model2/A1_10h/calibration_10_8_candidate/*.json text eol=lf
-/results/model2/A1_10h/calibration/task_records.jsonl -text
-/results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl -text
-/results/model2/A1_10h/ga_b_orthogonal_multisnapshot_acceptance.json text eol=lf
-/results/model2/A1_10h/mappo_preparation/*.json text eol=lf
+/results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl -text
+/results/model2/A1_10h/mappo/*.json text eol=lf
 
 # 这些已冻结的 SUMO 生成输入按原始字节计算 SHA256。
 data/sumo/scenario_A_3x3/traffic/A1_stable/config/A1.sumocfg -text whitespace=cr-at-eol

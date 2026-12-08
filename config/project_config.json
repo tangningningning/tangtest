@@ -490,6 +490,7 @@
       "dataset_id": "A1_10h_development_candidate_82002f2542ad",
       "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
       "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
+      "frozen_bundle_manifest_path": "data/a1_10h_frozen_bundle_manifest.json",
       "feature_statistics_id": null,
       "feature_statistics_frozen": false,
       "feature_statistics_training_split_ids": [
@@ -510,7 +511,7 @@
         "run": [
           {
             "split_id": "development_1h",
-            "window_time_s": [22201, 25800],
+            "window_time_s": [22201, 22260],
             "task_seed": 20261203,
             "torch_seed": 20261203
           }
@@ -520,15 +521,16 @@
         "selection": null
       },
       "output_directory": "results/model2/A1_10h",
-      "episode_plan_path": "results/model2/A1_10h/mappo_preparation/episode_plan.json"
+      "episode_plan_path": "results/model2/A1_10h/mappo/episode_plan.json"
     },
     "reference_calibration": {
       "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
-      "output_directory": "results/model2/A1_10h/calibration_10_8_candidate",
-      "frozen_task_manifest_path": "results/model2/A1_10h/calibration/orthogonal_equal/calibration_task_manifest.json",
-      "frozen_task_records_path": "results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl",
-      "event_threshold_manifest_path": "results/model2/A1_10h/calibration/calibration_manifest.json"
+      "output_directory": "results/model2/A1_10h/calibration",
+      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest.json",
+      "frozen_task_manifest_path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
+      "frozen_task_records_path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
+      "event_threshold_manifest_path": "results/model2/A1_10h/calibration/legacy_event_threshold_source.json"
     },
     "synthetic_request_prewarm": true
   },
@@ -598,7 +600,7 @@
         "y"
       ],
       "coordinate_frame": "model2_xy_m",
-      "weights_path": "results/model2/A1_10h/informer_v1/informer_best.pt",
+      "weights_path": "results/model2/A1_10h/informer/informer_best.pt",
       "training_statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
       "offline_training_arrays_path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
       "architecture": {
@@ -617,7 +619,7 @@
         "max_epochs": 6,
         "patience": 3,
         "parameter_nature": "user_authorized_initial_scheme_not_validated_optimum",
-        "output_directory": "results/model2/A1_10h/informer_v1",
+        "output_directory": "results/model2/A1_10h/informer",
         "sample_selection_review": {
           "decision": "accept_current_complete_future_labels",
           "decision_reference": "研究者 2026-12-03 附件《GA-B基准配置、逐服务参考时延、新任务数据集及Informer样本策略落实》第1节，方案A",

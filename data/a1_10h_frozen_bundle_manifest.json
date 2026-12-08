@@ -10,13 +10,14 @@
   "fixed_replay_inputs_verified": true,
   "research_training_acceptance": "pending",
   "file_count": 21,
-  "payload_size_bytes": 211015603,
+  "payload_size_bytes": 211015639,
   "files": [
     {
       "path": "data/artifact_inventory.json",
-      "size_bytes": 3154,
-      "sha256": "152f175e121f9d0ff504b60fb604a95e8feb788a2c697c4974e86bfa6ee42024",
-      "version": "project artifact inventory"
+      "size_bytes": 3151,
+      "sha256": "b98639bf8b9603dfbbe6725d984171408ea64613fef6cd2730c358200bfd4a4d",
+      "version": "project artifact inventory",
+      "distribution": "git"
     },
     {
       "path": "data/model2_preparation/A1_10h_stage6/informer/development.npz",
@@ -103,34 +104,39 @@
       "version": "A1_10h"
     },
     {
-      "path": "results/model2/A1_10h/calibration/orthogonal_equal/calibration_task_manifest.json",
+      "path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
       "size_bytes": 1796,
       "sha256": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
-      "version": "frozen reference calibration manifest"
+      "version": "frozen reference calibration manifest",
+      "archive_path": "results/model2/A1_10h/calibration/orthogonal_equal/calibration_task_manifest.json"
     },
     {
-      "path": "results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl",
+      "path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
       "size_bytes": 7631332,
       "sha256": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c",
-      "version": "frozen reference calibration task records"
+      "version": "frozen reference calibration task records",
+      "archive_path": "results/model2/A1_10h/calibration/orthogonal_equal/task_records.jsonl"
     },
     {
-      "path": "results/model2/A1_10h/informer_v1/informer_best.pt",
+      "path": "results/model2/A1_10h/informer/informer_best.pt",
       "size_bytes": 45250204,
       "sha256": "54d1c2c242a3a06bc14234a7a6cf90b46cbb04b7e9c31a362f1cf6f1e8c7b467",
-      "version": "informer_xy_v1 epoch 6"
+      "version": "informer_xy_v1 epoch 6",
+      "archive_path": "results/model2/A1_10h/informer_v1/informer_best.pt"
     },
     {
-      "path": "results/model2/A1_10h/informer_v1/informer_best.pt.sha256.json",
+      "path": "results/model2/A1_10h/informer/informer_best.pt.sha256.json",
       "size_bytes": 261,
       "sha256": "7a1613e17c0d48421dc91db1e38c8bf21e1d23d5a96127f9e21dd0c327a06e45",
-      "version": "Informer weights verification sidecar"
+      "version": "Informer weights verification sidecar",
+      "archive_path": "results/model2/A1_10h/informer_v1/informer_best.pt.sha256.json"
     },
     {
-      "path": "results/model2/A1_10h/mappo_preparation/episode_plan.json",
-      "size_bytes": 109430,
-      "sha256": "1abb6e65876127a73a72412098e4ba65aec874ded47dccec21f38102202ed4f7",
-      "version": "frozen 496/20/20 episode plan"
+      "path": "results/model2/A1_10h/mappo/episode_plan.json",
+      "size_bytes": 109469,
+      "sha256": "b887210f6433d7eb76f1919f00de492924667ad8090e01c3597e9710aabc85df",
+      "version": "frozen 496/20/20 episode plan",
+      "distribution": "git"
     },
     {
       "path": "模型2.pdf",

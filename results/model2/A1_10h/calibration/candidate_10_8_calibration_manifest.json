@@ -43,7 +43,7 @@
     }
   },
   "input_fingerprints": {
-    "config/project_config.json": "dc7908d03c828bf52091daa2e6fa2f5ebcb55dc3c578c293a884a8bddecb5472",
+    "config/project_config.json": "81932dcddd20f8c949ac1afef680e26f8ec971f2dbcec2300005a97cec94c44a",
     "core/project_configuration.py": "9d1605536c95d2d59ca9e94e58987878aa13396c5e3ffecc658062c1529a7811",
     "data/model2_preparation/A1_10h_stage6/split_manifest.json": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
     "data/scenario_assets/A1_urban/A1_urban_buildings.json": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b",
@@ -57,9 +57,9 @@
     "optimization/cpu_kkt.py": "12545d47dc7134349e70903ee5d66bedd8ab314a3a3d60c488368607dff05fdf",
     "optimization/offloading_ga.py": "926eb4735d53d1f9c86d9da6c793fc2ce15a916f7bc9bd126a94c48149388758",
     "optimization/solve_snapshot.py": "915cc3190162b20bc8a3c171dabeda22f5faa067e344f203aea8dfa28b713e28",
-    "preparation/prepare_run_inputs.py": "2a3a011abfee688270676fe0cd17e6e1b4f1eefc5832d48dc333b2d3ef3ebea1",
+    "preparation/prepare_run_inputs.py": "ddc30421486aefcdc4a710c11d3161cb104b96487d9a240dd0a5d4e9144513ab",
     "reports/GA-KKT正式参数建议_v2.json": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813",
-    "results/model2/A1_10h/calibration/orthogonal_equal/calibration_task_manifest.json": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
+    "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
     "simulation/simulation_environment.py": "c17da223e9be0979af1206b91f507a4788b9704bf473705450128315a7b74884",
     "simulation/task_generation.py": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
     "training/cache_lstm_mappo.py": "4aae2fe9f8d86ebf62f41fcc8c3736fae2791e60481775ef468195844efda157",
@@ -202,8 +202,6 @@
   },
   "schema_version": 1,
   "calibration_id": "A1_10h_10_8MHz_urban_candidate_v1",
-  "configuration_sha256": "dc7908d03c828bf52091daa2e6fa2f5ebcb55dc3c578c293a884a8bddecb5472",
-  "configuration_basis_sha256": "e1184371648deeb0aa39772efc6f01b0b00d3d222ee1fbd77d3819574211d241",
   "inputs_main_at_start": "6c2582d9f100a10699315591858e1ff377aa209e",
   "dataset_id": "A1_10h_development_candidate_82002f2542ad",
   "aggregation": "system_vehicle_weighted_s",
@@ -244,5 +242,20 @@
     ],
     "candidate_spectral_efficiency_bps_hz": 7.40625
   },
-  "frozen_task_records_sha256": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c"
+  "frozen_task_records_sha256": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c",
+  "current_inputs": {
+    "calibration_basis_sha256": "206dfd07ccd4f2461424c816022e55baf739f4d0979aa6186a919882f69da36a",
+    "frozen_task_manifest_sha256": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
+    "reproduction": "exact_all_ten_service_references_on_same_frozen_task_batch"
+  },
+  "source_snapshot": {
+    "commit": "33d91a62f9b780cebf385384d6a7469850c6c070",
+    "manifest_sha256": "4b0abfbae99e6cc601456c42db8e4a6a244f5be70be367e9a5b29ea01d7c8a7f",
+    "configuration_sha256": "dc7908d03c828bf52091daa2e6fa2f5ebcb55dc3c578c293a884a8bddecb5472",
+    "configuration_basis_sha256": "e1184371648deeb0aa39772efc6f01b0b00d3d222ee1fbd77d3819574211d241",
+    "changed_source_sha256": {
+      "config/project_config.json": "dc7908d03c828bf52091daa2e6fa2f5ebcb55dc3c578c293a884a8bddecb5472",
+      "preparation/prepare_run_inputs.py": "2a3a011abfee688270676fe0cd17e6e1b4f1eefc5832d48dc333b2d3ef3ebea1"
+    }
+  }
 }

@@ -654,5 +654,33 @@
     "sha256": "8d2458cbb26888e133256a8acf9fb824293d038aec3fa7f4aa382f9932c6f724"
   },
   "status": "candidate_only_approval_required",
-  "calibration_manifest_sha256": "4b0abfbae99e6cc601456c42db8e4a6a244f5be70be367e9a5b29ea01d7c8a7f"
+  "calibration_manifest_sha256": "786c2d2a297bb4966ac8f2a46c8cd6789fa1b7c6d5bf922e90ae3d3aa3f9487b",
+  "source_code_sha256": {
+    "core/project_configuration.py": "9d1605536c95d2d59ca9e94e58987878aa13396c5e3ffecc658062c1529a7811",
+    "network/communication_model.py": "fc9a11735a44b48b83be70a6c5d92618bdd0dcfb828fd1e4149e099c8bea959f",
+    "network/network_topology.py": "082342566ff16d13c8dfc8bd690872b84ed0766b9548571c02ffcc34b3d69d2b",
+    "optimization/cloud_kkt.py": "4ee232d4342d80609a407630004a14ea8b4dcda29ac913d797985509c592dc0c",
+    "optimization/cpu_kkt.py": "12545d47dc7134349e70903ee5d66bedd8ab314a3a3d60c488368607dff05fdf",
+    "optimization/offloading_ga.py": "926eb4735d53d1f9c86d9da6c793fc2ce15a916f7bc9bd126a94c48149388758",
+    "optimization/solve_snapshot.py": "915cc3190162b20bc8a3c171dabeda22f5faa067e344f203aea8dfa28b713e28",
+    "preparation/prepare_run_inputs.py": "2a3a011abfee688270676fe0cd17e6e1b4f1eefc5832d48dc333b2d3ef3ebea1",
+    "simulation/simulation_environment.py": "c17da223e9be0979af1206b91f507a4788b9704bf473705450128315a7b74884",
+    "simulation/task_generation.py": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
+    "training/cache_lstm_mappo.py": "4aae2fe9f8d86ebf62f41fcc8c3736fae2791e60481775ef468195844efda157",
+    "uav/uav_mobility_controller.py": "0fae94ee1b5dce7f673f4feeccc35b3efd744f852f46763f7f7071039b655b50"
+  },
+  "source_snapshot_commit": "33d91a62f9b780cebf385384d6a7469850c6c070",
+  "service_order": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "training_vehicle_task_samples": 592054
 }

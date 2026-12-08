@@ -74,7 +74,7 @@
       "version": "A1_10h_stage6"
     },
     {
-      "path": "results/model2/A1_10h/informer_v1/informer_best.pt",
+      "path": "results/model2/A1_10h/informer/informer_best.pt",
       "size_bytes": 45250204,
       "sha256": "54d1c2c242a3a06bc14234a7a6cf90b46cbb04b7e9c31a362f1cf6f1e8c7b467",
       "version": "informer_xy_v1 epoch 6"
