@@ -8,7 +8,7 @@
 
 ### 从头训练
 
-只有 `validate --for-mode train` 显示 `ready=true`，且研究者已经确认数据来源和校准适用性时，才启动下方命令。当前 RSU/UAV 总上行带宽为 10/8 MHz。基于该配置的 [校准候选](results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest.json) 仍待审核，预检会阻止训练。
+只有 `validate --for-mode train` 显示 `ready=true`，且研究者已经确认数据来源和校准适用性时，才启动下方命令。当前 RSU/UAV 总上行带宽为 10/8 MHz。运行预检会核对参考时延候选制品的计算来源，并要求正式发布。已登记的 10/8 MHz 候选保存其原计算指纹。 [历史候选](results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest.json)
 
 ```powershell
 conda activate adaptive_cache_mec
@@ -68,6 +68,8 @@ python -B -u -X utf8 simulation_runner.py generate-network --help
 python -B -u -X utf8 simulation_runner.py generate-a1-demand --help
 python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 ```
+
+离线准备的 `reference-candidate --output <新候选文件>` 写出待审核的候选清单和当前来源指纹。`cache-statistics --output <新统计文件>` 写出 `statistics_by_node` 和 `provenance`，并在标准输出显示源码 SHA256 和服务顺序。两个入口保留已有制品。
 
 当前前瞻求解模式为 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 

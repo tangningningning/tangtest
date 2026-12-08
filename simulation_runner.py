@@ -43,6 +43,7 @@ from uav.uav_candidate_screening import AdaptiveGreedyUAVTargetOptimizer
 from optimization.offloading_ga import (normalized_fitness_for_system, ga_snapshot_identity, solve_task_offloading_ga,
                            validate_current_tasks)
 from optimization.solve_snapshot import build_solve_snapshot
+from preparation.prepare_task_arrivals import task_record_rows
 
 
 def json_value(value):
@@ -58,12 +59,6 @@ def json_value(value):
     if isinstance(value, torch.Tensor):
         return value.detach().cpu().tolist()
     return value
-
-
-def task_record_rows(slot, tasks):
-    """按车辆ID编码可跨制品复核的规范任务记录。"""
-    return [[t.task_id, t.vehicle_id, slot, t.service_type, t.data_bits, t.cpu_cycles]
-            for t in sorted(tasks, key=lambda task: task.vehicle_id)]
 
 
 class ExperimentLog:

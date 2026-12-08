@@ -14,7 +14,6 @@ import numpy as np
 from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG
 from simulation.simulation_environment import A1TrajectoryReplay, ObservationWindowReplay
-from simulation_runner import json_value, task_record_rows
 from core.system_configuration import file_hash, load_configuration, resolved_path
 from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES, ZIPF_EXPONENT, Task, TaskGenerator, task_parameters
 
@@ -29,8 +28,14 @@ LEGACY_BASELINE_MIGRATIONS = {
 
 def canonical_bytes(value):
     """采用固定 JSON 键序和 UTF-8，使内容摘要不依赖平台换行。"""
-    return (json.dumps(json_value(value), sort_keys=True, separators=(',', ':'),
+    return (json.dumps(value, sort_keys=True, separators=(',', ':'),
                        ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
+
+
+def task_record_rows(slot, tasks):
+    """按车辆 ID 编码可跨制品复核的规范任务记录。"""
+    return [[t.task_id, t.vehicle_id, slot, t.service_type, t.data_bits, t.cpu_cycles]
+            for t in sorted(tasks, key=lambda task: task.vehicle_id)]
 
 
 def read_json(path):
@@ -67,8 +72,9 @@ def baseline_context_hash(topology):
         'bounds_xy_m': topology.bounds_xy_m,
         'edge_sites': [(n.node_id, n.position_xy_m, n.cache_capacity_bit) for n in topology.edge_nodes],
         'cloud_id': topology.cloud.node_id,
-        'service_sizes_bit': topology.service_sizes_bit,
-        'initial_cache_template': topology.initial_cache_by_node,
+        'service_sizes_bit': {str(k): v for k, v in topology.service_sizes_bit.items()},
+        'initial_cache_template': {node: {str(k): v for k, v in cache.items()}
+                                   for node, cache in topology.initial_cache_by_node.items()},
     }
     return hashlib.sha256(canonical_bytes(payload)).hexdigest()
 
@@ -129,8 +135,7 @@ def verify_rows(lines, split, settings, episode, topology_id):
             if (task_id != f'{slot}:{next_sequence}' or not vehicle or arrival_slot != slot
                 or type(service) is not int or service not in TASK_TYPES
                 or type(bits) is not int or type(cycles) is not int
-                or bits != 500 * (11 - service) * 1024 * 8
-                or cycles != ((950 - 50 * service) * bits) // 10):
+                or (bits, cycles) != task_parameters(service)):
                 raise ValueError(f'Invalid task record: {task_id}')
             next_sequence += 1
             services[service] += 1
@@ -178,7 +183,7 @@ def generate_archive(root, config_path):
         raise ValueError('A1 scene does not match the experiment baseline')
     inputs = dict(paths, split_manifest=source_path, model=root/'模型2.pdf',
                   task_generator=root/'simulation/task_generation.py', archive_executor=Path(__file__).resolve(),
-                  replay_executor=root/'simulation/simulation_environment.py', canonical_task_serializer=root/'simulation_runner.py',
+                  replay_executor=root/'simulation/simulation_environment.py', canonical_task_serializer=Path(__file__).resolve(),
                   network=root/'data/sumo'/kwargs['scenario_name']/'config/network_config.json')
     fingerprints = {name: {'path': str(path.relative_to(root)),
                            'sha256': hashlib.sha256(source_bytes).hexdigest() if name == 'split_manifest' else file_hash(path)}

@@ -4,7 +4,9 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import subprocess
 
 import numpy as np
 
@@ -14,11 +16,18 @@ from optimization.offloading_ga import build_legal_node_sets
 from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
 from simulation.simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
-from core.system_configuration import (ConfigurationError, cache_statistics_windows, feature_statistics_provenance,
-                                  file_hash, load_configuration, quality_statistics_basis,
-                                  read_calibration_threshold_source, resolved_path)
+from core.system_configuration import (
+    ConfigurationError, cache_statistics_windows, calibration_candidate_paths, calibration_communication_sha256,
+    feature_statistics_provenance, file_hash, load_configuration, quality_statistics_basis,
+    read_calibration_threshold_source, resolved_path, validate_calibration_candidate,
+)
 from simulation.task_generation import TASK_TYPES, ZIPF_EXPONENT, ZIPF_PROBABILITIES, Task, task_parameters
 from uav.uav_mobility_controller import load_imbalance
+
+
+CALIBRATION_TASK_COLUMNS = (
+    'split_id', 'source_time_s', 'task_id', 'vehicle_id', 'service_id', 'data_bits', 'cpu_cycles',
+)
 
 
 def load_inputs(project_root, config_path):
@@ -216,10 +225,8 @@ def freeze_calibration_tasks(inputs, config_path):
     directory = resolved_path(root, settings['output_directory'])
     if directory != records.parent or directory != manifest_path.parent or not directory.is_relative_to(root/'results'):
         raise ConfigurationError('Replacement calibration task files must use the configured results directory')
-    if records.exists() or manifest_path.exists():
-        if not records.is_file() or not manifest_path.is_file():
-            raise ConfigurationError('Both calibration task files are required to reuse an existing batch')
-        return json.loads(manifest_path.read_text(encoding='utf-8'))
+    if any(path.exists() or path.is_symlink() for path in (records, manifest_path)):
+        return frozen_calibration_inputs(inputs, seed, [split])[2]
     directory.mkdir(parents=True, exist_ok=True)
     pending = records.with_suffix('.jsonl.pending')
     digest = hashlib.sha256()
@@ -254,7 +261,7 @@ def freeze_calibration_tasks(inputs, config_path):
                 active_slots=env.num_slots-empty_slots,empty_slots=empty_slots,generated_tasks=sum(counts.values()))],
             actual_task_count=sum(counts.values()), tasks_by_service=dict(sorted(counts.items())),
             service_slots=dict(sorted(service_slots.items())),
-            task_columns=['split_id','source_time_s','task_id','vehicle_id','service_id','data_bits','cpu_cycles'],
+            task_columns=list(CALIBRATION_TASK_COLUMNS),
             task_generation=dict(entry_point='task_generation.py:TaskGenerator.generate_slot_tasks',
                 zipf_exponent=ZIPF_EXPONENT, slot_duration_s=env.step_length_s,
                 requests_per_active_vehicle_per_slot=1, vehicle_order='vehicle_id lexical'),
@@ -264,16 +271,30 @@ def freeze_calibration_tasks(inputs, config_path):
             split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']],
             configuration_basis_sha256=calibration_basis_sha256(project),
             canonical_task_batch_sha256=batch_hash)
-        pending.replace(records)
+        # 保留排他创建语义，即使检查后有其他程序发布了记录也不会覆盖。
+        os.link(pending, records)
         try:
             with manifest_path.open('x', encoding='utf-8', newline='\n') as output:
                 output.write(json.dumps(manifest, ensure_ascii=False, allow_nan=False, indent=2)+'\n')
         except BaseException:
-            records.unlink()
+            if records.is_file() and os.path.samestat(records.stat(), pending.stat()):
+                records.unlink()
             raise
     finally:
         pending.unlink(missing_ok=True)
     return manifest
+
+
+def calibration_task_demand(record, split_id, source_time_s, task_id, vehicle):
+    if (not isinstance(record, list) or len(record) != len(CALIBRATION_TASK_COLUMNS)
+            or type(record[1]) not in (int, float)
+            or record[:4] != [split_id, float(source_time_s), task_id, vehicle]):
+        raise ConfigurationError(f'Frozen calibration task identity differs for {task_id}/{vehicle}')
+    service, bits, cycles = record[4:]
+    if (type(service) is not int or service not in TASK_TYPES or type(bits) is not int
+            or type(cycles) is not int or (bits, cycles) != task_parameters(service)):
+        raise ConfigurationError(f'Frozen calibration task demand differs for {task_id}')
+    return service, bits, cycles
 
 
 class FrozenCalibrationTaskSource:
@@ -296,12 +317,8 @@ class FrozenCalibrationTaskSource:
             self.digest.update(line)
             record = json.loads(line)
             task_id = f'{slot}:{self.sequence}'
-            if (not isinstance(record, list) or len(record) != 7
-                    or record[:4] != [self.split_id, float(source_time_s), task_id, vehicle]):
-                raise ConfigurationError(f'Frozen calibration task identity differs at slot {slot}/{vehicle}')
-            service, bits, cycles = record[4:]
-            if type(bits) is not int or type(cycles) is not int or (bits, cycles) != task_parameters(service):
-                raise ConfigurationError(f'Frozen calibration task demand differs for {task_id}')
+            service, bits, cycles = calibration_task_demand(
+                record, self.split_id, source_time_s, task_id, vehicle)
             tasks.append(Task(task_id, vehicle, service, bits, cycles, slot))
             self.sequence += 1
         self.next_slot += 1
@@ -317,17 +334,63 @@ def frozen_calibration_inputs(inputs, task_seed, splits):
     root = inputs['root']
     path = resolved_path(root, settings['frozen_task_manifest_path'])
     records = resolved_path(root, settings['frozen_task_records_path'])
-    frozen = json.loads(path.read_text(encoding='utf-8-sig'))
+    if not path.is_file() or not records.is_file():
+        raise ConfigurationError(f'Both frozen calibration task files must exist: {path}, {records}')
+    manifest_bytes = path.read_bytes()
+    frozen = json.loads(manifest_bytes)
     windows = [(s['id'],s['start_time_s'],s['end_time_s']) for s in splits]
-    if (len(windows) != 1 or frozen['status'] != 'frozen' or frozen['task_seed'] != task_seed
+    if (len(windows) != 1 or frozen['status'] != 'frozen'
+            or type(frozen['task_seed']) is not int or frozen['task_seed'] != task_seed
             or frozen['dataset_id'] != inputs['manifest']['dataset_id']
             or frozen['split_manifest_sha256'] != inputs['fingerprints'][inputs['manifest_path']]
+            or frozen['vehicle_trajectory_sha256'] != inputs['manifest']['source_files_sha256']['trajectory']
+            or frozen['task_columns'] != list(CALIBRATION_TASK_COLUMNS)
             or windows != [(w['split_id'],w['start_s'],w['end_s']) for w in frozen['windows']]):
         raise ConfigurationError('Frozen calibration manifest differs from the active dataset, window or seed')
-    if not records.is_file():
-        raise ConfigurationError(f'Original frozen calibration task records are missing: {records}. '
-                                 'The manifest stores a hash and counts, not replayable task records.')
-    inputs['fingerprints'][path] = file_hash(path)
+
+    split_id, start, end = windows[0]
+    counts, service_slots = Counter(), Counter()
+    digest = hashlib.sha256()
+    previous_time, previous_vehicle = None, ''
+    active_slots = task_count = 0
+    with records.open('rb') as stream:
+        for task_count, line in enumerate(stream, 1):
+            digest.update(line)
+            record = json.loads(line)
+            if not isinstance(record, list) or len(record) != len(CALIBRATION_TASK_COLUMNS):
+                raise ConfigurationError(f'Invalid frozen calibration record at line {task_count}')
+            time, vehicle = record[1], record[3]
+            if (type(time) not in (int, float) or not start <= time <= end or int(time) != time
+                    or not isinstance(vehicle, str) or not vehicle
+                    or (previous_time is not None and time < previous_time)):
+                raise ConfigurationError(f'Invalid frozen calibration time or vehicle at line {task_count}')
+            if time != previous_time:
+                active_slots += 1
+                previous_time, previous_vehicle = time, ''
+                services_at_time = set()
+            if vehicle <= previous_vehicle:
+                raise ConfigurationError(f'Duplicate or unordered frozen calibration vehicle at line {task_count}')
+            previous_vehicle = vehicle
+            task_id = f'{int(time) - start + 1}:{task_count - 1}'
+            service, _, _ = calibration_task_demand(record, split_id, time, task_id, vehicle)
+            counts[str(service)] += 1
+            if service not in services_at_time:
+                service_slots[str(service)] += 1
+                services_at_time.add(service)
+
+    records_digest = digest.hexdigest()
+    if records_digest != frozen['canonical_task_batch_sha256']:
+        raise ConfigurationError(f'Frozen calibration records SHA256 mismatch: {records}')
+    actual_window = dict(split_id=split_id, start_s=start, end_s=end, active_slots=active_slots,
+                         empty_slots=end-start+1-active_slots, generated_tasks=task_count)
+    if (type(frozen['actual_task_count']) is not int or frozen['actual_task_count'] != task_count
+            or frozen['windows'] != [actual_window] or frozen['tasks_by_service'] != dict(counts)
+            or frozen['service_slots'] != dict(service_slots)
+            or task_count != splits[0]['statistics']['vehicle_time_rows']):
+        raise ConfigurationError('Frozen calibration task counts differ from the manifest or split')
+    if path.read_bytes() != manifest_bytes:
+        raise ConfigurationError(f'Frozen calibration manifest changed during verification: {path}')
+    inputs['fingerprints'].update({path: hashlib.sha256(manifest_bytes).hexdigest(), records: records_digest})
     return path, records, frozen
 
 
@@ -450,6 +513,42 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
             service_slots=dict(zip(TASK_TYPES,denominators[1].astype(int).tolist()))),
         input_fingerprints={str(path):digest for path,digest in inputs['fingerprints'].items()},
         candidates=candidates,event_thresholds=thresholds)
+
+
+def prepare_reference_candidate(inputs, config_path, task_seed):
+    """为待审批候选登记本次实际的任务、配置、拓扑和计算源码。"""
+    root, project, project_path = read_project_config(inputs['root'], config_path)
+    settings = project['runtime']['reference_calibration']
+    def git(*args):
+        return subprocess.run(('git', '-C', str(root), *args), capture_output=True, check=True,
+                              encoding='utf-8', errors='replace', timeout=15).stdout.strip()
+
+    git_state = dict(commit=git('rev-parse', '--verify', 'HEAD'),
+                     working_tree_clean=not git('status', '--porcelain=v1'))
+    candidate_paths = calibration_candidate_paths(root, project_path, project, 2)
+    fingerprints = {}
+    for name, path in candidate_paths.items():
+        digest = file_hash(path)
+        if inputs['fingerprints'].get(path, digest) != digest:
+            raise ConfigurationError(f'Calibration input changed before calculation: {path}')
+        inputs['fingerprints'][path] = digest
+        fingerprints[name] = digest
+    result = calibration_candidates(inputs, task_seed, ema_delta=project['cache_mappo']['trigger']['ema_delta'])
+    task = resolved_path(root, settings['frozen_task_manifest_path'])
+    records = resolved_path(root, settings['frozen_task_records_path'])
+    identity = dict(
+        configuration_sha256=inputs['fingerprints'][project_path],
+        calibration_basis_sha256=calibration_basis_sha256(project),
+        communication_sha256=calibration_communication_sha256(project),
+        frozen_task_manifest_sha256=inputs['fingerprints'][task],
+    )
+    dataset_id = inputs['manifest']['dataset_id']
+    prefix = hashlib.sha256(json.dumps(fingerprints, sort_keys=True).encode('utf-8')).hexdigest()[:16]
+    result.update(schema_version=2, calibration_id=f'{dataset_id}_reference_candidate_{prefix}',
+                  dataset_id=dataset_id, aggregation=settings['aggregation'], git=git_state,
+                  frozen_task_records_sha256=inputs['fingerprints'][records], current_inputs=identity,
+                  input_fingerprints=fingerprints)
+    return result
 
 
 def calibration_quantile(values, probability):
@@ -652,16 +751,28 @@ def main(argv=None):
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
     parser.add_argument('--task-seed', type=int)
-    parser.add_argument('--output', help='New UTF-8 cache statistics artifact path')
+    parser.add_argument('--output', help='New UTF-8 cache statistics or reference candidate artifact path')
     parser.add_argument('--publish-urban',action='store_true',help='Publish once to an approved separate urban configuration')
     args = parser.parse_args(argv)
-    if args.output is not None and args.operation != 'cache-statistics':
-        parser.error('--output is only available with cache-statistics')
+    if args.output is not None and args.operation not in ('cache-statistics', 'reference-candidate'):
+        parser.error('--output requires cache-statistics or reference-candidate')
     if args.task_seed is not None and args.operation != 'reference-candidate':
         parser.error('--task-seed is only available with reference-candidate')
     if args.publish_urban and args.operation != 'reference-calibration':
         parser.error('--publish-urban requires reference-calibration')
     try:
+        path = None
+        if args.output is not None:
+            root = Path(args.project_root).resolve()
+            path = resolved_path(root, args.output).resolve()
+            if path == root or any(path.is_relative_to(root/name) for name in ('config', 'data', 'reports', 'cankao')):
+                raise ConfigurationError('Preparation output must be separate from project inputs and reports')
+            if args.operation == 'reference-candidate' and path.name.casefold() in {
+                'calibration_manifest.json', 'calibration_task_manifest.json', 'service_reference_delays.json',
+            }:
+                raise ConfigurationError('Use a distinct reference candidate filename')
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(f'Preparation output already exists: {path}')
         inputs = load_inputs(args.project_root, args.config)
         if args.operation == 'calibration-support':
             result = calibration_support(inputs)
@@ -670,24 +781,33 @@ def main(argv=None):
         elif args.operation == 'reference-candidate':
             settings = inputs['docs']['system']['reference_calibration']
             task_seed = settings['task_seed'] if args.task_seed is None else args.task_seed
-            result = calibration_candidates(inputs, task_seed, ema_delta=inputs['docs']['cache']['trigger']['ema_delta'])
+            result = prepare_reference_candidate(inputs, args.config, task_seed)
         elif args.operation == 'reference-calibration':
             result = publish_reference_calibration(inputs,args.config,publish_urban=args.publish_urban)
         else:
             result = prepare_cache_statistics(inputs)
-        payload = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
-        if args.output is not None:
-            root = inputs['root']
-            path = resolved_path(root, args.output).resolve()
-            if path == root or any(path.is_relative_to(root/name) for name in ('config', 'data', 'reports', 'cankao')):
-                raise ConfigurationError('Statistics output must be separate from project inputs and reports')
+        artifact = result
+        if path is not None and args.operation == 'cache-statistics':
+            artifact = {key: result[key] for key in ('statistics_by_node', 'provenance')}
+        payload = json.dumps(artifact, ensure_ascii=False, allow_nan=False, indent=2)
+        if args.operation == 'reference-candidate':
+            root, project, project_path = read_project_config(inputs['root'], args.config)
+            validate_calibration_candidate(root, project_path, project,
+                                           inputs['kwargs']['topology'].topology_id, json.loads(payload))
+        if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open('x', encoding='utf-8', newline='\n') as stream:
                 stream.write(payload + '\n')
-            print(json.dumps(dict(path=str(path), statistics_id=result['provenance']['sha256']), ensure_ascii=False))
+            if args.operation == 'cache-statistics':
+                diagnostics = {key: result[key] for key in ('source_code_sha256', 'service_order')}
+                print(json.dumps(dict(path=str(path), statistics_id=result['provenance']['sha256'],
+                                      diagnostics=diagnostics), ensure_ascii=False))
+            else:
+                print(json.dumps(dict(path=str(path), calibration_id=result['calibration_id'],
+                                      status=result['status']), ensure_ascii=False))
         else:
             print(payload)
         return 0
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         print(json.dumps(dict(status='blocked', reason=str(error)), ensure_ascii=False, indent=2))
         return 2

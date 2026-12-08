@@ -194,7 +194,7 @@ def save_checkpoint(path, model, prepared, *, trained, best_loss, best_epoch, co
         'completed_epochs': completed_epochs, 'optimizer_steps': optimizer_steps,
         'weights_fingerprint': {'algorithm': 'sha256_canonical_state_dict_v1', 'value': fingerprint},
         'checkpoint_file_fingerprint_sidecar': path.name+'.sha256.json',
-        'dataset_artifacts': {r: {'path': str(v['path']), 'sha256': v['item']['sha256']}
+        'dataset_artifacts': {r: {'path': v['item']['path'], 'sha256': v['item']['sha256']}
                               for r, v in prepared['arrays'].items()},
         'statistics_file_sha256': sha256(prepared['statistics_path']), 'torch_version': str(torch.__version__)}
     torch.save({'metadata': metadata, 'state_dict': state}, path)

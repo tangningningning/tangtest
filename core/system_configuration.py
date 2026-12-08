@@ -17,6 +17,7 @@ from core.project_configuration import (
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
 from simulation.simulation_environment import HISTORY_WINDOW_SAMPLES, Model2Environment
+from simulation.task_generation import TASK_TYPES
 from network.communication_model import CommunicationModel
 from optimization.offloading_ga import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
@@ -316,9 +317,126 @@ def read_calibration_threshold_source(root, settings):
     return path, history, source
 
 
+def calibration_protocol(project):
+    if project['runtime']['communication'].get('urban_scenario_path') is not None:
+        return 'nearest_legal_static_urban_orthogonal_kkt_self_consistent_abc_v1'
+    return 'nearest_legal_static_c0_orthogonal_kkt_self_consistent_abc_v2'
+
+
+def calibration_communication_sha256(project):
+    config = project['runtime']['communication']
+    return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(',', ':'),
+                                    ensure_ascii=False, allow_nan=False).encode('utf-8')).hexdigest()
+
+
+def calibration_candidate_paths(root, project_path, project, schema_version):
+    """为候选生产与读取使用同一份数据、配置及计算源码清单。"""
+    runtime = project['runtime']
+    calibration = runtime['reference_calibration']
+    traffic = (root/'data/sumo'/project['network']['scenario_name']
+               /'traffic'/project['model2_baseline']['traffic_name'])
+    paths = {
+        project_path, resolved_path(root, runtime['data']['split_manifest_path']),
+        resolved_path(root, calibration['frozen_task_manifest_path']),
+        resolved_path(root, project['experiment']['ga_selection']['source_path']),
+        traffic/'run_metadata.json', traffic/'trajectories/vehicle_trajectories_10h.csv',
+        traffic/'statistics/vehicle_count_per_second.csv',
+    }
+    communication = runtime['communication']
+    if communication.get('urban_scenario_path') is not None:
+        paths.update(resolved_path(root, communication[key])
+                     for key in ('urban_scenario_path', 'urban_buildings_path'))
+    names = ['模型2.pdf', 'core/project_configuration.py', 'network/communication_model.py',
+             'network/network_topology.py', 'optimization/cloud_kkt.py', 'optimization/cpu_kkt.py',
+             'optimization/offloading_ga.py', 'optimization/solve_snapshot.py',
+             'preparation/prepare_run_inputs.py', 'simulation/simulation_environment.py',
+             'simulation/task_generation.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py']
+    if schema_version == 2:
+        paths.add(resolved_path(root, calibration['frozen_task_records_path']))
+        paths.add(traffic.parent.parent/'config/network_config.json')
+        names.extend(('core/parameter_initialization.py', 'core/system_configuration.py',
+                      'network/urban_propagation.py', 'network/urban_adaptation.py',
+                      'simulation/request_prewarm.py', 'simulation/rsu_service_popularity.py'))
+    paths.update(root/name for name in names)
+    return {(p.relative_to(root) if p.is_relative_to(root) else p).as_posix(): p for p in sorted(paths)}
+
+
+def validate_calibration_candidate(root, project_path, project, topology_id, candidate):
+    """核对当前计算来源，同时保留旧候选的原始登记口径。"""
+    version = candidate.get('schema_version')
+    if (type(version) is not int or version not in (1, 2)
+            or candidate.get('status') != 'candidate_only_approval_required'
+            or candidate.get('formal_reference_frozen') is not False
+            or not isinstance(candidate.get('calibration_id'), str) or not candidate['calibration_id'].strip()):
+        raise ConfigurationError('Invalid reference calibration candidate schema or status')
+    settings = project['runtime']['reference_calibration']
+    expected_paths = calibration_candidate_paths(root, project_path, project, version)
+    recorded = candidate['input_fingerprints']
+    if not isinstance(recorded, dict):
+        raise ConfigurationError('Calibration candidate input_fingerprints must be an object')
+    differences = []
+    checks = [(name, path, recorded.get(name, '<unrecorded>')) for name, path in expected_paths.items()]
+    records_path = resolved_path(root, settings['frozen_task_records_path'])
+    if version == 1:
+        checks.append((settings['frozen_task_records_path'], records_path,
+                       candidate.get('frozen_task_records_sha256', '<unrecorded>')))
+    for name, path, expected in checks:
+        actual = file_hash(path) if path.is_file() else '<missing>'
+        if expected != actual or actual == '<missing>':
+            differences.append(f'{name} (expected SHA256 {expected}, actual {actual})')
+    differences.extend(f'{name} (unexpected registered path, SHA256 {recorded[name]})'
+                       for name in sorted(recorded.keys() - expected_paths.keys()))
+    if differences:
+        raise ConfigurationError('Calibration candidate input fingerprints differ: ' + ', '.join(differences))
+
+    task_path = resolved_path(root, settings['frozen_task_manifest_path'])
+    task = json.loads(task_path.read_bytes())
+    identity = candidate['current_inputs']
+    records_hash = file_hash(records_path)
+    calibration_task = candidate['calibration_task_manifest']
+    if (candidate['dataset_id'] != project['runtime']['data']['dataset_id']
+            or candidate['dataset_id'] != task['dataset_id'] or task['status'] != 'frozen'
+            or candidate['topology_id'] != topology_id or candidate['protocol'] != calibration_protocol(project)
+            or candidate['aggregation'] != settings['aggregation']
+            or identity['calibration_basis_sha256'] != calibration_basis_sha256(project)
+            or identity['frozen_task_manifest_sha256'] != file_hash(task_path)
+            or task['task_seed'] != settings['task_seed']
+            or calibration_task['task_seed_candidate'] != settings['task_seed']
+            or any(calibration_task.get(key) != task[key] for key in
+                   ('windows', 'actual_task_count', 'tasks_by_service', 'service_slots'))
+            or any(value != records_hash for value in
+                   (candidate['frozen_task_records_sha256'], calibration_task['canonical_task_batch_sha256'],
+                    task['canonical_task_batch_sha256']))):
+        raise ConfigurationError('Calibration candidate differs from the active dataset, topology, protocol or task batch')
+    if version == 2:
+        git = candidate['git']
+        if (not isinstance(git.get('commit'), str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', git['commit'])
+                or type(git.get('working_tree_clean')) is not bool
+                or identity['configuration_sha256'] != file_hash(project_path)
+                or identity['communication_sha256'] != calibration_communication_sha256(project)):
+            raise ConfigurationError('Calibration candidate lacks current Git, configuration or communication identity')
+    candidates = candidate['candidates']
+    if set(candidates) != {'task_pooled_s', 'equal_nonempty_slot_s', 'system_vehicle_weighted_s'}:
+        raise ConfigurationError('Calibration candidate must contain all three reference aggregations')
+    for result in candidates.values():
+        values = result['seconds']
+        if (set(values) != set(map(str, TASK_TYPES))
+                or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                       for value in values.values())):
+            raise ConfigurationError('Calibration candidate requires positive reference times for all services')
+    thresholds = candidate['event_thresholds']
+    names = ['hit_threshold', 'load_imbalance_threshold']
+    if project['runtime']['communication'].get('urban_scenario_path') is not None:
+        names.extend(('supply_gap_threshold', 'ground_quality_gap_diagnostic_threshold'))
+    if (thresholds['ema_delta'] != project['cache_mappo']['trigger']['ema_delta']
+            or any(type(thresholds[key]['value']) not in (int, float)
+                   or not math.isfinite(thresholds[key]['value']) for key in names)):
+        raise ConfigurationError('Calibration candidate requires finite thresholds and the configured EMA')
+
+
 def verify_reference_artifacts(root, project_path, topology_id):
     """校验正式参考表、事件阈值和独立校准清单的绑定。"""
-    _, project, _ = read_project_config(root, project_path)
+    root, project, project_path = read_project_config(root, project_path)
     settings = project['runtime']['reference_calibration']
     directory = resolved_path(root, settings['output_directory'])
     manifest_path = directory/'calibration_manifest.json'
@@ -327,19 +445,11 @@ def verify_reference_artifacts(root, project_path, topology_id):
     if not manifest_path.exists() and settings.get('candidate_manifest_path'):
         candidate_path = resolved_path(root, settings['candidate_manifest_path'])
         candidate = json.loads(candidate_path.read_text(encoding='utf-8-sig'))
-        identity = candidate['current_inputs']
-        frozen_task = resolved_path(root, settings['frozen_task_manifest_path'])
-        frozen_records = resolved_path(root, settings['frozen_task_records_path'])
-        if (candidate['status'] != 'candidate_only_approval_required'
-                or candidate['formal_reference_frozen'] is not False
-                or candidate['topology_id'] != topology_id
-                or identity['calibration_basis_sha256'] != calibration_basis_sha256(project)
-                or identity['frozen_task_manifest_sha256'] != file_hash(frozen_task)
-                or candidate['calibration_task_manifest']['canonical_task_batch_sha256'] != file_hash(frozen_records)):
-            raise ConfigurationError('Calibration candidate differs from the active calibration inputs')
+        validate_calibration_candidate(root, project_path, project, topology_id, candidate)
         raise ConfigurationError(f'Calibration {candidate["calibration_id"]} requires approval and formal publication')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
     if manifest.get('status') == 'candidate_only_approval_required':
+        validate_calibration_candidate(root, project_path, project, topology_id, manifest)
         raise ConfigurationError(f'Calibration {manifest["calibration_id"]} requires approval and formal publication')
     if task_path.name not in manifest['file_sha256']:
         task_path = resolved_path(root, settings['frozen_task_manifest_path'])
