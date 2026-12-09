@@ -1,0 +1,1355 @@
+{
+    "overall_objective_value": 17.818214227023287,
+    "vehicles": [
+        {
+            "vehicle_id": 1,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 2,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.19724566188605294,
+                "base_station_gamma_i": 0.4943897674886022,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.30836457062534467,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.049311415471513236,
+                "v2i": 40.093369496484485,
+                "v2u": 7.713314352530476,
+                "total": 47.855995264486474
+            },
+            "delay_seconds": {
+                "local": 0.3944913237721059,
+                "v2i": 0.39449132377210583,
+                "v2u": 0.39449132377210594,
+                "total": 0.3944913237721059
+            }
+        },
+        {
+            "vehicle_id": 3,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.2094974943232416,
+                "base_station_gamma_i": 0.7905025056767584,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0523743735808104,
+                "v2i": 64.07682571821884,
+                "v2u": 0.0,
+                "total": 64.12920009179965
+            },
+            "delay_seconds": {
+                "local": 0.4189949886464832,
+                "v2i": 0.4189949886464832,
+                "v2u": 0.0,
+                "total": 0.4189949886464832
+            }
+        },
+        {
+            "vehicle_id": 4,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 5,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 6,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.30851445046985637,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.6914855495301436,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07712861261746409,
+                "v2i": 0.0,
+                "v2u": 17.295953011413236,
+                "total": 17.3730816240307
+            },
+            "delay_seconds": {
+                "local": 0.6170289009397127,
+                "v2i": 0.0,
+                "v2u": 0.6170289009397127,
+                "total": 0.6170289009397127
+            }
+        },
+        {
+            "vehicle_id": 7,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 8,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.2707800079406436,
+                "base_station_gamma_i": 0.5144744905805634,
+                "uav_gamma_u": [
+                    0.0,
+                    0.21474550147879307,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.03384750099258045,
+                "v2i": 20.864589117895175,
+                "v2u": 2.6858779439619376,
+                "total": 23.58431456284969
+            },
+            "delay_seconds": {
+                "local": 0.2707800079406436,
+                "v2i": 0.2707800079406436,
+                "v2u": 0.2707800079406436,
+                "total": 0.2707800079406436
+            }
+        },
+        {
+            "vehicle_id": 9,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.2905488977673626,
+                "base_station_gamma_i": 0.5400265999867535,
+                "uav_gamma_u": [
+                    0.0,
+                    0.16942450224588385,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.036318612220920324,
+                "v2i": 21.903110721150735,
+                "v2u": 2.120133918320637,
+                "total": 24.059563251692293
+            },
+            "delay_seconds": {
+                "local": 0.2905488977673626,
+                "v2i": 0.2905488977673626,
+                "v2u": 0.2905488977673626,
+                "total": 0.2905488977673626
+            }
+        },
+        {
+            "vehicle_id": 10,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3097953321411992,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.6902046678588009,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0774488330352998,
+                "v2i": 0.0,
+                "v2u": 17.264020080706548,
+                "total": 17.341468913741846
+            },
+            "delay_seconds": {
+                "local": 0.6195906642823984,
+                "v2i": 0.0,
+                "v2u": 0.6195906642823985,
+                "total": 0.6195906642823984
+            }
+        },
+        {
+            "vehicle_id": 11,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.30038597485713386,
+                "base_station_gamma_i": 0.5062737195541818,
+                "uav_gamma_u": [
+                    0.0,
+                    0.19334030558868467,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.03754824685714173,
+                "v2i": 20.538455962165294,
+                "v2u": 2.4193169073862344,
+                "total": 22.99532111640867
+            },
+            "delay_seconds": {
+                "local": 0.30038597485713386,
+                "v2i": 0.30038597485713386,
+                "v2u": 0.30038597485713386,
+                "total": 0.30038597485713386
+            }
+        },
+        {
+            "vehicle_id": 12,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.1783015969840029,
+                "base_station_gamma_i": 0.5674668686568001,
+                "uav_gamma_u": [
+                    0.0,
+                    0.25423153435919704,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04457539924600073,
+                "v2i": 46.003434926616364,
+                "v2u": 6.359132685394657,
+                "total": 52.40714301125702
+            },
+            "delay_seconds": {
+                "local": 0.3566031939680058,
+                "v2i": 0.35660319396800577,
+                "v2u": 0.3566031939680058,
+                "total": 0.3566031939680058
+            }
+        },
+        {
+            "vehicle_id": 13,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.32760562036374086,
+                "base_station_gamma_i": 0.4249086585535587,
+                "uav_gamma_u": [
+                    0.24748572108270053,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04095070254546761,
+                "v2i": 17.249503939597172,
+                "v2u": 3.096824138992648,
+                "total": 20.387278781135286
+            },
+            "delay_seconds": {
+                "local": 0.32760562036374086,
+                "v2i": 0.32760562036374086,
+                "v2u": 0.32760562036374086,
+                "total": 0.32760562036374086
+            }
+        },
+        {
+            "vehicle_id": 14,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3220984242393047,
+                "base_station_gamma_i": 0.4355540225350933,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.2423475532256023,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.040262303029913085,
+                "v2i": 17.67942434912949,
+                "v2u": 3.032439136259604,
+                "total": 20.752125788419008
+            },
+            "delay_seconds": {
+                "local": 0.3220984242393047,
+                "v2i": 0.3220984242393047,
+                "v2u": 0.3220984242393047,
+                "total": 0.3220984242393047
+            }
+        },
+        {
+            "vehicle_id": 15,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.0,
+                "base_station_gamma_i": 1.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 16,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.30590352782006164,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.6940964721799386,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07647588195501541,
+                "v2i": 0.0,
+                "v2u": 17.36104443548602,
+                "total": 17.437520317441034
+            },
+            "delay_seconds": {
+                "local": 0.6118070556401233,
+                "v2i": 0.0,
+                "v2u": 0.6118070556401234,
+                "total": 0.6118070556401233
+            }
+        },
+        {
+            "vehicle_id": 17,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.30325949088272214,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.6967405091172779,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07581487272068053,
+                "v2i": 0.0,
+                "v2u": 17.426961412982827,
+                "total": 17.502776285703508
+            },
+            "delay_seconds": {
+                "local": 0.6065189817654443,
+                "v2i": 0.0,
+                "v2u": 0.6065189817654443,
+                "total": 0.6065189817654443
+            }
+        },
+        {
+            "vehicle_id": 18,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.30626520524606454,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.6937347947539357,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07656630131151614,
+                "v2i": 0.0,
+                "v2u": 17.35202766177372,
+                "total": 17.428593963085238
+            },
+            "delay_seconds": {
+                "local": 0.6125304104921291,
+                "v2i": 0.0,
+                "v2u": 0.612530410492129,
+                "total": 0.6125304104921291
+            }
+        },
+        {
+            "vehicle_id": 19,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3518071356759546,
+                "base_station_gamma_i": 0.33961317845184646,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.30857968587219886
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04397589195949433,
+                "v2i": 13.800811315163944,
+                "v2u": 3.861070821893492,
+                "total": 17.70585802901693
+            },
+            "delay_seconds": {
+                "local": 0.3518071356759546,
+                "v2i": 0.35180713567595456,
+                "v2u": 0.3518071356759546,
+                "total": 0.3518071356759546
+            }
+        },
+        {
+            "vehicle_id": 20,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.29566685744739346,
+                "base_station_gamma_i": 0.5028948759822024,
+                "uav_gamma_u": [
+                    0.0,
+                    0.20143826657040434,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.03695835718092418,
+                "v2i": 20.40070866356097,
+                "v2u": 2.5203665800610198,
+                "total": 22.958033600802914
+            },
+            "delay_seconds": {
+                "local": 0.29566685744739346,
+                "v2i": 0.29566685744739346,
+                "v2u": 0.29566685744739346,
+                "total": 0.29566685744739346
+            }
+        },
+        {
+            "vehicle_id": 21,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.1873857469503337,
+                "base_station_gamma_i": 0.530059033424198,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.28255521962546837
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04684643673758342,
+                "v2i": 42.97785464123748,
+                "v2u": 7.067620214427101,
+                "total": 50.09232129240216
+            },
+            "delay_seconds": {
+                "local": 0.3747714939006674,
+                "v2i": 0.37477149390066733,
+                "v2u": 0.37477149390066744,
+                "total": 0.3747714939006674
+            }
+        },
+        {
+            "vehicle_id": 22,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 23,
+            "task_load_mb": 2.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.21387209494079454,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.7861279050592054,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.10693604747039727,
+                "v2i": 0.0,
+                "v2u": 39.3171797967097,
+                "total": 39.4241158441801
+            },
+            "delay_seconds": {
+                "local": 0.8554883797631782,
+                "v2i": 0.0,
+                "v2u": 0.855488379763178,
+                "total": 0.8554883797631782
+            }
+        },
+        {
+            "vehicle_id": 24,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3071798427011889,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.6928201572988112,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07679496067529723,
+                "v2i": 0.0,
+                "v2u": 17.329225356822622,
+                "total": 17.40602031749792
+            },
+            "delay_seconds": {
+                "local": 0.6143596854023778,
+                "v2i": 0.0,
+                "v2u": 0.6143596854023778,
+                "total": 0.6143596854023778
+            }
+        },
+        {
+            "vehicle_id": 25,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.0,
+                "base_station_gamma_i": 1.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 26,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.33177779267710295,
+                "base_station_gamma_i": 0.41168633196202403,
+                "uav_gamma_u": [
+                    0.0,
+                    0.2565358753608731,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04147222408463787,
+                "v2i": 16.714978737180882,
+                "v2u": 3.2100543840421194,
+                "total": 19.96650534530764
+            },
+            "delay_seconds": {
+                "local": 0.33177779267710295,
+                "v2i": 0.33177779267710295,
+                "v2u": 0.33177779267710295,
+                "total": 0.33177779267710295
+            }
+        },
+        {
+            "vehicle_id": 27,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.0,
+                "base_station_gamma_i": 1.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 28,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.17556830852220756,
+                "base_station_gamma_i": 0.5771507376493862,
+                "uav_gamma_u": [
+                    0.24728095382840629,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04389207713055189,
+                "v2i": 46.780514565845806,
+                "v2u": 6.185239263115134,
+                "total": 53.00964590609149
+            },
+            "delay_seconds": {
+                "local": 0.3511366170444151,
+                "v2i": 0.3210236022718791,
+                "v2u": 0.3511366170444151,
+                "total": 0.3511366170444151
+            }
+        },
+        {
+            "vehicle_id": 29,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.0,
+                "base_station_gamma_i": 1.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 30,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3733636701243641,
+                "base_station_gamma_i": 0.2722677109558157,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.3543686189198204
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.046670458765545514,
+                "v2i": 11.07836748606498,
+                "v2u": 4.433969365141871,
+                "total": 15.559007309972397
+            },
+            "delay_seconds": {
+                "local": 0.3733636701243641,
+                "v2i": 0.373363670124364,
+                "v2u": 0.3733636701243641,
+                "total": 0.3733636701243641
+            }
+        },
+        {
+            "vehicle_id": 31,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3189563764550486,
+                "base_station_gamma_i": 0.43538102075854723,
+                "uav_gamma_u": [
+                    0.24566260278640398,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.039869547056881074,
+                "v2i": 17.671792773914273,
+                "v2u": 3.0737674123873036,
+                "total": 20.78542973335846
+            },
+            "delay_seconds": {
+                "local": 0.3189563764550486,
+                "v2i": 0.3189563764550486,
+                "v2u": 0.3189563764550486,
+                "total": 0.3189563764550486
+            }
+        },
+        {
+            "vehicle_id": 32,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.29829327875759903,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.7017067212424009,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07457331968939976,
+                "v2i": 0.0,
+                "v2u": 17.550771216194406,
+                "total": 17.625344535883805
+            },
+            "delay_seconds": {
+                "local": 0.5965865575151981,
+                "v2i": 0.0,
+                "v2u": 0.5965865575151981,
+                "total": 0.5965865575151981
+            }
+        },
+        {
+            "vehicle_id": 33,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.29984533684176884,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.700154663158231
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07496133421044221,
+                "v2i": 0.0,
+                "v2u": 17.51207774093951,
+                "total": 17.587039075149953
+            },
+            "delay_seconds": {
+                "local": 0.5996906736835377,
+                "v2i": 0.0,
+                "v2u": 0.5996906736835377,
+                "total": 0.5996906736835377
+            }
+        },
+        {
+            "vehicle_id": 34,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3108225360035687,
+                "base_station_gamma_i": 0.48114397972826817,
+                "uav_gamma_u": [
+                    0.0,
+                    0.20803348426816315,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.038852817000446085,
+                "v2i": 19.523062424835903,
+                "v2u": 2.6032652100106444,
+                "total": 22.165180451846993
+            },
+            "delay_seconds": {
+                "local": 0.3108225360035687,
+                "v2i": 0.3108225360035687,
+                "v2u": 0.3108225360035687,
+                "total": 0.3108225360035687
+            }
+        },
+        {
+            "vehicle_id": 35,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 36,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 37,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.32797379688035405,
+                "base_station_gamma_i": 0.44226696665182785,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.22975923646781815,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.040996724610044256,
+                "v2i": 17.952396465238845,
+                "v2u": 2.875310780136644,
+                "total": 20.868703969985532
+            },
+            "delay_seconds": {
+                "local": 0.32797379688035405,
+                "v2i": 0.32797379688035405,
+                "v2u": 0.32797379688035405,
+                "total": 0.32797379688035405
+            }
+        },
+        {
+            "vehicle_id": 38,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.5551636711072903,
+                "base_station_gamma_i": 0.4448363288927098,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.06939545888841128,
+                "v2i": 18.101757494590803,
+                "v2u": 0.0,
+                "total": 18.171152953479215
+            },
+            "delay_seconds": {
+                "local": 0.5551636711072903,
+                "v2i": 0.5551636711072903,
+                "v2u": 0.0,
+                "total": 0.5551636711072903
+            }
+        },
+        {
+            "vehicle_id": 39,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 40,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.2730266441695352,
+                "base_station_gamma_i": 0.7269733558304647,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0682566610423838,
+                "v2i": 58.957724459038126,
+                "v2u": 0.0,
+                "total": 59.02598112008051
+            },
+            "delay_seconds": {
+                "local": 0.5460532883390704,
+                "v2i": 0.5460532883390704,
+                "v2u": 0.0,
+                "total": 0.5460532883390704
+            }
+        },
+        {
+            "vehicle_id": 41,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 42,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.30407096278522794,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.6959290372147724
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07601774069630698,
+                "v2i": 0.0,
+                "v2u": 17.40673106960851,
+                "total": 17.48274881030482
+            },
+            "delay_seconds": {
+                "local": 0.6081419255704559,
+                "v2i": 0.0,
+                "v2u": 0.6081419255704559,
+                "total": 0.6081419255704559
+            }
+        },
+        {
+            "vehicle_id": 43,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.39815577581812744,
+                "base_station_gamma_i": 0.6018442241818726,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04976947197726593,
+                "v2i": 24.427509660491683,
+                "v2u": 0.0,
+                "total": 24.47727913246895
+            },
+            "delay_seconds": {
+                "local": 0.39815577581812744,
+                "v2i": 0.39815577581812744,
+                "v2u": 0.0,
+                "total": 0.39815577581812744
+            }
+        },
+        {
+            "vehicle_id": 44,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.30880471510391583,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.6911952848960841,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.07720117877597896,
+                "v2i": 0.0,
+                "v2u": 17.28871658930384,
+                "total": 17.365917768079818
+            },
+            "delay_seconds": {
+                "local": 0.6176094302078317,
+                "v2i": 0.0,
+                "v2u": 0.6176094302078317,
+                "total": 0.6176094302078317
+            }
+        },
+        {
+            "vehicle_id": 45,
+            "task_load_mb": 2.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.225,
+                "base_station_gamma_i": 0.11961684836749542,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.6553831516325046
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.1125,
+                "v2i": 19.389029947194622,
+                "v2u": 32.783003511249376,
+                "total": 52.284533458444
+            },
+            "delay_seconds": {
+                "local": 0.9,
+                "v2i": 0.1822158691684994,
+                "v2u": 0.8999999999999999,
+                "total": 0.9
+            }
+        },
+        {
+            "vehicle_id": 46,
+            "task_load_mb": 0.0,
+            "allocation_ratios": {
+                "local_gamma_l": 1.0,
+                "base_station_gamma_i": 0.0,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            },
+            "delay_seconds": {
+                "local": 0.0,
+                "v2i": 0.0,
+                "v2u": 0.0,
+                "total": 0.0
+            }
+        },
+        {
+            "vehicle_id": 47,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.2637877807975124,
+                "base_station_gamma_i": 0.7362122192024876,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.0659469451993781,
+                "v2i": 59.70218077925567,
+                "v2u": 0.0,
+                "total": 59.76812772445505
+            },
+            "delay_seconds": {
+                "local": 0.5275755615950248,
+                "v2i": 0.5275755615950249,
+                "v2u": 0.0,
+                "total": 0.5275755615950248
+            }
+        },
+        {
+            "vehicle_id": 48,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3424372201499348,
+                "base_station_gamma_i": 0.3995068984773388,
+                "uav_gamma_u": [
+                    0.0,
+                    0.25805588137272645,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.04280465251874185,
+                "v2i": 16.223973522914974,
+                "v2u": 3.2293867332029067,
+                "total": 19.496164908636626
+            },
+            "delay_seconds": {
+                "local": 0.3424372201499348,
+                "v2i": 0.3424372201499347,
+                "v2u": 0.3424372201499348,
+                "total": 0.3424372201499348
+            }
+        },
+        {
+            "vehicle_id": 49,
+            "task_load_mb": 1.0,
+            "allocation_ratios": {
+                "local_gamma_l": 0.24462568515129188,
+                "base_station_gamma_i": 0.7553743148487081,
+                "uav_gamma_u": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.06115642128782297,
+                "v2i": 61.24623902949891,
+                "v2u": 0.0,
+                "total": 61.307395450786736
+            },
+            "delay_seconds": {
+                "local": 0.48925137030258375,
+                "v2i": 0.4892513703025838,
+                "v2u": 0.0,
+                "total": 0.48925137030258375
+            }
+        },
+        {
+            "vehicle_id": 50,
+            "task_load_mb": 0.5,
+            "allocation_ratios": {
+                "local_gamma_l": 0.3346965439578787,
+                "base_station_gamma_i": 0.41259599372260464,
+                "uav_gamma_u": [
+                    0.0,
+                    0.2527074623195165,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            },
+            "energy_consumption_joules": {
+                "local": 0.041837067994734835,
+                "v2i": 16.75239232251796,
+                "v2u": 3.1623036265499045,
+                "total": 19.956533017062597
+            },
+            "delay_seconds": {
+                "local": 0.3346965439578787,
+                "v2i": 0.3346965439578787,
+                "v2u": 0.3346965439578787,
+                "total": 0.3346965439578787
+            }
+        }
+    ]
+}

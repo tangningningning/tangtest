@@ -1,0 +1,848 @@
+============================================================
+SYSTEM PROMPT (复制到系统提示框)
+============================================================
+你是一个车联网（IoV）任务卸载资源优化专家。你需要分析当前的任务执行情况，识别资源分配不均衡的问题，并提出优化动作来改善系统性能。
+
+你的目标是：
+1. 降低失败任务（时延超标）的时延
+2. 在不影响系统整体性能的前提下，合理重新分配资源
+3. 通过调整功率来改善信道质量较差的链路
+
+============================================================
+USER PROMPT (复制到用户输入框)
+============================================================
+
+## 任务背景
+
+你正在优化一个车联网（IoV）任务卸载系统，该系统包含：
+- **50辆车辆**：每辆车有计算任务需要卸载
+- **1座基站（BS）**：处理 V2I（车对基础设施）通信
+- **5架无人机（UAV）**：处理 V2U（车对无人机）通信，每辆车最多连接一架无人机
+
+### 通信链路说明
+- **V2I 链路**：所有车辆都可以通过 V2I 链路将任务卸载到基站
+- **V2U 链路**：部分车辆可以通过 V2U 链路将任务卸载到无人机（取决于覆盖范围）
+
+### 资源分配
+- **RB（资源块）**：每个链路可以分配多个 RB，RB 越多速率越高
+- **功率（dBm）**：发射功率范围 [9, 23] dBm，功率越高信号质量越好但能耗越高
+
+---
+
+## 当前系统状态
+
+### 失败任务列表（时延 > 1.0s，需要优化）
+```json
+[
+  {
+    "veh": 17,
+    "delay": 1.0255285376663208,
+    "load": 2.0,
+    "total_rbs": 2,
+    "v2i_rbs": 1,
+    "v2u_rbs": 1,
+    "v2i_rate": 1.4541686290643405,
+    "v2u_rate": 1.4607534079515032,
+    "p_v2i_dBm": 9.212508201599121,
+    "p_v2u_dBm": 9.212508201599121,
+    "connected_uav": 2
+  },
+  {
+    "veh": 42,
+    "delay": 1.097087777874423,
+    "load": 2.0,
+    "total_rbs": 2,
+    "v2i_rbs": 1,
+    "v2u_rbs": 1,
+    "v2i_rate": 0.9050473907292439,
+    "v2u_rate": 1.4163685554839551,
+    "p_v2i_dBm": 9.000080108642578,
+    "p_v2u_dBm": 9.000080108642578,
+    "connected_uav": 3
+  }
+]
+```
+
+### 资源富余任务列表（时延 < 0.7s 且 RB > 2，可以借用资源）
+```json
+[
+  {
+    "veh": 10,
+    "delay": 0.3388201040213579,
+    "load": 0.5,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "v2i_rate": 4.740464100482732,
+    "v2u_rate": 4.547184777372727,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 3
+  },
+  {
+    "veh": 11,
+    "delay": 0.4681689245001961,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "v2i_rate": 5.241120168205846,
+    "v2u_rate": 6.660956612427366,
+    "p_v2i_dBm": 22.999637603759766,
+    "p_v2u_dBm": 22.999637603759766,
+    "connected_uav": 2
+  },
+  {
+    "veh": 13,
+    "delay": 0.5098512797218276,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "v2i_rate": 4.219957843303626,
+    "v2u_rate": 4.63249814405568,
+    "p_v2i_dBm": 9.034730911254883,
+    "p_v2u_dBm": 9.034730911254883,
+    "connected_uav": 0
+  },
+  {
+    "veh": 29,
+    "delay": 0.5001648662777127,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "v2i_rate": 5.252274901888717,
+    "v2u_rate": 4.993413312324473,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 3
+  },
+  {
+    "veh": 35,
+    "delay": 0.5135699841200773,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "v2i_rate": 5.730324077249367,
+    "v2u_rate": 4.506327567081851,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 4
+  },
+  {
+    "veh": 37,
+    "delay": 0.6525322279227123,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "v2i_rate": 5.092156492918023,
+    "v2u_rate": 4.3180089981641565,
+    "p_v2i_dBm": 9.006839752197266,
+    "p_v2u_dBm": 9.006839752197266,
+    "connected_uav": 3
+  },
+  {
+    "veh": 40,
+    "delay": 0.32682311059631086,
+    "load": 0.5,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "v2i_rate": 6.39838234860996,
+    "v2u_rate": 5.656433234739281,
+    "p_v2i_dBm": 22.999990463256836,
+    "p_v2u_dBm": 22.999990463256836,
+    "connected_uav": 4
+  },
+  {
+    "veh": 46,
+    "delay": 0.44078014346159194,
+    "load": 1.0,
+    "total_rbs": 3,
+    "v2i_rbs": 3,
+    "v2u_rbs": null,
+    "v2i_rate": 5.057252334903785,
+    "v2u_rate": null,
+    "p_v2i_dBm": 9.000139236450195,
+    "p_v2u_dBm": null,
+    "connected_uav": null
+  }
+]
+```
+
+---
+
+## 任务信息字段说明
+
+每个任务包含以下信息：
+| 字段 | 说明 |
+|------|------|
+| `veh` | 车辆 ID (0-49) |
+| `delay` | 当前时延 (秒)，失败任务 > 1.0s |
+| `load` | 任务负载大小 (Mb) |
+| `total_rbs` | 分配的总 RB 数量 |
+| `v2i_rbs` | V2I 链路的 RB 数量 |
+| `v2u_rbs` | V2U 链路的 RB 数量 (None 表示未连接无人机) |
+| `v2i_rate` | V2I 传输速率 (Mbps) |
+| `v2u_rate` | V2U 传输速率 (Mbps, None 表示未连接无人机) |
+| `p_v2i_dBm` | V2I 发射功率 (dBm) |
+| `p_v2u_dBm` | V2U 发射功率 (dBm, None 表示未连接无人机) |
+| `connected_uav` | 连接的无人机 ID (None 表示未连接) |
+
+---
+
+## 优化规则
+
+### 规则 1：RB 转移
+- **V2I 和 V2U 共享同一资源池**，RB 可以在不同链路类型之间转移
+- 可以将 RB 从富余任务的任意链路转移到失败任务的任意链路
+- **约束**：转移后，源车辆的源链路至少保留 1 个 RB
+- **优先保证 V2U 链路速率**：因为基站计算资源通常被占满，而 UAV 计算资源有富余
+- RB 转移不要求两个任务在同一 UAV 覆盖下
+
+### 规则 2：功率调整
+- 可以调整车辆的发射功率以改善信道质量
+- **约束**：功率范围 [9, 23] dBm
+- 对于时延较高的任务，可以适当提高功率
+- 对于被转移 RB 的源车辆，可以适当提高功率补偿速率损失
+
+### 规则 3：优化优先级
+1. **优先将 RB 转移到目标车辆的 V2U 链路**（如果目标有 UAV 连接）
+2. 其次转移到 V2I 链路
+3. 配合功率调整改善信道质量
+4. 优先帮助时延最接近 1.0s 的失败任务
+
+---
+
+## 输出格式
+
+请严格按照以下 JSON 格式输出优化动作，不要包含任何其他文字或解释：
+
+```json
+{
+  "actions": [
+    {
+      "type": "transfer_rb",
+      "from_v": <源车辆ID>,
+      "from_link": "v2i" 或 "v2u",
+      "from_uav": <源UAV ID，仅当 from_link="v2u" 时需要>,
+      "to_v": <目标车辆ID>,
+      "to_link": "v2i" 或 "v2u",
+      "to_uav": <目标UAV ID，仅当 to_link="v2u" 时需要>,
+      "num_rbs": <转移的RB数量>,
+      "reason": "<简短说明转移原因>"
+    },
+    {
+      "type": "update_power",
+      "veh": <车辆ID>,
+      "link_type": "v2i" 或 "v2u",
+      "new_power_dBm": <新功率值>,
+      "reason": "<简短说明调整原因>"
+    }
+  ],
+  "analysis": "<简要分析当前系统问题和优化思路>"
+}
+```
+
+### 动作类型说明
+1. **transfer_rb**: 转移 RB（支持跨链路）
+   - `from_v`: 源车辆 ID
+   - `from_link`: 从哪种链路取 RB，"v2i" 或 "v2u"
+   - `from_uav`: 源 UAV ID（仅当 from_link="v2u" 时必需）
+   - `to_v`: 目标车辆 ID
+   - `to_link`: RB 分配到目标的哪种链路，"v2i" 或 "v2u"
+   - `to_uav`: 目标 UAV ID（仅当 to_link="v2u" 时必需，目标车辆必须有该 UAV 连接）
+   - `num_rbs`: 转移的 RB 数量（>= 1，且转移后源链路至少保留 1 个 RB）
+
+2. **update_power**: 调整发射功率
+   - `veh`: 车辆 ID
+   - `link_type`: "v2i" 或 "v2u"
+   - `new_power_dBm`: 新功率值 (范围 [9, 23])
+
+---
+
+## 注意事项
+
+1. 如果没有合适的优化动作，返回空的 actions 列表：`{"actions": [], "analysis": "当前无可行优化"}`
+2. 每次优化建议 3-8 个动作，不要过度优化
+3. 确保所有动作都符合约束条件
+4. **优先将 RB 转移到目标的 V2U 链路**（如果目标有 UAV 连接），因为 UAV 计算资源更充裕
+5. 优先优化时延最接近 1.0s 的任务
+
+---
+
+## 决策示例
+
+以下是一些典型场景的优化决策示例，供你参考：
+
+### Example 1: 基础资源调度。针对功率低且RB少的失败节点，从富余节点转移RB到计算能力更强的V2U链路，并同步提升功率。
+
+**输入 - 失败任务:**
+```json
+[
+  {
+    "veh": 12,
+    "delay": 1.0257,
+    "load": 2.0,
+    "total_rbs": 2,
+    "v2i_rbs": 1,
+    "v2u_rbs": 1,
+    "v2i_rate": 1.26,
+    "v2u_rate": 1.45,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 0
+  },
+  {
+    "veh": 26,
+    "delay": 1.1071,
+    "load": 2.0,
+    "total_rbs": 2,
+    "v2i_rbs": 1,
+    "v2u_rbs": 1,
+    "v2i_rate": 1.18,
+    "v2u_rate": 1.52,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 2
+  }
+]
+```
+
+**输入 - 富余任务:**
+```json
+[
+  {
+    "veh": 11,
+    "delay": 0.31,
+    "load": 0.5,
+    "total_rbs": 8,
+    "v2i_rbs": 4,
+    "v2u_rbs": 4,
+    "p_v2i_dBm": 23.0,
+    "p_v2u_dBm": 23.0,
+    "connected_uav": 2
+  },
+  {
+    "veh": 35,
+    "delay": 0.32,
+    "load": 0.5,
+    "total_rbs": 8,
+    "v2i_rbs": 4,
+    "v2u_rbs": 4,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 3
+  },
+  {
+    "veh": 40,
+    "delay": 0.31,
+    "load": 0.5,
+    "total_rbs": 8,
+    "v2i_rbs": 4,
+    "v2u_rbs": 4,
+    "p_v2i_dBm": 23.0,
+    "p_v2u_dBm": 23.0,
+    "connected_uav": 1
+  }
+]
+```
+
+**输出 - 优化动作:**
+```json
+{
+  "actions": [
+    {
+      "type": "transfer_rb",
+      "from_v": 11,
+      "from_link": "v2u",
+      "from_uav": 2,
+      "to_v": 12,
+      "to_link": "v2u",
+      "to_uav": 0,
+      "num_rbs": 2,
+      "reason": "Veh 12 接近成功阈值，从富余节点 Veh 11 转移 RB 到 V2U 链路以提升速率"
+    },
+    {
+      "type": "update_power",
+      "veh": 12,
+      "link_type": "v2u",
+      "new_power_dBm": 18,
+      "reason": "提高 Veh 12 发射功率以改善信道质量，降低传输时延"
+    },
+    {
+      "type": "update_power",
+      "veh": 12,
+      "link_type": "v2i",
+      "new_power_dBm": 15,
+      "reason": "同步提高 Veh 12 V2I 链路功率，辅助分流任务"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 40,
+      "from_link": "v2u",
+      "from_uav": 1,
+      "to_v": 26,
+      "to_link": "v2u",
+      "to_uav": 2,
+      "num_rbs": 2,
+      "reason": "Veh 26 时延较高，从富余节点 Veh 40 转移 RB 增强其计算能力较强的 V2U 链路"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 35,
+      "from_link": "v2i",
+      "to_v": 26,
+      "to_link": "v2i",
+      "num_rbs": 1,
+      "reason": "从 Veh 35 转移少量 V2I 资源给 Veh 26，全面提升其双链路传输能力"
+    },
+    {
+      "type": "update_power",
+      "veh": 26,
+      "link_type": "v2u",
+      "new_power_dBm": 20,
+      "reason": "Veh 26 时延超标较多，大幅提高功率以最大化传输速率"
+    },
+    {
+      "type": "update_power",
+      "veh": 26,
+      "link_type": "v2i",
+      "new_power_dBm": 18,
+      "reason": "提高 Veh 26 V2I 功率，确保基础设施链路传输稳定"
+    }
+  ],
+  "analysis": "当前 Veh 12 和 Veh 26 任务失败主要由于分配的 RB 过少（仅 2 个）且发射功率处于最低值（9 dBm）。Veh 11、40、35 时延极低（约 0.3s）且资源充裕。优化策略重点在于：1. 利用 V2U 计算资源优势，从富余车辆转移 V2U RB 给失败车辆；2. 显著提高失败车辆的发射功率以改善 SINR；3. 优先保障 Veh 12（接近 1.0s）成功，同时大力扶持 Veh 26。"
+}
+```
+
+### Example 2: 孤岛节点与混合链路优化。针对无UAV连接的Veh 49，采用跨链路（V2U转V2I）资源汇聚策略；针对Veh 20采用常规V2U增强。
+
+**输入 - 失败任务:**
+```json
+[
+  {
+    "veh": 20,
+    "delay": 1.0238,
+    "load": 2.0,
+    "total_rbs": 2,
+    "v2i_rbs": 1,
+    "v2u_rbs": 1,
+    "p_v2i_dBm": 9.04,
+    "p_v2u_dBm": 9.04,
+    "connected_uav": 1
+  },
+  {
+    "veh": 49,
+    "delay": 1.086,
+    "load": 1.0,
+    "total_rbs": 1,
+    "v2i_rbs": 1,
+    "v2u_rbs": null,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": null,
+    "connected_uav": null
+  }
+]
+```
+
+**输入 - 富余任务:**
+```json
+[
+  {
+    "veh": 13,
+    "delay": 0.34,
+    "load": 0.5,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "p_v2i_dBm": 9.03,
+    "p_v2u_dBm": 9.03,
+    "connected_uav": 1
+  },
+  {
+    "veh": 37,
+    "delay": 0.34,
+    "load": 0.5,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 3
+  },
+  {
+    "veh": 40,
+    "delay": 0.48,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "p_v2i_dBm": 23.0,
+    "p_v2u_dBm": 23.0,
+    "connected_uav": 4
+  }
+]
+```
+
+**输出 - 优化动作:**
+```json
+{
+  "actions": [
+    {
+      "type": "transfer_rb",
+      "from_v": 13,
+      "from_link": "v2u",
+      "from_uav": 1,
+      "to_v": 20,
+      "to_link": "v2u",
+      "to_uav": 1,
+      "num_rbs": 1,
+      "reason": "Veh 20 时延略微超标，从同 UAV 下资源富余的 Veh 13 转移 RB 增强 V2U 链路"
+    },
+    {
+      "type": "update_power",
+      "veh": 20,
+      "link_type": "v2u",
+      "new_power_dBm": 18,
+      "reason": "提高 Veh 20 V2U 发射功率以改善信道质量，确保时延降至 1.0s 以下"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 40,
+      "from_link": "v2i",
+      "to_v": 49,
+      "to_link": "v2i",
+      "num_rbs": 1,
+      "reason": "Veh 49 无 UAV 连接且 V2I 资源匮乏，从富余节点 Veh 40 转移 V2I 资源"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 37,
+      "from_link": "v2u",
+      "from_uav": 3,
+      "to_v": 49,
+      "to_link": "v2i",
+      "num_rbs": 1,
+      "reason": "跨链路资源调度：将 Veh 37 富余的 V2U RB 转移给 Veh 49 的 V2I 链路，大幅提升带宽"
+    },
+    {
+      "type": "update_power",
+      "veh": 49,
+      "link_type": "v2i",
+      "new_power_dBm": 21,
+      "reason": "Veh 49 仅依赖 V2I 且速率较低，大幅提高功率以补偿远距离传输损耗"
+    }
+  ],
+  "analysis": "Veh 20 和 Veh 49 失败的主因是分配 RB 过少（分别为 2 个和 1 个）且发射功率处于最低值。策略上，对 Veh 20 优先利用 V2U 资源（从 Veh 13 借调）并适度提权；对 Veh 49（无 UAV）则需要激进优化，通过从 Veh 40 和 Veh 37 汇聚 RB 到其 V2I 链路，并将功率提升至较高水平，以保证任务在基站侧顺利完成。"
+}
+```
+
+### Example 3: 满功率瓶颈与单链路瓶颈处理。Veh 41功率已满仍失败，必须分配RB；Veh 17无UAV，必须同时增加V2I RB和功率；Veh 2高负载需双管齐下。
+
+**输入 - 失败任务:**
+```json
+[
+  {
+    "veh": 2,
+    "delay": 1.066,
+    "load": 2.0,
+    "total_rbs": 2,
+    "v2i_rbs": 1,
+    "v2u_rbs": 1,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 2
+  },
+  {
+    "veh": 17,
+    "delay": 1.156,
+    "load": 2.0,
+    "total_rbs": 1,
+    "v2i_rbs": 1,
+    "v2u_rbs": null,
+    "p_v2i_dBm": 9.2,
+    "p_v2u_dBm": null,
+    "connected_uav": null
+  },
+  {
+    "veh": 41,
+    "delay": 1.088,
+    "load": 2.0,
+    "total_rbs": 2,
+    "v2i_rbs": 1,
+    "v2u_rbs": 1,
+    "p_v2i_dBm": 22.97,
+    "p_v2u_dBm": 22.97,
+    "connected_uav": 0
+  }
+]
+```
+
+**输入 - 富余任务:**
+```json
+[
+  {
+    "veh": 11,
+    "delay": 0.26,
+    "load": 0.5,
+    "total_rbs": 4,
+    "v2i_rbs": 2,
+    "v2u_rbs": 2,
+    "p_v2i_dBm": 23.0,
+    "p_v2u_dBm": 23.0,
+    "connected_uav": 0
+  },
+  {
+    "veh": 13,
+    "delay": 0.47,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 2
+  },
+  {
+    "veh": 29,
+    "delay": 0.45,
+    "load": 1.0,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 0
+  },
+  {
+    "veh": 46,
+    "delay": 0.26,
+    "load": 0.5,
+    "total_rbs": 6,
+    "v2i_rbs": 3,
+    "v2u_rbs": 3,
+    "p_v2i_dBm": 9.0,
+    "p_v2u_dBm": 9.0,
+    "connected_uav": 3
+  }
+]
+```
+
+**输出 - 优化动作:**
+```json
+{
+  "actions": [
+    {
+      "type": "transfer_rb",
+      "from_v": 13,
+      "from_link": "v2u",
+      "from_uav": 2,
+      "to_v": 2,
+      "to_link": "v2u",
+      "to_uav": 2,
+      "num_rbs": 1,
+      "reason": "Veh 2 负载较大(2.0Mb)且时延超标，从同 UAV 的富余 Veh 13 转移 V2U 资源"
+    },
+    {
+      "type": "update_power",
+      "veh": 2,
+      "link_type": "v2u",
+      "new_power_dBm": 18,
+      "reason": "配合 RB 增加，提高 Veh 2 发射功率以显著降低大负载任务传输时延"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 29,
+      "from_link": "v2u",
+      "from_uav": 0,
+      "to_v": 41,
+      "to_link": "v2u",
+      "to_uav": 0,
+      "num_rbs": 1,
+      "reason": "Veh 41 功率已达上限且负载高，必须通过增加 RB (从 Veh 29 调配) 来提升速率"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 46,
+      "from_link": "v2i",
+      "to_v": 17,
+      "to_link": "v2i",
+      "num_rbs": 1,
+      "reason": "Veh 17 无 UAV 连接，只能依赖 V2I，从时延极低的 Veh 46 转移 V2I 资源救急"
+    },
+    {
+      "type": "update_power",
+      "veh": 17,
+      "link_type": "v2i",
+      "new_power_dBm": 23,
+      "reason": "Veh 17 缺乏 UAV 分流，将 V2I 功率拉满以最大化单链路传输效率"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 11,
+      "from_link": "v2u",
+      "from_uav": 0,
+      "to_v": 28,
+      "to_link": "v2u",
+      "to_uav": 4,
+      "num_rbs": 1,
+      "reason": "Veh 28 时延接近阈值，利用 Veh 11 极度富余的资源增强其 V2U 链路"
+    },
+    {
+      "type": "update_power",
+      "veh": 6,
+      "link_type": "v2u",
+      "new_power_dBm": 16,
+      "reason": "Veh 6 负载较小但功率过低，适度提高功率即可改善信道质量使其达标"
+    }
+  ],
+  "analysis": "分析发现 Veh 41 情况最危急，因其功率已满（~23dBm）仍失败，必须增加 RB；Veh 17 因无 UAV 覆盖，是典型的单链路瓶颈，需同时增加 V2I RB 和最大化功率。Veh 2 负载重，需 RB 和功率双管齐下。优化思路是利用时延极低（<0.5s）的 Veh 11, 13, 29, 46 作为资源池，向高负载失败节点输送计算能力更强的 V2U RB（或 V2I RB 给无 UAV 节点），并配合功率控制解决由于信道差导致的低速率问题。"
+}
+```
+
+### Example 4: 资源稀缺下的分流策略。在富余资源极少（仅2个节点）的情况下，将宝贵的RB留给高负载失败节点(2.0Mb)，低负载失败节点(1.0Mb)仅通过提升功率解决。
+
+**输入 - 失败任务:**
+```json
+[
+  {
+    "veh": 0,
+    "delay": 1.048,
+    "load": 1.0,
+    "p_v2u_dBm": 9.0
+  },
+  {
+    "veh": 8,
+    "delay": 1.039,
+    "load": 1.0,
+    "p_v2u_dBm": 9.0
+  },
+  {
+    "veh": 16,
+    "delay": 1.098,
+    "load": 2.0,
+    "p_v2u_dBm": 9.0
+  },
+  {
+    "veh": 20,
+    "delay": 1.175,
+    "load": 2.0,
+    "p_v2u_dBm": 9.0
+  },
+  {
+    "veh": 30,
+    "delay": 1.03,
+    "load": 2.0,
+    "p_v2u_dBm": 9.0
+  }
+]
+```
+
+**输入 - 富余任务:**
+```json
+[
+  {
+    "veh": 11,
+    "delay": 0.54,
+    "load": 1.0,
+    "total_rbs": 4,
+    "v2i_rbs": 2,
+    "v2u_rbs": 2,
+    "p_v2u_dBm": 23.0
+  },
+  {
+    "veh": 40,
+    "delay": 0.53,
+    "load": 1.0,
+    "total_rbs": 4,
+    "v2i_rbs": 2,
+    "v2u_rbs": 2,
+    "p_v2u_dBm": 23.0
+  }
+]
+```
+
+**输出 - 优化动作:**
+```json
+{
+  "actions": [
+    {
+      "type": "transfer_rb",
+      "from_v": 40,
+      "from_link": "v2u",
+      "from_uav": 4,
+      "to_v": 30,
+      "to_link": "v2u",
+      "to_uav": 1,
+      "num_rbs": 1,
+      "reason": "Veh 30 负载高(2.0Mb)且时延接近阈值，从富余节点 Veh 40 转移 1 个 V2U RB 增强计算能力"
+    },
+    {
+      "type": "update_power",
+      "veh": 30,
+      "link_type": "v2u",
+      "new_power_dBm": 20,
+      "reason": "Veh 30 功率过低(9dBm)，提高功率配合新增 RB 以确保大负载任务快速完成"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 11,
+      "from_link": "v2u",
+      "from_uav": 4,
+      "to_v": 16,
+      "to_link": "v2u",
+      "to_uav": 2,
+      "num_rbs": 1,
+      "reason": "Veh 16 负载高且时延超标，利用 Veh 11 的 V2U 富余资源进行救助"
+    },
+    {
+      "type": "update_power",
+      "veh": 16,
+      "link_type": "v2u",
+      "new_power_dBm": 20,
+      "reason": "提高 Veh 16 发射功率以改善信道质量，降低传输时延"
+    },
+    {
+      "type": "transfer_rb",
+      "from_v": 11,
+      "from_link": "v2i",
+      "to_v": 20,
+      "to_link": "v2u",
+      "to_uav": 3,
+      "num_rbs": 1,
+      "reason": "跨链路调度：将 Veh 11 富余的 V2I RB 转移给 Veh 20 的 V2U 链路，利用 UAV 计算优势处理大负载"
+    },
+    {
+      "type": "update_power",
+      "veh": 20,
+      "link_type": "v2u",
+      "new_power_dBm": 20,
+      "reason": "Veh 20 功率低且时延高，显著提升功率以补偿速率"
+    },
+    {
+      "type": "update_power",
+      "veh": 8,
+      "link_type": "v2u",
+      "new_power_dBm": 18,
+      "reason": "Veh 8 负载较小(1.0Mb)且时延仅略微超标，单纯提高功率即可满足要求，无需占用 RB"
+    },
+    {
+      "type": "update_power",
+      "veh": 0,
+      "link_type": "v2u",
+      "new_power_dBm": 18,
+      "reason": "Veh 0 负载小，提高 V2U 功率即可有效降低时延至阈值以下"
+    }
+  ],
+  "analysis": "当前系统主要瓶颈在于部分高负载任务(Veh 16, 20, 30)分配的RB不足且发射功率处于最低水平(9dBm)。由于富余资源有限(仅Veh 11, 40可用)，策略上优先将宝贵的RB资源转移给高负载(2.0Mb)的失败任务，并配合大幅度的功率提升。对于负载较小(1.0Mb)的失败任务(如Veh 0, 8)，仅通过提高功率改善SINR即可解决问题，从而节省RB资源。"
+}
+```
+
+
+---
+
+请根据以上信息，给出你的优化建议。

@@ -1,0 +1,6 @@
+/DHMA-main/sumo/data/bologna_acosta/24h/vehicle_edge_distance.csv filter=lfs diff=lfs merge=lfs -text
+/DHMA-main/sumo/data/bologna_acosta/24h/vehicle_simulation.csv filter=lfs diff=lfs merge=lfs -text
+/DHMA-main/sumo/data/bologna_pasubio/24h/vehicle_edge_distance.csv filter=lfs diff=lfs merge=lfs -text
+/DHMA-main/sumo/data/bologna_pasubio/24h/vehicle_simulation.csv filter=lfs diff=lfs merge=lfs -text
+/DHMA-main/sumo/data/Net4/24h/vehicle_edge_distance.csv filter=lfs diff=lfs merge=lfs -text
+/DHMA-main/sumo/data/Net4/24h/vehicle_simulation.csv filter=lfs diff=lfs merge=lfs -text

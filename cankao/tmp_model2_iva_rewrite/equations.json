@@ -1,0 +1,822 @@
+[
+  {
+    "index": 0,
+    "tex": "\\mathit{H}",
+    "target": "word/embeddings/oleObject1.bin"
+  },
+  {
+    "index": 1,
+    "tex": "\\mathcal A=[0,L_x]\\times[0,L_y],",
+    "target": "word/embeddings/oleObject2.bin"
+  },
+  {
+    "index": 2,
+    "tex": "L_x",
+    "target": "word/embeddings/oleObject3.bin"
+  },
+  {
+    "index": 3,
+    "tex": "L_y",
+    "target": "word/embeddings/oleObject4.bin"
+  },
+  {
+    "index": 4,
+    "tex": "\\mathcal V=\\{1,\\ldots,V\\},\\quad\\mathcal R=\\{\\mathrm R_1,\\ldots,\\mathrm R_R\\},\\quad\\mathcal U=\\{\\mathrm U_1,\\ldots,\\mathrm U_U\\}.",
+    "target": "word/embeddings/oleObject5.bin"
+  },
+  {
+    "index": 5,
+    "tex": "",
+    "target": "word/embeddings/oleObject6.bin"
+  },
+  {
+    "index": 6,
+    "tex": "",
+    "target": "word/embeddings/oleObject7.bin"
+  },
+  {
+    "index": 7,
+    "tex": "\\mathit{c}",
+    "target": "word/embeddings/oleObject8.bin"
+  },
+  {
+    "index": 8,
+    "tex": "",
+    "target": "word/embeddings/oleObject9.bin"
+  },
+  {
+    "index": 9,
+    "tex": "v,v\\prime\\in\\mathcal V,\\quad r\\in\\mathcal R,\\quad u\\in\\mathcal U,\\quad m\\in\\mathcal M,\\quad n\\in\\mathcal N,\\quad f,j\\in\\mathcal F",
+    "target": "word/embeddings/oleObject10.bin"
+  },
+  {
+    "index": 10,
+    "tex": "\\mathit{T}",
+    "target": "word/embeddings/oleObject11.bin"
+  },
+  {
+    "index": 11,
+    "tex": "\\Delta t",
+    "target": "word/embeddings/oleObject12.bin"
+  },
+  {
+    "index": 12,
+    "tex": "",
+    "target": "word/embeddings/oleObject13.bin"
+  },
+  {
+    "index": 13,
+    "tex": "",
+    "target": "word/embeddings/oleObject14.bin"
+  },
+  {
+    "index": 14,
+    "tex": "\\mathit{v}",
+    "target": "word/embeddings/oleObject15.bin"
+  },
+  {
+    "index": 15,
+    "tex": "\\mathit{t}",
+    "target": "word/embeddings/oleObject16.bin"
+  },
+  {
+    "index": 16,
+    "tex": "\\psi_v(t)=\\left\\{f_v(t),D_v(t),L_v(t)\\right\\}.",
+    "target": "word/embeddings/oleObject17.bin"
+  },
+  {
+    "index": 17,
+    "tex": "\\psi_v(t)=\\{f_v(t),D_v(t),L_v(t),\\tau_v^{\\max}(t)\\},",
+    "target": "word/embeddings/oleObject18.bin"
+  },
+  {
+    "index": 18,
+    "tex": "\\psi_v(t)=\\{f_v(t),D_v(t),L_v(t),\\tau_v^{\\max}(t)\\},",
+    "target": "word/embeddings/oleObject19.bin"
+  },
+  {
+    "index": 19,
+    "tex": "\\psi_v(t)=\\{f_v(t),D_v(t),L_v(t),\\tau_v^{\\max}(t)\\},",
+    "target": "word/embeddings/oleObject20.bin"
+  },
+  {
+    "index": 20,
+    "tex": "",
+    "target": "word/embeddings/oleObject21.bin"
+  },
+  {
+    "index": 21,
+    "tex": "\\mathcal F",
+    "target": "word/embeddings/oleObject22.bin"
+  },
+  {
+    "index": 22,
+    "tex": "",
+    "target": "word/embeddings/oleObject23.bin"
+  },
+  {
+    "index": 23,
+    "tex": "\\eta_Z",
+    "target": "word/embeddings/oleObject24.bin"
+  },
+  {
+    "index": 24,
+    "tex": "",
+    "target": "word/embeddings/oleObject25.bin"
+  },
+  {
+    "index": 25,
+    "tex": "",
+    "target": "word/embeddings/oleObject26.bin"
+  },
+  {
+    "index": 26,
+    "tex": "c_{m,f}(t)\\in\\{0,1\\},\\quad m\\in\\mathcal M,\\ f\\in\\mathcal F,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject27.bin"
+  },
+  {
+    "index": 27,
+    "tex": "\\sum_{f\\in\\mathcal F}s_fc_{m,f}(t)\\leq K_m,\\quad m\\in\\mathcal M,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject28.bin"
+  },
+  {
+    "index": 28,
+    "tex": "s_f\\ (f\\in\\mathcal F),\\qquad K_m\\ (m\\in\\mathcal M)",
+    "target": "word/embeddings/oleObject29.bin"
+  },
+  {
+    "index": 29,
+    "tex": "c_{m,f}(0),\\quad m\\in\\mathcal M,\\quad f\\in\\mathcal F",
+    "target": "word/embeddings/oleObject30.bin"
+  },
+  {
+    "index": 30,
+    "tex": "\\mathit{m}",
+    "target": "word/embeddings/oleObject31.bin"
+  },
+  {
+    "index": 31,
+    "tex": "\\mathit{t}",
+    "target": "word/embeddings/oleObject32.bin"
+  },
+  {
+    "index": 32,
+    "tex": "T_m^{\\mathrm{ca}}(t)=\\sum_{f\\in\\mathcal F}\\frac{s_f}{R_{\\mathrm{back}}}\\left[c_{m,f}(t)-c_{m,f}(t-1)\\right]^+.",
+    "target": "word/embeddings/oleObject33.bin"
+  },
+  {
+    "index": 33,
+    "tex": "[x]^+=\\max(x,0)",
+    "target": "word/embeddings/oleObject34.bin"
+  },
+  {
+    "index": 34,
+    "tex": "R_{\\mathrm{back}}",
+    "target": "word/embeddings/oleObject35.bin"
+  },
+  {
+    "index": 35,
+    "tex": "C^{\\mathrm{ca}}(t)=\\sum_{m\\in\\mathcal M}\\frac{T_m^{\\mathrm{ca}}(t)}{T_{m,\\mathrm{ref}}^{\\mathrm{ca}}}.",
+    "target": "word/embeddings/oleObject36.bin"
+  },
+  {
+    "index": 36,
+    "tex": "T_m^{\\mathrm{ca}}(t)",
+    "target": "word/embeddings/oleObject37.bin"
+  },
+  {
+    "index": 37,
+    "tex": "T_{m,\\mathrm{ref}}^{\\mathrm{ca}}>0",
+    "target": "word/embeddings/oleObject38.bin"
+  },
+  {
+    "index": 38,
+    "tex": "\\mathcal T_m^{\\mathrm{ca}}\\subseteq\\mathcal T,\\quad m\\in\\mathcal M.",
+    "target": "word/embeddings/oleObject39.bin"
+  },
+  {
+    "index": 39,
+    "tex": "H",
+    "target": "word/embeddings/oleObject40.bin"
+  },
+  {
+    "index": 40,
+    "tex": "\\mathbf q_u(t)=[x_u(t),y_u(t)]^{\\mathrm T},\\quad u\\in\\mathcal U,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject41.bin"
+  },
+  {
+    "index": 41,
+    "tex": "\\mathbf v_u(t)=[v_{u,x}(t),v_{u,y}(t)]^{\\mathrm T},\\quad u\\in\\mathcal U,\\ t=1,\\ldots,T-1.",
+    "target": "word/embeddings/oleObject42.bin"
+  },
+  {
+    "index": 42,
+    "tex": "\\Delta t",
+    "target": "word/embeddings/oleObject43.bin"
+  },
+  {
+    "index": 43,
+    "tex": "\\mathbf q_u(t+1)=\\mathbf q_u(t)+\\mathbf v_u(t)\\Delta t,\\quad u\\in\\mathcal U,\\ t=1,\\ldots,T-1.",
+    "target": "word/embeddings/oleObject44.bin"
+  },
+  {
+    "index": 44,
+    "tex": "V_u^{\\max}",
+    "target": "word/embeddings/oleObject45.bin"
+  },
+  {
+    "index": 45,
+    "tex": "\\|\\mathbf v_u(t)\\|_2\\leq V_u^{\\max},\\quad u\\in\\mathcal U,\\ t=1,\\ldots,T-1.",
+    "target": "word/embeddings/oleObject46.bin"
+  },
+  {
+    "index": 46,
+    "tex": "\\mathbf q_u(t)\\in\\mathcal A,\\quad u\\in\\mathcal U,\\quad t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject47.bin"
+  },
+  {
+    "index": 47,
+    "tex": "d_{\\min}",
+    "target": "word/embeddings/oleObject48.bin"
+  },
+  {
+    "index": 48,
+    "tex": "\\begin{array}{l}\\|\\mathbf q_u(t)-\\mathbf q_{u^{\\prime}}(t)\\|_2\\geq d_{\\min},\\\\u,u^{\\prime}\\in\\mathcal U,\\quad u\\ne u^{\\prime},\\quad t\\in\\mathcal T.\\end{array}",
+    "target": "word/embeddings/oleObject49.bin"
+  },
+  {
+    "index": 49,
+    "tex": "\\mathbf q_u(1)=\\mathbf q_u^{\\mathrm{init}},\\quad u\\in\\mathcal U.",
+    "target": "word/embeddings/oleObject50.bin"
+  },
+  {
+    "index": 50,
+    "tex": "T\\geq2",
+    "target": "word/embeddings/oleObject51.bin"
+  },
+  {
+    "index": 51,
+    "tex": "\\mathbf v_u(1)",
+    "target": "word/embeddings/oleObject52.bin"
+  },
+  {
+    "index": 52,
+    "tex": "\\mathcal T_u^{\\mathrm{ctrl}}\\subseteq\\{1,\\ldots,T-1\\},\\quad1\\in\\mathcal T_u^{\\mathrm{ctrl}},\\quad u\\in\\mathcal U.",
+    "target": "word/embeddings/oleObject53.bin"
+  },
+  {
+    "index": 53,
+    "tex": "\\tau_u(t)=\\max\\{\\ell\\in\\mathcal T_u^{\\mathrm{ctrl}}:\\ell\\leq t\\},\\quad u\\in\\mathcal U,\\ t=1,\\ldots,T-1.",
+    "target": "word/embeddings/time_1_1.bin"
+  },
+  {
+    "index": 54,
+    "tex": "\\tau_u(t)",
+    "target": "word/embeddings/oleObject55.bin"
+  },
+  {
+    "index": 55,
+    "tex": "\\mathbf v_u(t)=\\mathbf v_u(\\tau_u(t)),\\quad u\\in\\mathcal U,\\ t=1,\\ldots,T-1.",
+    "target": "word/embeddings/oleObject56.bin"
+  },
+  {
+    "index": 56,
+    "tex": "\\mathbf v_u(t-1)",
+    "target": "word/embeddings/oleObject57.bin"
+  },
+  {
+    "index": 57,
+    "tex": "E_u^{\\mathrm{mov}}(t)=\\xi_u^{\\mathrm{mov}}\\|\\mathbf v_u(t-1)\\|_2\\Delta t,\\quad u\\in\\mathcal U,\\ t=2,\\ldots,T.",
+    "target": "word/embeddings/oleObject58.bin"
+  },
+  {
+    "index": 58,
+    "tex": "\\xi_u^{\\mathrm{mov}}",
+    "target": "word/embeddings/oleObject59.bin"
+  },
+  {
+    "index": 59,
+    "tex": "C^q(t)=\\left\\{\\begin{array}{ll}0,&t=1,\\\\\\displaystyle\\sum_{u\\in\\mathcal U}\\frac{E_u^{\\mathrm{mov}}(t)}{\\bar E_u^{\\mathrm{mov}}},&t\\in\\mathcal T,\\quad t\\geq2.\\end{array}\\right.",
+    "target": "word/embeddings/oleObject60.bin"
+  },
+  {
+    "index": 60,
+    "tex": "\\bar E_u^{\\mathrm{mov}},\\quad u\\in\\mathcal U",
+    "target": "word/embeddings/oleObject61.bin"
+  },
+  {
+    "index": 61,
+    "tex": "\\mathbf{q}_v(t) = [x_v(t),y_v(t)]^{\\mathrm{T}} \\in \\mathcal{A}",
+    "target": "word/embeddings/oleObject62.bin"
+  },
+  {
+    "index": 62,
+    "tex": "\\mathbf{q}_r = [x_r,y_r]^{\\mathrm{T}} \\in \\mathcal{A}",
+    "target": "word/embeddings/oleObject63.bin"
+  },
+  {
+    "index": 63,
+    "tex": "\\mathbf q_u(t)",
+    "target": "word/embeddings/oleObject64.bin"
+  },
+  {
+    "index": 64,
+    "tex": "d_{v,r}(t)=\\sqrt{(x_v(t)-x_r)^2+(y_v(t)-y_r)^2}.",
+    "target": "word/embeddings/oleObject65.bin"
+  },
+  {
+    "index": 65,
+    "tex": "\\delta_{\\mathrm{RSU}}^{\\mathrm{com}}",
+    "target": "word/embeddings/oleObject66.bin"
+  },
+  {
+    "index": 66,
+    "tex": "",
+    "target": "word/embeddings/oleObject67.bin"
+  },
+  {
+    "index": 67,
+    "tex": "\\mathit{H}",
+    "target": "word/embeddings/oleObject68.bin"
+  },
+  {
+    "index": 68,
+    "tex": "d_{v,u}(t)=\\sqrt{(x_v(t)-x_u(t))^2+(y_v(t)-y_u(t))^2+H^2}.",
+    "target": "word/embeddings/oleObject69.bin"
+  },
+  {
+    "index": 69,
+    "tex": "d_u^{\\mathrm{com}}",
+    "target": "word/embeddings/oleObject70.bin"
+  },
+  {
+    "index": 70,
+    "tex": "d_u^{\\mathrm{com}}>H",
+    "target": "word/embeddings/oleObject71.bin"
+  },
+  {
+    "index": 71,
+    "tex": "",
+    "target": "word/embeddings/oleObject72.bin"
+  },
+  {
+    "index": 72,
+    "tex": "\\mathit{v}",
+    "target": "word/embeddings/oleObject73.bin"
+  },
+  {
+    "index": 73,
+    "tex": "\\mathit{t}",
+    "target": "word/embeddings/oleObject74.bin"
+  },
+  {
+    "index": 74,
+    "tex": "",
+    "target": "word/embeddings/oleObject75.bin"
+  },
+  {
+    "index": 75,
+    "tex": "z_{v,n}(t)\\in\\{0,1\\},\\quad v\\in\\mathcal V,\\ n\\in\\mathcal N",
+    "target": "word/embeddings/oleObject76.bin"
+  },
+  {
+    "index": 76,
+    "tex": "z_{v,n}(t)=1",
+    "target": "word/embeddings/oleObject77.bin"
+  },
+  {
+    "index": 77,
+    "tex": "v",
+    "target": "word/embeddings/oleObject78.bin"
+  },
+  {
+    "index": 78,
+    "tex": "n",
+    "target": "word/embeddings/oleObject79.bin"
+  },
+  {
+    "index": 79,
+    "tex": "\\sum_{m\\in\\mathcal M}z_{v,m}(t)+z_{v,c}(t)=1,\\quad v\\in\\mathcal V,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject80.bin"
+  },
+  {
+    "index": 80,
+    "tex": "\\mathcal M_v^{\\mathrm{srv}}(t)=\\left\\{m\\in\\mathcal M_v^{\\mathrm{com}}(t):c_{m,f_v(t)}(t)=1\\right\\}.",
+    "target": "word/embeddings/oleObject81.bin"
+  },
+  {
+    "index": 81,
+    "tex": "z_{v,c}(t)=\\left\\{\\begin{array}{ll}1,&\\mathcal M_v^{\\mathrm{srv}}(t)=\\varnothing,\\\\0,&\\mathcal M_v^{\\mathrm{srv}}(t)\\neq\\varnothing.\\end{array}\\right.",
+    "target": "word/embeddings/oleObject82.bin"
+  },
+  {
+    "index": 82,
+    "tex": "w_{v,m}(t)\\in[0,1],\\quad v\\in\\mathcal V,\\ m\\in\\mathcal M,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject83.bin"
+  },
+  {
+    "index": 83,
+    "tex": "w_{v,m}(t)\\in\\begin{cases}\\{0\\},&z_{v,m}(t)=0,\\\\(0,1],&z_{v,m}(t)=1,\\end{cases}\\quad z_{v,m}(t)\\leq c_{m,f_v(t)}(t),\\quad m\\in\\mathcal M.",
+    "target": "word/embeddings/oleObject84.bin"
+  },
+  {
+    "index": 84,
+    "tex": "z_{v,m}(t)\\leq0,\\quad v\\in\\mathcal V,\\ m\\in\\mathcal M\\setminus\\mathcal M_v^{\\mathrm{com}}(t),\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject85.bin"
+  },
+  {
+    "index": 85,
+    "tex": "\\sum_{v\\in\\mathcal V}w_{v,m}(t)\\leq1,\\quad m\\in\\mathcal M,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject86.bin"
+  },
+  {
+    "index": 86,
+    "tex": "",
+    "target": "word/embeddings/oleObject87.bin"
+  },
+  {
+    "index": 87,
+    "tex": "W_m,\\quad m\\in\\mathcal M",
+    "target": "word/embeddings/oleObject88.bin"
+  },
+  {
+    "index": 88,
+    "tex": "T_{v,c}^{\\mathrm{cmp}}(t)=\\frac{L_v(t)}{W_c^{\\max}},\\quad z_{v,c}(t)=1,\\quad v\\in\\mathcal V,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject89.bin"
+  },
+  {
+    "index": 89,
+    "tex": "",
+    "target": "word/embeddings/oleObject90.bin"
+  },
+  {
+    "index": 90,
+    "tex": "h_{v,r}(t)=\\beta_g[d_{v,r}(t)]^{-\\alpha_g},\\quad v\\in\\mathcal V,\\ r\\in\\mathcal R,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject91.bin"
+  },
+  {
+    "index": 91,
+    "tex": "\\beta_g",
+    "target": "word/embeddings/oleObject92.bin"
+  },
+  {
+    "index": 92,
+    "tex": "\\alpha_g",
+    "target": "word/embeddings/oleObject93.bin"
+  },
+  {
+    "index": 93,
+    "tex": "v\\in\\mathcal V,\\quad u\\in\\mathcal U,\\quad t\\in\\mathcal T",
+    "target": "word/embeddings/oleObject94.bin"
+  },
+  {
+    "index": 94,
+    "tex": "\\theta_{v,u}(t) = \\frac{180}{\\pi} \\arcsin\\left(\\frac{H}{d_{v,u}(t)}\\right)",
+    "target": "word/embeddings/oleObject95.bin"
+  },
+  {
+    "index": 95,
+    "tex": "P_{v,u}^{L}(t) = \\frac{1}{1 + \\eta_1 \\exp\\left[-\\eta_2 \\left(\\theta_{v,u}(t) - \\eta_1\\right)\\right]}",
+    "target": "word/embeddings/oleObject96.bin"
+  },
+  {
+    "index": 96,
+    "tex": "\\eta_1",
+    "target": "word/embeddings/oleObject97.bin"
+  },
+  {
+    "index": 97,
+    "tex": "\\eta_2",
+    "target": "word/embeddings/oleObject98.bin"
+  },
+  {
+    "index": 98,
+    "tex": "P_{v,u}^{N}(t) = 1 - P_{v,u}^{L}(t)",
+    "target": "word/embeddings/oleObject99.bin"
+  },
+  {
+    "index": 99,
+    "tex": "s \\in \\{L, N\\}",
+    "target": "word/embeddings/oleObject100.bin"
+  },
+  {
+    "index": 100,
+    "tex": "h_{v,u}^{s}(t) = \\beta_s [d_{v,u}(t)]^{-\\alpha_s}",
+    "target": "word/embeddings/oleObject101.bin"
+  },
+  {
+    "index": 101,
+    "tex": "\\beta_s",
+    "target": "word/embeddings/oleObject102.bin"
+  },
+  {
+    "index": 102,
+    "tex": "\\alpha_s",
+    "target": "word/embeddings/oleObject103.bin"
+  },
+  {
+    "index": 103,
+    "tex": "h_{v,u}(t) = P_{v,u}^{\\mathrm{L}}(t)h_{v,u}^{\\mathrm{L}}(t) + P_{v,u}^{\\mathrm{N}}(t)h_{v,u}^{\\mathrm{N}}(t)",
+    "target": "word/embeddings/oleObject104.bin"
+  },
+  {
+    "index": 104,
+    "tex": "h_{v,m}(t)=h_{v,r}(t)",
+    "target": "word/embeddings/oleObject105.bin"
+  },
+  {
+    "index": 105,
+    "tex": "h_{v,m}(t)=h_{v,u}(t)",
+    "target": "word/embeddings/oleObject106.bin"
+  },
+  {
+    "index": 106,
+    "tex": "\\begin{array}{l}R_{v,m}(t)=B_{v,m}\\log_2\\left(1+\\frac{P_vh_{v,m}(t)}{\\sigma^2+I_{v,m}(t)}\\right),\\\\v\\in\\mathcal V,\\quad m\\in\\mathcal M_v^{\\mathrm{com}}(t),\\quad t\\in\\mathcal T.\\end{array}",
+    "target": "word/embeddings/oleObject107.bin"
+  },
+  {
+    "index": 107,
+    "tex": "B_{v,m},\\quad v\\in\\mathcal V,\\ m\\in\\mathcal M",
+    "target": "word/embeddings/oleObject108.bin"
+  },
+  {
+    "index": 108,
+    "tex": "P_v,\\quad v\\in\\mathcal V",
+    "target": "word/embeddings/oleObject109.bin"
+  },
+  {
+    "index": 109,
+    "tex": "\\sigma^2",
+    "target": "word/embeddings/oleObject110.bin"
+  },
+  {
+    "index": 110,
+    "tex": "\\begin{array}{l}I_{v,m}(t)=\\displaystyle\\sum_{v\\prime\\in\\mathcal V,\\ v\\prime\\ne v}P_{v\\prime}h_{v\\prime,m}(t)z_{v\\prime,m}(t),\\\\v\\in\\mathcal V,\\quad m\\in\\mathcal M,\\quad t\\in\\mathcal T.\\end{array}",
+    "target": "word/embeddings/oleObject111.bin"
+  },
+  {
+    "index": 111,
+    "tex": "\\begin{array}{l}T_{v,m}^{\\mathrm{tr}}(t)=\\frac{D_v(t)}{R_{v,m}(t)},\\\\v\\in\\mathcal V,\\quad m\\in\\mathcal M_v^{\\mathrm{com}}(t),\\quad t\\in\\mathcal T.\\end{array}",
+    "target": "word/embeddings/oleObject112.bin"
+  },
+  {
+    "index": 112,
+    "tex": "T_{v,c}^{\\mathrm{tr}}(t)=\\frac{D_v(t)}{R_c},\\quad v\\in\\mathcal V,\\ t\\in\\mathcal T.",
+    "target": "word/embeddings/oleObject113.bin"
+  },
+  {
+    "index": 113,
+    "tex": "R_c",
+    "target": "word/embeddings/oleObject114.bin"
+  },
+  {
+    "index": 114,
+    "tex": "\\begin{array}{l}T_v(t)=T_{v,n}^{\\mathrm{tr}}(t)+T_{v,n}^{\\mathrm{cmp}}(t),\\quad z_{v,n}(t)=1,\\\\v\\in\\mathcal V,\\quad n\\in\\mathcal N,\\quad t\\in\\mathcal T.\\end{array}",
+    "target": "word/embeddings/oleObject115.bin"
+  },
+  {
+    "index": 115,
+    "tex": "H_{\\mathrm{all}}(t)=\\frac{1}{V}\\sum_{v\\in\\mathcal{V}}\\sum_{f\\in\\mathcal{F}}p_f\\mathbb{I}\\!\\left(\\sum_{m\\in\\mathcal{M}_v^{\\mathrm{com}}(t)}c_{m,f}(t)\\geq1\\right).",
+    "target": "word/embeddings/fnobal_1_1.bin"
+  },
+  {
+    "index": 116,
+    "tex": "p_f",
+    "target": "word/embeddings/fnobal_2_1.bin"
+  },
+  {
+    "index": 117,
+    "tex": "0\\leq H_{\\mathrm{all}}(t)\\leq1.",
+    "target": "word/embeddings/fnobal_3_1.bin"
+  },
+  {
+    "index": 118,
+    "tex": "\\begin{array}{l}C_m^{\\mathrm{dem}}(t)=\\displaystyle\\sum_{v\\in\\mathcal{V}}z_{v,m}(t)L_v(t),\\\\\\eta_m(t)=\\displaystyle\\frac{\\sum_{v\\in\\mathcal{V}}z_{v,m}(t)L_v(t)}{W_m\\Delta t},\\quad m\\in\\mathcal{M}.\\end{array}",
+    "target": "word/embeddings/fnobal_4_1.bin"
+  },
+  {
+    "index": 119,
+    "tex": "C_m^{\\mathrm{dem}}(t)",
+    "target": "word/embeddings/fnobal_5_1.bin"
+  },
+  {
+    "index": 120,
+    "tex": "W_m\\Delta t",
+    "target": "word/embeddings/fnobal_6_1.bin"
+  },
+  {
+    "index": 121,
+    "tex": "\\eta_m(t)",
+    "target": "word/embeddings/fnobal_7_1.bin"
+  },
+  {
+    "index": 122,
+    "tex": "\\bar{T}_{\\mathrm{norm}}(t)=\\frac{1}{V}\\sum_{v\\in\\mathcal{V}}\\frac{T_v(t)}{T_v^{\\mathrm{ref}}(t)}.",
+    "target": "word/embeddings/fnobal_8_1.bin"
+  },
+  {
+    "index": 123,
+    "tex": "T_v(t)",
+    "target": "word/embeddings/fnobal_9_1.bin"
+  },
+  {
+    "index": 124,
+    "tex": "T_v^{\\mathrm{ref}}(t)>0",
+    "target": "word/embeddings/fnobal_10_1.bin"
+  },
+  {
+    "index": 125,
+    "tex": "\\begin{array}{l}G(t)=\\alpha_H H_{\\mathrm{all}}(t)-\\alpha_T\\bar{T}_{\\mathrm{norm}}(t)\\\\\\qquad-\\beta_{\\mathrm{ca}}C_{\\mathrm{ca}}(t)-\\beta_q C_q(t).\\end{array}",
+    "target": "word/embeddings/fnobal_11_1.bin"
+  },
+  {
+    "index": 126,
+    "tex": "C_{\\mathrm{ca}}(t)",
+    "target": "word/embeddings/fnobal_12_1.bin"
+  },
+  {
+    "index": 127,
+    "tex": "C_q(t)",
+    "target": "word/embeddings/fnobal_13_1.bin"
+  },
+  {
+    "index": 128,
+    "tex": "\\begin{array}{l}\\alpha_H,\\alpha_T\\geq0,\\\\\\alpha_H+\\alpha_T=1,\\\\\\beta_{\\mathrm{ca}},\\beta_q\\geq0.\\end{array}",
+    "target": "word/embeddings/fnobal_14_1.bin"
+  },
+  {
+    "index": 129,
+    "tex": "\\alpha_H",
+    "target": "word/embeddings/fnobal_15_1.bin"
+  },
+  {
+    "index": 130,
+    "tex": "\\alpha_T",
+    "target": "word/embeddings/fnobal_16_1.bin"
+  },
+  {
+    "index": 131,
+    "tex": "\\beta_{\\mathrm{ca}}",
+    "target": "word/embeddings/fnobal_17_1.bin"
+  },
+  {
+    "index": 132,
+    "tex": "\\beta_q",
+    "target": "word/embeddings/fnobal_18_1.bin"
+  },
+  {
+    "index": 133,
+    "tex": "\\boldsymbol{\\Theta}=\\{c_{m,f}(t),\\mathbf{q}_u(t),\\mathbf{v}_u(t),z_{v,n}(t),w_{v,m}(t)\\}.",
+    "target": "word/embeddings/time_2_1.bin"
+  },
+  {
+    "index": 134,
+    "tex": "v\\in\\mathcal{V},\\ m\\in\\mathcal{M},\\ u,u^{\\prime}\\in\\mathcal{U},\\ f\\in\\mathcal{F},\\ n\\in\\mathcal{N},\\ t\\in\\mathcal{T}",
+    "target": "word/embeddings/time_3_1.bin"
+  },
+  {
+    "index": 135,
+    "tex": "\\mathrm{P0}:\\quad\\max_{\\boldsymbol{\\Theta}}\\sum_{t\\in\\mathcal{T}}G(t)",
+    "target": "word/embeddings/gfinal_3_1.bin"
+  },
+  {
+    "index": 136,
+    "tex": "\\displaystyle\\sum_{f\\in\\mathcal{F}}s_f c_{m,f}(t)\\leq K_m,",
+    "target": "word/embeddings/gfinal_4_1.bin"
+  },
+  {
+    "index": 137,
+    "tex": "\\displaystyle\\sum_{m\\in\\mathcal{M}}z_{v,m}(t)+z_{v,c}(t)=1,",
+    "target": "word/embeddings/gfinal_5_1.bin"
+  },
+  {
+    "index": 138,
+    "tex": "z_{v,c}(t)=\\begin{cases}1,&\\mathcal{M}_v^{\\mathrm{srv}}(t)=\\varnothing,\\\\0,&\\mathcal{M}_v^{\\mathrm{srv}}(t)\\ne\\varnothing,\\end{cases}",
+    "target": "word/embeddings/gfinal_6_1.bin"
+  },
+  {
+    "index": 139,
+    "tex": "w_{v,m}(t)\\in\\begin{cases}\\{0\\},&z_{v,m}(t)=0,\\\\(0,1],&z_{v,m}(t)=1,\\end{cases}\\quad z_{v,m}(t)\\leq c_{m,f_v(t)}(t),",
+    "target": "word/embeddings/gfinal_7_1.bin"
+  },
+  {
+    "index": 140,
+    "tex": "z_{v,m}(t)\\leq0,\\quad m\\in\\mathcal{M}\\setminus\\mathcal{M}_v^{\\mathrm{com}}(t),",
+    "target": "word/embeddings/gfinal_8_1.bin"
+  },
+  {
+    "index": 141,
+    "tex": "\\displaystyle\\sum_{v\\in\\mathcal{V}}w_{v,m}(t)\\leq1,",
+    "target": "word/embeddings/gfinal_9_1.bin"
+  },
+  {
+    "index": 142,
+    "tex": "\\mathbf{q}_u(t)\\in\\mathcal{A},",
+    "target": "word/embeddings/gfinal_10_1.bin"
+  },
+  {
+    "index": 143,
+    "tex": "\\|\\mathbf{q}_u(t)-\\mathbf{q}_{u^{\\prime}}(t)\\|_2\\geq d_{\\min},\\quad u\\ne u^{\\prime},",
+    "target": "word/embeddings/gfinal_11_1.bin"
+  },
+  {
+    "index": 144,
+    "tex": "\\mathbf{q}_u(1)=\\mathbf{q}_u^{\\mathrm{init}},",
+    "target": "word/embeddings/gfinal_12_1.bin"
+  },
+  {
+    "index": 145,
+    "tex": "\\begin{array}{l}c_{m,f}(t),z_{v,n}(t)\\in\\{0,1\\},\\\\\\mathbf{q}_u(t)\\in\\mathbb{R}^{2},\\quad t\\in\\mathcal{T},\\\\\\mathbf{v}_u(t)\\in\\mathbb{R}^{2},\\quad t=1,\\ldots,T-1,\\end{array}",
+    "target": "word/embeddings/time_4_1.bin"
+  },
+  {
+    "index": 146,
+    "tex": "\\mathbf{q}_u(t+1)=\\mathbf{q}_u(t)+\\mathbf{v}_u(t)\\Delta t,\\quad t=1,\\ldots,T-1,",
+    "target": "word/embeddings/gfinal_14_1.bin"
+  },
+  {
+    "index": 147,
+    "tex": "\\|\\mathbf{v}_u(t)\\|_2\\leq V_u^{\\max},\\quad t=1,\\ldots,T-1,",
+    "target": "word/embeddings/time_5_1.bin"
+  },
+  {
+    "index": 148,
+    "tex": "\\begin{array}{l}c_{m,f}(t)=c_{m,f}(t-1),\\quad t\\in\\mathcal{T}\\setminus\\mathcal{T}_m^{\\mathrm{ca}},\\\\\\mathcal{T}_m^{\\mathrm{ca}}\\subseteq\\mathcal{T},\\end{array}",
+    "target": "word/embeddings/gfinal_16_1.bin"
+  },
+  {
+    "index": 149,
+    "tex": "\\begin{array}{l}\\mathbf{v}_u(t)=\\mathbf{v}_u(\\tau_u(t)),\\quad t=1,\\ldots,T-1,\\\\\\tau_u(t)=\\max\\{\\ell\\in\\mathcal{T}_u^{\\mathrm{ctrl}}:\\ell\\leq t\\},\\\\1\\in\\mathcal{T}_u^{\\mathrm{ctrl}}\\subseteq\\{1,\\ldots,T-1\\}.\\end{array}",
+    "target": "word/embeddings/time_6_1.bin"
+  },
+  {
+    "index": 150,
+    "tex": "\\begin{array}{l}\\boldsymbol{\\zeta}=\\{c_{m,f}(t),\\mathbf{q}_u(t),\\mathbf{v}_u(t)\\},\\\\\\boldsymbol{\\omega}(t)=\\{z_{v,n}(t),w_{v,m}(t)\\},\\\\\\boldsymbol{\\omega}=\\{\\boldsymbol{\\omega}(t)\\}_{t\\in\\mathcal{T}}.\\end{array}",
+    "target": "word/embeddings/symbol_1_1.bin"
+  },
+  {
+    "index": 151,
+    "tex": "\\boldsymbol{\\zeta}",
+    "target": "word/embeddings/symbol_9_1.bin"
+  },
+  {
+    "index": 152,
+    "tex": "\\boldsymbol{\\omega}(t)",
+    "target": "word/embeddings/symbol_10_1.bin"
+  },
+  {
+    "index": 153,
+    "tex": "t\\in\\mathcal{T}",
+    "target": "word/embeddings/symbol_11_1.bin"
+  },
+  {
+    "index": 154,
+    "tex": "t=1,\\ldots,T-1",
+    "target": "word/embeddings/symbol_12_1.bin"
+  },
+  {
+    "index": 155,
+    "tex": "\\begin{array}{ll}\\mathrm{P1}:&\\displaystyle\\sup_{\\boldsymbol{\\zeta}}\\sum_{t\\in\\mathcal{T}}\\Big[\\alpha_H H_{\\mathrm{all}}(t;\\boldsymbol{\\zeta})\\\\&\\quad-\\alpha_T\\bar{T}_{\\mathrm{norm}}^{*}(t;\\boldsymbol{\\zeta})\\\\&\\quad-\\beta_{\\mathrm{ca}}C_{\\mathrm{ca}}(t;\\boldsymbol{\\zeta})-\\beta_q C_q(t;\\boldsymbol{\\zeta})\\Big]\\\\\\mathrm{s.t.}&\\mathrm{C1},\\quad\\mathrm{C7}-\\mathrm{C9},\\quad\\mathrm{C11}-\\mathrm{C14}.\\end{array}",
+    "target": "word/embeddings/p1_constraints_1.bin"
+  },
+  {
+    "index": 156,
+    "tex": "\\bar{T}_{\\mathrm{norm}}^{*}(t;\\boldsymbol{\\zeta})",
+    "target": "word/embeddings/symbol_3_1.bin"
+  },
+  {
+    "index": 157,
+    "tex": "\\begin{array}{ll}\\mathrm{P2}(t):&\\displaystyle\\inf_{\\boldsymbol{\\omega}(t)}\\bar{T}_{\\mathrm{norm}}(t;\\boldsymbol{\\zeta},\\boldsymbol{\\omega}(t))\\\\\\mathrm{s.t.}&\\boldsymbol{\\omega}(t)\\in\\mathcal{Y}_t(\\boldsymbol{\\zeta}).\\end{array}",
+    "target": "word/embeddings/symbol_5_1.bin"
+  },
+  {
+    "index": 158,
+    "tex": "\\mathcal{Y}_t(\\boldsymbol{\\zeta})=\\left\\{\\boldsymbol{\\omega}(t):\\begin{array}{l}\\mathrm{C2}-\\mathrm{C6};\\\\z_{v,n}(t)\\in\\{0,1\\}\\end{array}\\right\\}.",
+    "target": "word/embeddings/symbol_6_1.bin"
+  },
+  {
+    "index": 159,
+    "tex": "\\bar{T}_{\\mathrm{norm}}^{*}(t;\\boldsymbol{\\zeta})=\\inf_{\\boldsymbol{\\omega}(t)\\in\\mathcal{Y}_t(\\boldsymbol{\\zeta})}\\bar{T}_{\\mathrm{norm}}(t;\\boldsymbol{\\zeta},\\boldsymbol{\\omega}(t)).",
+    "target": "word/embeddings/symbol_7_1.bin"
+  },
+  {
+    "index": 160,
+    "tex": "\\begin{array}{l}\\displaystyle\\inf_{\\boldsymbol{\\omega}\\in\\prod_{t\\in\\mathcal{T}}\\mathcal{Y}_t(\\boldsymbol{\\zeta})}\\sum_{t\\in\\mathcal{T}}\\bar{T}_{\\mathrm{norm}}(t;\\boldsymbol{\\zeta},\\boldsymbol{\\omega}(t))\\\\\\displaystyle\\qquad=\\sum_{t\\in\\mathcal{T}}\\bar{T}_{\\mathrm{norm}}^{*}(t;\\boldsymbol{\\zeta}).\\end{array}",
+    "target": "word/embeddings/symbol_8_1.bin"
+  },
+  {
+    "index": 161,
+    "tex": "\\alpha_T>0",
+    "target": "word/embeddings/iva_12_1.bin"
+  },
+  {
+    "index": 162,
+    "tex": "\\alpha_T=0",
+    "target": "word/embeddings/iva_13_1.bin"
+  },
+  {
+    "index": 163,
+    "tex": "\\eta_m(t)",
+    "target": "word/embeddings/iva_14_1.bin"
+  }
+]

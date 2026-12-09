@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "equations": [
+    {
+      "id": "rewrite_p1",
+      "marker": "{{MATH:rewrite_p1}}",
+      "tex": "\\begin{array}{l}\\mathrm{P1}:\\quad\\displaystyle\\sup_{\\boldsymbol{\\zeta}}\\sum_{t\\in\\mathcal{T}}\\Big[\\alpha_H H_{\\mathrm{all}}(t;\\boldsymbol{\\zeta})\\\\\\qquad-\\alpha_T\\bar{T}_{\\mathrm{norm}}^{*}(t;\\boldsymbol{\\zeta})\\\\\\qquad-\\beta_{\\mathrm{ca}}C_{\\mathrm{ca}}(t;\\boldsymbol{\\zeta})-\\beta_q C_q(t;\\boldsymbol{\\zeta})\\Big]\\end{array}",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c1",
+      "marker": "{{MATH:rewrite_c1}}",
+      "tex": "\\displaystyle\\sum_{f\\in\\mathcal{F}}s_fc_{m,f}(t)\\leq K_m,\\quad m\\in\\mathcal{M},\\ t\\in\\mathcal{T},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c7",
+      "marker": "{{MATH:rewrite_c7}}",
+      "tex": "\\mathbf{q}_u(t)\\in\\mathcal{A},\\quad u\\in\\mathcal{U},\\ t\\in\\mathcal{T},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c8",
+      "marker": "{{MATH:rewrite_c8}}",
+      "tex": "\\begin{array}{l}\\|\\mathbf{q}_u(t)-\\mathbf{q}_{u^{\\prime}}(t)\\|_2\\geq d_{\\min},\\\\u,u^{\\prime}\\in\\mathcal{U},\\quad u\\ne u^{\\prime},\\quad t\\in\\mathcal{T},\\end{array}",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c9",
+      "marker": "{{MATH:rewrite_c9}}",
+      "tex": "\\mathbf{q}_u(1)=\\mathbf{q}_u^{\\mathrm{init}},\\quad u\\in\\mathcal{U},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c10cache",
+      "marker": "{{MATH:rewrite_c10cache}}",
+      "tex": "c_{m,f}(t)\\in\\{0,1\\},\\quad m\\in\\mathcal{M},\\ f\\in\\mathcal{F},\\ t\\in\\mathcal{T},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c11",
+      "marker": "{{MATH:rewrite_c11}}",
+      "tex": "\\begin{array}{l}\\mathbf{q}_u(t+1)=\\mathbf{q}_u(t)+\\mathbf{v}_u(t)\\Delta t,\\\\u\\in\\mathcal{U},\\quad t=1,\\ldots,T-1,\\end{array}",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c12",
+      "marker": "{{MATH:rewrite_c12}}",
+      "tex": "\\|\\mathbf{v}_u(t)\\|_2\\leq V_u^{\\max},\\quad u\\in\\mathcal{U},\\ t=1,\\ldots,T-1,",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c13",
+      "marker": "{{MATH:rewrite_c13}}",
+      "tex": "\\begin{array}{l}c_{m,f}(t)=c_{m,f}(t-1),\\quad t\\in\\mathcal{T}\\setminus\\mathcal{T}_m^{\\mathrm{ca}},\\\\m\\in\\mathcal{M},\\quad f\\in\\mathcal{F},\\quad\\mathcal{T}_m^{\\mathrm{ca}}\\subseteq\\mathcal{T},\\end{array}",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c14",
+      "marker": "{{MATH:rewrite_c14}}",
+      "tex": "\\begin{array}{l}\\mathbf{v}_u(t)=\\mathbf{v}_u(\\tau_u(t)),\\quad t=1,\\ldots,T-1,\\\\\\tau_u(t)=\\max\\{\\ell\\in\\mathcal{T}_u^{\\mathrm{ctrl}}:\\ell\\leq t\\},\\\\1\\in\\mathcal{T}_u^{\\mathrm{ctrl}}\\subseteq\\{1,\\ldots,T-1\\},\\quad u\\in\\mathcal{U},\\end{array}",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_p2",
+      "marker": "{{MATH:rewrite_p2}}",
+      "tex": "\\mathrm{P2}(t;\\boldsymbol{\\zeta}):\\quad\\inf_{\\boldsymbol{\\omega}(t)}\\bar{T}_{\\mathrm{norm}}(t;\\boldsymbol{\\zeta},\\boldsymbol{\\omega}(t))",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c2",
+      "marker": "{{MATH:rewrite_c2}}",
+      "tex": "\\displaystyle\\sum_{m\\in\\mathcal{M}}z_{v,m}(t)+z_{v,c}(t)=1,\\quad v\\in\\mathcal{V},\\ t\\in\\mathcal{T},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c3",
+      "marker": "{{MATH:rewrite_c3}}",
+      "tex": "z_{v,c}(t)=\\begin{cases}1,&\\mathcal{M}_v^{\\mathrm{srv}}(t)=\\varnothing,\\\\0,&\\mathcal{M}_v^{\\mathrm{srv}}(t)\\ne\\varnothing,\\end{cases}\\quad v\\in\\mathcal{V},\\ t\\in\\mathcal{T},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c4",
+      "marker": "{{MATH:rewrite_c4}}",
+      "tex": "\\begin{array}{l}w_{v,m}(t)\\in\\begin{cases}\\{0\\},&z_{v,m}(t)=0,\\\\(0,1],&z_{v,m}(t)=1,\\end{cases}\\\\z_{v,m}(t)\\leq c_{m,f_v(t)}(t),\\quad v\\in\\mathcal{V},\\ m\\in\\mathcal{M},\\ t\\in\\mathcal{T},\\end{array}",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c5",
+      "marker": "{{MATH:rewrite_c5}}",
+      "tex": "\\begin{array}{l}z_{v,m}(t)\\leq0,\\quad m\\in\\mathcal{M}\\setminus\\mathcal{M}_v^{\\mathrm{com}}(t),\\\\v\\in\\mathcal{V},\\quad t\\in\\mathcal{T},\\end{array}",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c6",
+      "marker": "{{MATH:rewrite_c6}}",
+      "tex": "\\displaystyle\\sum_{v\\in\\mathcal{V}}w_{v,m}(t)\\leq1,\\quad m\\in\\mathcal{M},\\ t\\in\\mathcal{T},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_c10offload",
+      "marker": "{{MATH:rewrite_c10offload}}",
+      "tex": "z_{v,n}(t)\\in\\{0,1\\},\\quad v\\in\\mathcal{V},\\ n\\in\\mathcal{N},\\ t\\in\\mathcal{T},",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_product",
+      "marker": "{{MATH:rewrite_product}}",
+      "tex": "\\mathcal{Y}(\\boldsymbol{\\zeta})=\\prod_{t\\in\\mathcal{T}}\\mathcal{Y}_t(\\boldsymbol{\\zeta}),",
+      "layout": "display",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_Yt",
+      "marker": "{{MATH:rewrite_Yt}}",
+      "tex": "\\mathcal{Y}_t(\\boldsymbol{\\zeta})",
+      "layout": "inline",
+      "numbered": false
+    },
+    {
+      "id": "rewrite_Lpos",
+      "marker": "{{MATH:rewrite_Lpos}}",
+      "tex": "L_v(t)>0",
+      "layout": "inline",
+      "numbered": false
+    }
+  ],
+  "references": []
+}
