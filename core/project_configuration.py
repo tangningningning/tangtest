@@ -31,6 +31,74 @@ def read_project_config(project_root, config_path=DEFAULT_PROJECT_CONFIG, *, fin
     return root, document, path
 
 
+class ConfigurationError(ValueError):
+    """配置未通过检查时拒绝启动。"""
+
+
+def file_hash(path):
+    """以流式SHA256标识配置、源码或模型制品。"""
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024*1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def resolved_path(root, value):
+    """相对路径统一相对于项目根目录。"""
+    if value is None or not isinstance(value, str) or not value.strip():
+        raise ConfigurationError('Missing explicit file/directory path')
+    path = Path(value)
+    return path if path.is_absolute() else root / path
+
+
+def load_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, *, include_cache=True):
+    return configuration_documents(*read_project_config(root, config_path), include_cache=include_cache)
+
+
+def configuration_documents(root, project, path, *, include_cache=True, fingerprints=None):
+    """读取统一文档，保留各模块现有的内部配置分区。"""
+    system, baseline, topology, uav = (project[k] for k in ('runtime', 'model2_baseline', 'network', 'uav_control'))
+    experiment = project['experiment']
+    if (set(experiment) != {'schema_version', 'experiment_type', 'ga_selection', 'task_arrivals'}
+        or experiment['schema_version'] != 1 or experiment['experiment_type'] != 'ga_baseline'):
+        raise ConfigurationError('Invalid GA baseline experiment schema')
+    if {'configuration_files', 'ga_baseline_experiment_path'} & system.keys():
+        raise ConfigurationError('Runtime cannot point to separate configuration files')
+    if {'scenario_name', 'topology_file'} & baseline.keys() or 'scene_id' in uav['informer']:
+        raise ConfigurationError('Scenario belongs to network; Informer scene is derived from the scenario and traffic')
+    if {'ga_parameters', 'utility_weights'} & uav['forward_evaluation'].keys():
+        raise ConfigurationError('GA parameters and utility weights have one authority: experiment and cache_mappo')
+    selection = experiment['ga_selection']
+    if (selection['scheme'] != 'B' or selection['status'] != 'user_selected_baseline'
+        or selection.get('allowed_for_first_round') is not True):
+        raise ConfigurationError('GA baseline selection is missing or unapproved')
+    source = resolved_path(root, selection['source_path'])
+    raw = source.read_bytes()
+    source_digest = hashlib.sha256(raw).hexdigest()
+    if source_digest != selection['source_sha256']:
+        raise ConfigurationError('GA candidate source fingerprint changed')
+    scheme = json.loads(raw.decode('utf-8-sig'))['schemes'][selection['scheme']]['ga_parameters']
+    if selection['parameters'] != scheme:
+        raise ConfigurationError('Selected GA parameters differ from the approved scheme')
+    baseline = dict(baseline, scenario_name=topology['scenario_name'])
+    scene = f"{baseline['scenario_name']}/{baseline['traffic_name']}"
+    uav = dict(uav, informer=dict(uav['informer'], scene_id=scene))
+    documents = dict(system=system, baseline=baseline, topology=topology, uav=uav, experiment=experiment)
+    if include_cache:
+        documents['cache'] = dict(project['cache_mappo'])
+    paths = {'project': path, 'ga_candidate_source': source}
+    if fingerprints is not None:
+        fingerprints[source] = source_digest
+    communication = system.get('communication', {})
+    if communication.get('urban_scenario_path') is not None:
+        for name in ('urban_scenario', 'urban_buildings'):
+            paths[name] = resolved_path(root, communication.get(name + '_path'))
+            if fingerprints is not None:
+                fingerprints[paths[name]] = communication[name + '_sha256']
+    return root, documents, paths
+
+
 def training_parameters_sha256(documents):
     """固定训练参数，另行绑定回合计划内容；执行设置可独立登记。"""
     system = dict(documents['system'])

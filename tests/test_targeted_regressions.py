@@ -18,6 +18,7 @@ from core.parameter_initialization import TaskReferenceProvider
 from network.communication_model import CommunicationModel, CommunicationParameters, LinkCalculationError
 from optimization.offloading_ga import GAParameters, GARandomness, SolverWork, ga_snapshot_identity, solve_task_offloading_ga
 from optimization.solve_snapshot import build_solve_snapshot
+from simulation.joint_slot import run_joint_slot
 from simulation.simulation_environment import (
     CacheSnapshot, CloudState, EnvironmentConfigurationError, EnvironmentSlot, Model2Environment, RSUState, UAVState,
 )
@@ -25,7 +26,7 @@ from simulation.task_generation import TASK_TYPES, Task
 from training.cache_lstm_mappo import UtilityWeights, system_utility
 from training.cache_mappo_training import CacheEpisodeRunner
 from uav import uav_candidate_screening as screening
-from uav.uav_mobility_controller import MotionParameters, MotionUnavailable, joint_trajectory, movement_cost, run_joint_slot
+from uav.uav_mobility_controller import MotionParameters, MotionUnavailable, joint_trajectory, movement_cost
 from uav.uav_predictive_greedy import GreedyForwardEvaluator, GreedyWork
 from uav.uav_screening_proxy import CertifiedUtilityBound, UtilityBound, _ProxyStep
 from uav.uav_target_optimizer import EvaluationUnavailable, ForwardEvaluationParameters, ForwardEvaluator, PredictedDemand

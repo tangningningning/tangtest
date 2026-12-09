@@ -17,6 +17,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, Deque, Iterable, Mapping, Sequence
 
+from simulation.request_prewarm import HISTORY_SOURCE, generate_request_history
 from simulation.task_generation import TASK_TYPES, Task, TaskGenerator
 from simulation.rsu_service_popularity import (
     NEAREST_COVERED_RSU, VERIFIED_ASSOCIATION_ONLY, RSUPopularitySnapshot, RSUServicePopularity,
@@ -934,7 +935,6 @@ class Model2Environment:
         try:
             history_source = None
             if request_prewarm_identity is not None:
-                from simulation.request_prewarm import HISTORY_SOURCE, generate_request_history
                 if (request_history or observation_window_time_s is None or history_split_start_time_s is None
                         or rsu_request_association_strategy != NEAREST_COVERED_RSU):
                     raise EnvironmentConfigurationError('合成预热需独立配置同一划分内的回合和最近覆盖RSU归属')
@@ -942,7 +942,7 @@ class Model2Environment:
                 try:
                     request_history = generate_request_history(history_reader, rsus, identity=request_prewarm_identity,
                         split_start_s=history_split_start_time_s, episode_start_s=observation_window_time_s[0],
-                        window_slots=popularity_window_slots)
+                        window_slots=popularity_window_slots, calculate_reachability=calculate_vehicle_reachability)
                 finally:
                     history_reader.close()
                 history_source = HISTORY_SOURCE

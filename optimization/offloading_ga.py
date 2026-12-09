@@ -4,249 +4,25 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from collections import Counter, OrderedDict
 from collections.abc import Mapping
-from types import MappingProxyType
 import math
 import random
-import hashlib
-import json
 
 from network.communication_model import CommunicationModel
 from optimization.cpu_kkt import ReferenceTimePolicy, solve_snapshot_kkt
-from simulation.simulation_environment import EnvironmentSlot, UAVState
-from optimization.solve_snapshot import SolveSnapshot, build_solve_snapshot, content_hash
-
-
-def frozen(values):
-    return MappingProxyType(dict(values))
-
-
-class OffloadingInputError(ValueError):
-    pass
+from optimization.offloading_inputs import (
+    GAParameters, GARandomness, LegalNodeSets, OffloadingInputError, SolveSnapshot, build_legal_node_sets,
+    content_hash, derive_ga_seed, frozen, ga_snapshot_identity, validate_current_tasks, validate_ga_identity_context,
+)
+from optimization.solve_snapshot import build_solve_snapshot
 
 
 class EvaluationUnavailable(ValueError):
     def __init__(self, issues):
         self.issues = tuple(dict.fromkeys(issues))
         super().__init__('; '.join(self.issues))
-
-
-@dataclass(frozen=True)
-class GARandomness:
-    """独立GA随机域；旧逐调用协议仅为显式兼容保留。"""
-    protocol: str = 'per_call_v1'
-    namespace: str = 'model2.ga.actual'
-
-    def issues(self):
-        issues = []
-        if self.protocol not in ('per_call_v1', 'snapshot_sha256_v2'):
-            issues.append('ga_randomness.protocol')
-        if not isinstance(self.namespace, str) or not self.namespace.startswith('model2.ga.') or not self.namespace[10:]:
-            issues.append('ga_randomness.namespace')
-        return tuple(issues)
-
-
-def ga_snapshot_identity(slot, context):
-    """用数据、拓扑、回合及当期时空编号标识快照，不读取未来轨迹。"""
-    validate_ga_identity_context(context)
-    identity = dict(context)
-    identity.update(slot=slot.slot, source_time_s=slot.source_time_s)
-    _validate_snapshot_identity(identity)
-    return identity
-
-
-def validate_ga_identity_context(context):
-    """在推进环境或生成前瞻任务之前核对随机流身份前缀。"""
-    if not isinstance(context, Mapping):
-        raise OffloadingInputError('GA snapshot identity context is required')
-    if any(not isinstance(context.get(k), str) or not context[k].strip()
-           for k in ('dataset_id', 'topology_id', 'episode_id')):
-        raise OffloadingInputError('GA identity requires dataset_id, topology_id and episode_id')
-
-
-def _validate_snapshot_identity(identity):
-    validate_ga_identity_context(identity)
-    slot, timestamp = identity.get('slot'), identity.get('source_time_s')
-    if isinstance(slot, bool) or not isinstance(slot, int) or slot < 1:
-        raise OffloadingInputError('GA identity slot must be a positive integer')
-    if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp):
-        raise OffloadingInputError('GA identity source_time_s must be finite')
-    try:
-        json.dumps(dict(identity), sort_keys=True, separators=(',', ':'), allow_nan=False)
-    except (TypeError, ValueError) as error:
-        raise OffloadingInputError('GA identity must be canonical JSON data') from error
-
-
-def derive_ga_seed(master_seed, snapshot_identity, randomness):
-    """从主种子与快照身份派生随机流，不按性能筛选种子。"""
-    if isinstance(master_seed, bool) or not isinstance(master_seed, int):
-        raise OffloadingInputError('GA master seed must be an explicit integer')
-    if not isinstance(randomness, GARandomness) or randomness.issues():
-        raise OffloadingInputError('Invalid GA randomness protocol')
-    if randomness.protocol == 'per_call_v1':
-        return master_seed
-    _validate_snapshot_identity(snapshot_identity)
-    # 统一时间戳数值表示，避免同一秒的601和601.0产生两种身份。
-    identity = dict(snapshot_identity)
-    identity['source_time_s'] = float(identity['source_time_s'])
-    payload = {'protocol': randomness.protocol, 'namespace': randomness.namespace,
-               'master_seed': master_seed, 'snapshot': identity}
-    encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
-    return int.from_bytes(hashlib.sha256(encoded).digest()[:8], 'big')
-
-
-@dataclass(frozen=True)
-class GAParameters:
-    population_size: int | None = None
-    max_generations: int | None = None
-    crossover_probability: float | None = None
-    random_mutation_probability: float | None = None
-    directed_mutation_probability: float | None = None
-    elite_count: int | None = None
-    directed_candidate_budget: int | None = None
-    directed_gene_budget: int | None = None
-    no_improvement_generations: int | None = None
-    random_seed: int | None = None
-
-    def issues(self):
-        issues = []
-        for item in fields(self):
-            value = getattr(self, item.name)
-            if value is None:
-                issues.append('GAParameters.' + item.name)
-                continue
-            if 'probability' in item.name:
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
-                    issues.append('invalid GAParameters.' + item.name)
-            elif isinstance(value, bool) or not isinstance(value, int) or (item.name != 'random_seed' and value < 1):
-                issues.append('invalid GAParameters.' + item.name)
-        if isinstance(self.population_size, int) and self.population_size < 2:
-            issues.append('population_size must be >= 2')
-        if isinstance(self.elite_count, int) and isinstance(self.population_size, int) and self.elite_count >= self.population_size:
-            issues.append('elite_count must be < population_size')
-        return tuple(dict.fromkeys(issues))
-
-
-@dataclass(frozen=True)
-class LegalNodeSets:
-    slot: int
-    task_ids: tuple
-    nodes_by_task: Mapping
-    fixed_edge_tasks: Mapping
-    fixed_cloud_tasks: Mapping
-    variable_task_ids: tuple
-    unresolved_tasks: Mapping
-    candidate_edges_by_task: Mapping
-
-    @property
-    def complete(self):
-        return not self.unresolved_tasks
-
-
-def validate_current_tasks(slot):
-    def reject(vehicle_id, task_id, problems):
-        fields = ', '.join(problems)
-        reasons = ', '.join(problems.values())
-        raise OffloadingInputError(
-            f'slot_id={slot.slot} source_time_s={slot.source_time_s} vehicle_id={vehicle_id!r} '
-            f'task_id={task_id!r} missing_or_invalid_fields=[{fields}] reason={reasons}')
-
-    active = set(slot.active_vehicle_ids)
-    tasks, task_by_vehicle = {}, {}
-    for task in slot.tasks:
-        vehicle_id, task_id = task.vehicle_id, task.task_id
-        if not isinstance(vehicle_id, str) or not vehicle_id.strip() or vehicle_id not in active:
-            reject(vehicle_id, task_id, {'vehicle_id': '车辆标识缺失或未出现在当前活动集合'})
-        if not isinstance(task_id, str) or not task_id.strip() or task_id in tasks:
-            reject(vehicle_id, task_id, {'task_id': '任务标识缺失或重复'})
-        if task.slot != slot.slot or vehicle_id in task_by_vehicle:
-            reject(vehicle_id, task_id, {'task': '任务时隙不一致或车辆有多条当槽任务'})
-        tasks[task_id], task_by_vehicle[vehicle_id] = task, task_id
-
-    if len(active) != len(slot.active_vehicle_ids) or set(slot.vehicles) - active:
-        raise OffloadingInputError(f'slot_id={slot.slot} source_time_s={slot.source_time_s} '
-                                   '活动车辆集合存在重复标识或混入非活动车辆')
-    for vehicle_id in slot.active_vehicle_ids:
-        task_id = task_by_vehicle.get(vehicle_id)
-        vehicle = slot.vehicles.get(vehicle_id)
-        problems = {}
-        if not isinstance(vehicle_id, str) or not vehicle_id.strip() or vehicle is None:
-            problems['vehicle_id'] = '当前活动车辆无有效状态记录'
-        elif vehicle.vehicle_id != vehicle_id or vehicle.slot != slot.slot or vehicle.time_s != slot.source_time_s:
-            problems['vehicle_state'] = '车辆标识或当前时隙、源时间不一致'
-        for name in ('x_m', 'y_m'):
-            value = getattr(vehicle, name, None)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-                problems[name] = f'当前坐标须为有限实数（{getattr(vehicle, "coordinate_error", None) or value}）'
-        if slot.coordinate_frame != 'model2_xy_m':
-            problems['coordinate_frame'] = f'需要 model2_xy_m，实为 {slot.coordinate_frame!r}'
-        if slot.coordinate_unit != 'm':
-            problems['coordinate_unit'] = f'需要 m，实为 {slot.coordinate_unit!r}'
-        if task_id is None:
-            problems['task_id'] = '活动车辆缺少当前任务'
-        if problems:
-            reject(vehicle_id, task_id, problems)
-    return tasks
-
-
-def build_legal_node_sets(slot: EnvironmentSlot, *, communication=None, gains=None) -> LegalNodeSets:
-    tasks = validate_current_tasks(slot)
-    edges = (*slot.rsus, *slot.uavs)
-    ids = [node.node_id for node in edges] + [slot.cloud.node_id]
-    if len(ids) != len(set(ids)):
-        raise OffloadingInputError('Node IDs must be unique across types')
-    legal, fixed_edge, fixed_cloud, unresolved = {}, {}, {}, {}
-    candidate_edges = {}
-    variable = []
-    for task_id, task in tasks.items():
-        candidates, issues, possible = [], [], []
-        relation = slot.reachability_by_vehicle.get(task.vehicle_id)
-        for node in edges:
-            reachable = relation.within_coverage.get(node.node_id) if relation else None
-            cache = slot.cache_state.get(node.node_id)
-            if cache is not None and (cache.node_id != node.node_id or cache.applies_to_slot != slot.slot):
-                raise OffloadingInputError('Cache snapshot ID or slot mismatch')
-            cached = cache.service_instances.get(task.service_type) if cache and cache.service_instances is not None else None
-            if cached is not None and cached not in (0, 1):
-                raise OffloadingInputError('Cache entries must be binary')
-            if reachable is False or cached == 0:
-                continue
-            if reachable is True and communication is not None and communication.quality_gate:
-                link = gains[task.vehicle_id, node.node_id]
-                if link.channel_gain is None:
-                    issues.append(f'接入质量未确定 {task.vehicle_id}->{node.node_id}')
-                    continue
-                if not communication.qualifies(task.vehicle_id, node.node_id, link.channel_gain):
-                    continue
-            possible.append(node.node_id)
-            if reachable is not True:
-                issues.append(f'reachability[{task.vehicle_id},{node.node_id}]')
-                if isinstance(node, UAVState):
-                    if node.fixed_altitude_m is None:
-                        issues.append(f'{node.node_id}.fixed_altitude_m')
-                    if node.max_3d_communication_distance_m is None:
-                        issues.append(f'{node.node_id}.max_3d_communication_distance_m')
-            if cached is None:
-                issues.append(f'cache[{node.node_id},{task.service_type}]')
-            if reachable is True and cached == 1:
-                candidates.append(node.node_id)
-        candidate_edges[task_id] = tuple(possible)
-        if issues:
-            unresolved[task_id] = tuple(dict.fromkeys(issues))
-            # 不得将不完整候选域解码为正式方案。
-            legal[task_id] = ()
-            continue
-        legal[task_id] = tuple(candidates) if candidates else (slot.cloud.node_id,)
-        if len(legal[task_id]) > 1:
-            variable.append(task_id)
-        elif candidates:
-            fixed_edge[task_id] = candidates[0]
-        else:
-            fixed_cloud[task_id] = slot.cloud.node_id
-    return LegalNodeSets(slot.slot, tuple(tasks), frozen(legal), frozen(fixed_edge),
-                         frozen(fixed_cloud), tuple(variable), frozen(unresolved), frozen(candidate_edges))
 
 
 def decode_chromosome(legal, chromosome):

@@ -13,6 +13,7 @@ from typing import Hashable
 
 from simulation.simulation_environment import EnvironmentSlot
 from optimization.cloud_kkt import allocate_cloud, check_cloud_allocation
+from optimization.offloading_inputs import SolveSnapshot
 from simulation.task_generation import Task
 
 
@@ -869,8 +870,6 @@ def _check_layout_parameters(layout, policy, refs, edge_freqs, cloud_freq):
 
 def solve_snapshot_kkt(snapshot, assignments, *, task_ids=None, edge_node_id=None):
     """使用求解快照的同一合法域，并把校验后的方案交给 KKT 数学内核。"""
-    from optimization.solve_snapshot import SolveSnapshot
-
     if not isinstance(snapshot, SolveSnapshot):
         raise InvalidOffloadingAssignmentError('KKT requires a SolveSnapshot')
     if (task_ids is None) != (edge_node_id is None):

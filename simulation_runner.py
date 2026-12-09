@@ -24,6 +24,7 @@ from core.system_configuration import (validate_configuration, ConfigurationErro
                                   load_policy, file_hash, episode_history_floor, episode_identity, episode_window,
                                   verify_configuration_fingerprints)
 from core.project_configuration import ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG
+from simulation.joint_slot import run_joint_slot
 from simulation.simulation_environment import Model2Environment, CacheManager, calculate_vehicle_reachability
 from training.cache_lstm_mappo import CacheNetworks, system_utility, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import FrozenCollectionBatch, CachePPOTrainer
@@ -35,7 +36,7 @@ from training.mappo_monitoring import (development_summary, episode_monitoring, 
                                       print_ppo, print_progress, slot_monitoring, system_summary,
                                       failure_details, write_failure)
 from informer.informer_predictor import extract_histories
-from uav.uav_mobility_controller import UAVMobilityController, run_joint_slot
+from uav.uav_mobility_controller import UAVMobilityController
 from uav.uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
 from uav.uav_candidate_screening import AdaptiveGreedyUAVTargetOptimizer
 from optimization.offloading_ga import (normalized_fitness_for_system, ga_snapshot_identity, solve_task_offloading_ga,
@@ -62,19 +63,23 @@ def json_value(value):
 class ExperimentLog:
     """标准库JSONL日志；每条记录立即刷新，保留中断诊断。"""
     def __init__(self, directory, snapshot, *, diagnostic_log=None, run_id=None, batch_id=None):
+        mode = snapshot.get('mode')
+        self.training_monitoring = mode in ('train', 'train-batch', 'rollout-worker')
+        default_profile = 'training' if self.training_monitoring else 'evaluation'
+        self.log_profile = snapshot.get('log_profile', default_profile)
+        if self.log_profile not in ('training', 'evaluation', 'diagnostic'):
+            raise ValueError(f'Unknown experiment log profile: {self.log_profile}')
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=False)
         self.diagnostic_log = diagnostic_log
         self.run_id = run_id or self.directory.name
         self.batch_id = batch_id
         self.policy_fingerprint = snapshot.get('policy_fingerprint')
-        self.propagate_interrupt = snapshot.get('mode') == 'train-batch'
+        self.propagate_interrupt = mode == 'train-batch'
         with (self.directory / 'configuration_snapshot.json').open('x', encoding='utf-8') as stream:
-            json.dump(json_value(snapshot), stream, ensure_ascii=False, indent=2, allow_nan=False)
+            json.dump(json_value(dict(snapshot, log_profile=self.log_profile)), stream,
+                      ensure_ascii=False, indent=2, allow_nan=False)
         self.streams = {}
-        self.training_monitoring = snapshot.get('mode') in ('train', 'train-batch', 'rollout-worker')
-        self.training_stream = ((self.directory/'training.log').open('x', encoding='utf-8')
-                                if snapshot.get('mode') in ('train', 'train-batch') else None)
         self.snapshot_ids = set()
         self.task_digest = hashlib.sha256()
         self.task_count = 0
@@ -85,28 +90,22 @@ class ExperimentLog:
         stream = self.streams[kind]
         stream.write(json.dumps(json_value(record), ensure_ascii=False, allow_nan=False)+'\n')
         stream.flush()
-        if self.training_stream is not None and kind in {
-            'run', 'training_boundaries', 'episodes', 'training', 'model_selection', 'diagnostics', 'monitoring_warnings'
-        }:
-            stamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
-            self.training_stream.write(f'{stamp} {kind} {json.dumps(json_value(record), ensure_ascii=False)}\n')
-            self.training_stream.flush()
 
     def close(self):
         for stream in self.streams.values():
             stream.close()
-        if self.training_stream is not None:
-            self.training_stream.close()
 
     def capture_snapshot(self, episode_id, snapshot):
-        """记录实际 GA 的原始求解快照，并保留既有任务规范摘要。"""
+        """保留任务规范摘要与快照身份，按需序列化完整求解输入。"""
         if not snapshot.ready_for_solve or snapshot.mode != 'dynamic_joint':
             raise ValueError('Actual input log requires a ready dynamic joint snapshot')
         slot = snapshot.environment
         record = {'episode_id': episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
-                  'snapshot_content_hash': snapshot.snapshot_content_hash, 'solve_snapshot': snapshot.to_record(),
+                  'snapshot_content_hash': snapshot.snapshot_content_hash,
                   'task_columns': ['task_id', 'vehicle_id', 'slot', 'service_type', 'data_bits', 'cpu_cycles'],
                   'tasks': task_record_rows(slot.slot, slot.tasks)}
+        if self.log_profile == 'diagnostic':
+            record['solve_snapshot'] = snapshot.to_record()
         self._write_snapshot_record(record)
 
     def _write_snapshot_record(self, record):
@@ -138,9 +137,6 @@ class ExperimentLog:
         for stream in streams:
             stream.flush()
             os.fsync(stream.fileno())
-        if self.training_stream is not None:
-            self.training_stream.flush()
-            os.fsync(self.training_stream.fileno())
 
     def write_manifest(self, status):
         """新运行目录只写一次清单，中断产物明确标记状态。"""
@@ -221,13 +217,17 @@ def _validated_settings(validation):
 
 class IntegratedSystem:
     """统一网络与工厂；每个新回合重新创建环境、历史和控制状态。"""
-    def __init__(self, validation, *, joint_trial=False):
+    def __init__(self, validation, *, joint_trial=False, diagnostics=False):
         if not isinstance(validation, ValidationResult):
             raise ConfigurationError('Integrated system requires a ready ValidationResult')
         if validation.mode == 'ga':
             raise ConfigurationError('Use solve_ga_snapshot for standalone validation')
         self.settings = _validated_settings(validation)
         self.mode = 'joint-trial' if joint_trial else validation.mode
+        if diagnostics or joint_trial:
+            self.log_profile = 'diagnostic'
+        else:
+            self.log_profile = 'training' if self.mode == 'train' else 'evaluation'
         p = self.settings
         forward = p['documents']['uav']['forward_evaluation']
         self.uav_solver_mode = forward['solver_mode']
@@ -268,9 +268,10 @@ class IntegratedSystem:
         urban = p['communication'].parameters.urban
         system = p['documents']['system']
         request_identity = (system['data']['dataset_id'],job['split_id'],job['task_seed'],episode_identity(job))
-        prewarm_identity = request_identity if system.get('synthetic_request_prewarm') else None
+        synthetic_prewarm = system.get('synthetic_request_prewarm')
+        prewarm_identity = request_identity if synthetic_prewarm and self.log_profile != 'training' else None
         history_split_start = (episode_history_floor(job, split)
-                               if p['episode_plan_path'] is not None or prewarm_identity is not None else None)
+                               if p['episode_plan_path'] is not None or synthetic_prewarm else None)
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
             observation_window_time_s=window, frozen_task_source=task_source,
             history_split_start_time_s=history_split_start,
@@ -298,8 +299,8 @@ class IntegratedSystem:
             from network.urban_adaptation import motion_for_scene
             motion = motion_for_scene(p['motion'], env.uavs, urban)
             optimizer = optimizer_type(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'])
-            if isinstance(optimizer, AdaptiveGreedyUAVTargetOptimizer) and self.mode == 'train':
-                optimizer.record_diagnostics = True
+            if isinstance(optimizer, AdaptiveGreedyUAVTargetOptimizer):
+                optimizer.record_diagnostics = self.log_profile == 'diagnostic'
             controller = UAVMobilityController(motion, uav['control']['load_imbalance_threshold'], env.num_slots)
             return EpisodeComponents(
                 environment=env, collector=collector, controller=controller,
@@ -328,11 +329,12 @@ class SlotTrace:
         self.phase = None
 
     def observe(self, phase, payload):
+        detailed = self.log.log_profile == 'diagnostic'
         if phase == 'environment':
             self.payloads = {}
         self.payloads[phase] = payload
         self.phase = phase
-        if phase == 'environment':
+        if detailed and phase == 'environment':
             snapshot = payload['snapshot']
             popularity = snapshot.rsu_popularity
             if popularity is not None:
@@ -346,10 +348,11 @@ class SlotTrace:
         if phase == 'input_ready':
             snapshot = payload['snapshot']
             self.log.capture_snapshot(self.episode_id, snapshot)
-            self.log.write('solve_stages', {
-                'episode_id': self.episode_id, 'stage': phase, 'slot': snapshot.environment.slot,
-                'snapshot_content_hash': snapshot.snapshot_content_hash})
-        elif phase in ('ga_started', 'ga_completed', 'slot_settled', 'failed'):
+            if detailed:
+                self.log.write('solve_stages', {
+                    'episode_id': self.episode_id, 'stage': phase, 'slot': snapshot.environment.slot,
+                    'snapshot_content_hash': snapshot.snapshot_content_hash})
+        elif phase == 'failed' or (detailed and phase in ('ga_started', 'ga_completed', 'slot_settled')):
             self.log.write('solve_stages', {'episode_id': self.episode_id, 'stage': phase, **{
                 key: payload[key] for key in ('slot', 'snapshot_content_hash', 'reason', 'last_phase')
                 if key in payload}})
@@ -363,6 +366,7 @@ class SlotTrace:
                                                     'snapshot': payload['snapshot'].to_record()})
 
     def complete(self, slot, motion, result, utility):
+        profile = self.log.log_profile
         expected, actual = self.components.collector.settled_hit_rates(slot.slot)
         cache = self.payloads['cache']
         forecast = self.components.predictor.last_forecast
@@ -375,7 +379,6 @@ class SlotTrace:
         changed = [n for n in slot.cache_state if before.cache_state[n].service_instances != slot.cache_state[n].service_instances]
         row = {'topology_id': self.components.environment.topology_id, 'episode_id': self.episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
             'status': 'completed', 'active_vehicle_count': len(slot.active_vehicle_ids),
-            'history_eligible_vehicle_count': len(extract_histories(slot)[0]),
             'predicted_vehicle_count': len(current_forecast.positions_by_vehicle) if current_forecast else None,
             'prediction_status': motion.forecast_status, 'task_count': len(slot.tasks),
             'cache_event': cache['triggered'], 'cache_changed_nodes': changed,
@@ -403,7 +406,6 @@ class SlotTrace:
             'ga_objective_scale': result.objective_scale,
             'ga_best_objective_value': result.best_objective_value,
             'ga_best_mean_completion_delay_s': result.best_mean_completion_delay_s,
-            'ga_objective_history': result.objective_history,
             'ga_random_seed_protocol': result.random_seed_protocol,
             'preloaded_history_slots': self.components.environment.preloaded_history_slots,
             'seconds_by_stage': {**self.payloads['committed']['seconds_by_stage'],
@@ -427,8 +429,20 @@ class SlotTrace:
             except (ArithmeticError, TypeError, ValueError, KeyError, AttributeError) as error:
                 self.log.write('monitoring_warnings', {'episode_id': self.episode_id, 'slot': slot.slot,
                                                        'reason': str(error)})
-        self.log.write('slots', row)
-        if motion.lookahead and motion.lookahead.get('diagnostic') is not None:
+        if profile == 'training':
+            # 汇总仍使用完整的内存结算值；落盘供绘图和定位任务摘要。
+            slot_fields = ('topology_id', 'episode_id', 'slot', 'source_time_s', 'status', 'task_count',
+                           'system_utility', 'mean_completion_delay_s', 'normalized_mean_delay',
+                           'expected_hit_rate', 'actual_hit_rate', 'cache_event', 'uav_event',
+                           'cache_update_cost', 'previous_actual_movement_cost', 'interval_displacements',
+                           'snapshot_content_hash')
+            self.log.write('slots', {name: row[name] for name in slot_fields})
+        else:
+            row['history_eligible_vehicle_count'] = len(extract_histories(slot)[0])
+            if profile == 'diagnostic':
+                row['ga_objective_history'] = result.objective_history
+            self.log.write('slots', row)
+        if profile == 'diagnostic' and motion.lookahead and motion.lookahead.get('diagnostic') is not None:
             from uav.uav_mobility_controller import movement_cost
             velocities = motion.velocities or {}
             self.log.write('uav_candidates', dict(episode_id=self.episode_id, slot=slot.slot,
@@ -482,8 +496,9 @@ def run_complete_episode(components, log, episode_id):
             rows.append(trace.complete(slot, motion, result, utility))
             labels = dict(result.next_by_vehicle)
         record = components.collector.end_episode()
-        for event in record.events:
-            log.write('cache_events', {'episode_id': episode_id, 'event': event})
+        if log.log_profile == 'diagnostic':
+            for event in record.events:
+                log.write('cache_events', {'episode_id': episode_id, 'event': event})
         total = math.fsum(r['system_utility'] for r in rows)
         if not math.isclose(total, math.fsum(record.rewards), abs_tol=1e-10, rel_tol=1e-10):
             raise ValueError('Logged rewards differ from complete episode rewards')
@@ -931,6 +946,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
             destination = batch_directory(log.directory, completed)
             stage = destination.with_suffix('.pending')
             batch = ExperimentLog(stage, {'mode': 'train-batch', 'batch_id': batch_id,
+                                          'log_profile': log.log_profile,
                                           'policy_fingerprint': system.networks.fingerprint()},
                                   diagnostic_log=log, run_id=log.run_id, batch_id=batch_id)
             operation, failure = 'training_rollout_or_ppo', None
@@ -1086,13 +1102,14 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
 
 
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
-                   auto_plot=True, rollout_workers=1, command_line_arguments=None):
+                   auto_plot=False, diagnostics=False, rollout_workers=1, command_line_arguments=None):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
-    system = IntegratedSystem(validation, joint_trial=joint_trial)
+    system = IntegratedSystem(validation, joint_trial=joint_trial, diagnostics=diagnostics)
     p = system.settings
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     snapshot = configuration_snapshot(system)
     snapshot['run_id'] = run_id
+    snapshot['log_profile'] = system.log_profile
     environment_digest = p['runtime_environment_sha256']
     if command_line_arguments is not None:
         snapshot['command_line_arguments'] = command_line_arguments
@@ -1135,8 +1152,11 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                               'process_id': os.getpid()})
             if rollout_workers > 1:
                 from training.training_rollout_workers import EpisodeWorkers
-                workers = EpisodeWorkers(p, rollout_workers, torch.get_num_threads(),
-                                         identity['runtime']['environment_sha256'])
+                workers = EpisodeWorkers(
+                    p, rollout_workers, torch.get_num_threads(), identity['runtime']['environment_sha256'],
+                    system_factory=IntegratedSystem, log_factory=ExperimentLog,
+                    run_episode=run_complete_episode, outcome_factory=EpisodeOutcome,
+                    diagnostics=system.log_profile == 'diagnostic')
             if auto_plot:
                 try:
                     from tools.plot_training_results import TrainingPlotUpdates
@@ -1266,7 +1286,15 @@ def main(argv=None):
     if argv and argv[0] in OFFLINE_COMMANDS:
         command, *tool_args = argv
         return dispatch_offline_command(command, tool_args)
-    parser = argparse.ArgumentParser(description='Model 2 integrated system')
+    parser = argparse.ArgumentParser(
+        description='Model 2 integrated system', formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            'Online experiments: train (TRAIN and DEV selection), run (development replay),\n'
+            '  evaluate (independent final evaluation).\n'
+            'Read-only admission: validate. Experiment diagnostics: ga-snapshot, joint-trial (no PPO).\n'
+            'Offline preparation: prepare-run-inputs, prepare-task-arrivals, verify-a1,\n'
+            '  prepare-informer-data, train-informer, generate-network, generate-a1-demand,\n'
+            '  generate-a1-10h. Offline result analysis: plot-training-results.'))
     parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate', 'joint-trial',
                                                      *OFFLINE_COMMANDS),
                         default='validate')
@@ -1279,7 +1307,10 @@ def main(argv=None):
     parser.add_argument('--train-episodes', type=int, default=None, metavar='N',
                         help='Use the first N TRAIN episodes as the target, in complete PPO batches')
     parser.add_argument('--resume-train-checkpoint', type=Path)
-    parser.add_argument('--no-auto-plot', action='store_true', help='Disable automatic MAPPO training figures')
+    parser.add_argument('--auto-plot', action=argparse.BooleanOptionalAction,
+                        help='Generate MAPPO training figures during train (off by default)')
+    parser.add_argument('--diagnostics', action='store_true',
+                        help='Save full diagnostics during train, run or evaluate (default for joint-trial)')
     parser.add_argument('--rollout-workers', type=int, default=1,
                         help='Independent CPU processes collecting frozen MAPPO episodes')
     args = parser.parse_args(argv)
@@ -1289,8 +1320,10 @@ def main(argv=None):
         parser.error('--for-mode requires validate mode')
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
-    if args.mode != 'train' and args.no_auto_plot:
-        parser.error('--no-auto-plot requires train mode')
+    if args.mode != 'train' and args.auto_plot is not None:
+        parser.error('--auto-plot and --no-auto-plot require train mode')
+    if args.diagnostics and args.mode not in ('train', 'run', 'evaluate', 'joint-trial'):
+        parser.error('--diagnostics requires train, run, evaluate or joint-trial')
     if args.rollout_workers < 1 or (args.mode != 'train' and args.rollout_workers != 1):
         parser.error('--rollout-workers must be positive and parallel rollout requires train mode')
     if args.max_train_batches is not None and args.max_train_batches < 1:
@@ -1326,7 +1359,7 @@ def main(argv=None):
     try:
         result = execute_system(validation, max_train_batches=args.max_train_batches,
                                 resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial',
-                                auto_plot=not args.no_auto_plot, rollout_workers=args.rollout_workers,
+                                auto_plot=bool(args.auto_plot), diagnostics=args.diagnostics, rollout_workers=args.rollout_workers,
                                 command_line_arguments=argv)
     except (ConfigurationError, OSError) as error:
         print(json.dumps({'status': 'blocked', 'reason': str(error)}, ensure_ascii=False, indent=2))

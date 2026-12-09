@@ -11,7 +11,8 @@ import torch
 
 from core.parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
 from core.project_configuration import (
-    ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config,
+    ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG, ConfigurationError, calibration_basis_sha256,
+    configuration_documents, file_hash, load_configuration, read_project_config, resolved_path,
     training_parameters_sha256,
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
@@ -19,26 +20,14 @@ from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, valida
 from simulation.simulation_environment import HISTORY_WINDOW_SAMPLES, Model2Environment
 from simulation.task_generation import TASK_TYPES
 from network.communication_model import CommunicationModel
-from optimization.offloading_ga import GAParameters, GARandomness
+from optimization.offloading_inputs import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
 from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import TriggerParameters, PPOParameters, TrainingSchedule
 from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256, training_source_paths
 from informer.informer_predictor import InformerParameters, InformerPredictor
 from uav.uav_mobility_controller import MotionParameters, joint_trajectory
-
-
-class ConfigurationError(ValueError):
-    """配置未通过检查时拒绝启动。"""
-
-
-def file_hash(path):
-    """以流式SHA256标识配置、源码或模型制品。"""
-    digest = hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda: stream.read(1024*1024), b''):
-            digest.update(block)
-    return digest.hexdigest()
+from preparation.prepare_task_arrivals import validate_arrival_archive
 
 
 def _validate_environment_lock(path):
@@ -58,14 +47,6 @@ def _validate_environment_lock(path):
     if runtime_environment_sha256(environment) != digest:
         raise ConfigurationError('Active Python/Conda packages differ from environment.lock.json')
     return environment, digest, hashlib.sha256(raw).hexdigest()
-
-
-def resolved_path(root, value):
-    """相对路径统一相对于项目根目录。"""
-    if value is None or not isinstance(value, str) or not value.strip():
-        raise ConfigurationError('Missing explicit file/directory path')
-    path = Path(value)
-    return path if path.is_absolute() else root / path
 
 
 @dataclass
@@ -94,53 +75,6 @@ class ValidationResult:
         if not self.ready:
             raise ConfigurationError('\n'.join(self.issues) or f'No validated {self.mode} configuration')
         return self.prepared
-
-
-def load_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, *, include_cache=True):
-    return _configuration_documents(*read_project_config(root, config_path), include_cache=include_cache)
-
-
-def _configuration_documents(root, project, path, *, include_cache=True, fingerprints=None):
-    """读取统一文档，保留各模块现有的内部配置分区。"""
-    system, baseline, topology, uav = (project[k] for k in ('runtime', 'model2_baseline', 'network', 'uav_control'))
-    experiment = project['experiment']
-    if (set(experiment) != {'schema_version', 'experiment_type', 'ga_selection', 'task_arrivals'}
-        or experiment['schema_version'] != 1 or experiment['experiment_type'] != 'ga_baseline'):
-        raise ConfigurationError('Invalid GA baseline experiment schema')
-    if {'configuration_files', 'ga_baseline_experiment_path'} & system.keys():
-        raise ConfigurationError('Runtime cannot point to separate configuration files')
-    if {'scenario_name', 'topology_file'} & baseline.keys() or 'scene_id' in uav['informer']:
-        raise ConfigurationError('Scenario belongs to network; Informer scene is derived from the scenario and traffic')
-    if {'ga_parameters', 'utility_weights'} & uav['forward_evaluation'].keys():
-        raise ConfigurationError('GA parameters and utility weights have one authority: experiment and cache_mappo')
-    selection = experiment['ga_selection']
-    if (selection['scheme'] != 'B' or selection['status'] != 'user_selected_baseline'
-        or selection.get('allowed_for_first_round') is not True):
-        raise ConfigurationError('GA baseline selection is missing or unapproved')
-    source = resolved_path(root, selection['source_path'])
-    raw = source.read_bytes()
-    source_digest = hashlib.sha256(raw).hexdigest()
-    if source_digest != selection['source_sha256']:
-        raise ConfigurationError('GA candidate source fingerprint changed')
-    scheme = json.loads(raw.decode('utf-8-sig'))['schemes'][selection['scheme']]['ga_parameters']
-    if selection['parameters'] != scheme:
-        raise ConfigurationError('Selected GA parameters differ from the approved scheme')
-    baseline = dict(baseline, scenario_name=topology['scenario_name'])
-    scene = f"{baseline['scenario_name']}/{baseline['traffic_name']}"
-    uav = dict(uav, informer=dict(uav['informer'], scene_id=scene))
-    documents = dict(system=system, baseline=baseline, topology=topology, uav=uav, experiment=experiment)
-    if include_cache:
-        documents['cache'] = dict(project['cache_mappo'])
-    paths = {'project': path, 'ga_candidate_source': source}
-    if fingerprints is not None:
-        fingerprints[source] = source_digest
-    communication = system.get('communication', {})
-    if communication.get('urban_scenario_path') is not None:
-        for name in ('urban_scenario', 'urban_buildings'):
-            paths[name] = resolved_path(root, communication.get(name + '_path'))
-            if fingerprints is not None:
-                fingerprints[paths[name]] = communication[name + '_sha256']
-    return root, documents, paths
 
 
 def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_formal=False, policy_identity=None):
@@ -354,7 +288,7 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
                      for key in ('urban_scenario_path', 'urban_buildings_path'))
     names = ['模型2.pdf', 'core/project_configuration.py', 'network/communication_model.py',
              'network/network_topology.py', 'optimization/cloud_kkt.py', 'optimization/cpu_kkt.py',
-             'optimization/offloading_ga.py', 'optimization/solve_snapshot.py',
+             'optimization/offloading_ga.py', 'optimization/offloading_inputs.py', 'optimization/solve_snapshot.py',
              'preparation/prepare_run_inputs.py', 'simulation/simulation_environment.py',
              'simulation/task_generation.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py']
     if schema_version == 2:
@@ -637,7 +571,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG}')
         config_hashes = {}
         root, project, project_path = read_project_config(root, config_path, fingerprints=config_hashes)
-        _, docs, paths = _configuration_documents(root, project, project_path, fingerprints=config_hashes)
+        _, docs, paths = configuration_documents(root, project, project_path, fingerprints=config_hashes)
         parameters_digest = None if standalone else training_parameters_sha256(docs)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result.issues.append(f'project_configuration: {error}')
@@ -1060,7 +994,6 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                         trajectory_inputs=trajectory_inputs,
                         sizes=dict(env.cache_service_sizes_bit), capacities={n.node_id: n.cache_capacity_bit for n in env.edge_nodes})
         if experiment is not None and mode in ('ga', 'run'):
-            from preparation.prepare_task_arrivals import validate_arrival_archive
             try:
                 archive, fingerprints = validate_arrival_archive(
                     root, experiment['task_arrivals'], manifest, manifest_path, docs['baseline'], topology)

@@ -16,6 +16,7 @@ from training.mappo_monitoring import failure_details, write_failure
 
 
 _system = _policy = _batch = None
+_log_factory = _run_episode = None
 _startup_error = None
 
 
@@ -36,12 +37,12 @@ def _verify_worker_identity(root, config_path, threads, train_episodes, input_fi
     return validation
 
 
-def _initialize(*identity):
-    global _system, _startup_error
+def _initialize(identity, diagnostics, system_factory, log_factory, run_episode):
+    global _system, _log_factory, _run_episode, _startup_error
     try:
         validation = _verify_worker_identity(*identity)
-        from simulation_runner import IntegratedSystem
-        _system = IntegratedSystem(validation)
+        _system = system_factory(validation, diagnostics=diagnostics)
+        _log_factory, _run_episode = log_factory, run_episode
     except Exception as error:
         # A raised initializer exception reaches the parent only as BrokenProcessPool.
         _startup_error = error
@@ -55,11 +56,11 @@ def _require_worker_ready():
 def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_id=None, batch_id=None):
     _require_worker_ready()
     from training.cache_mappo_training import FrozenCollectionBatch
-    from simulation_runner import ExperimentLog, run_complete_episode
     global _policy, _batch
     directory = Path(directory)
-    log = ExperimentLog(directory, {'mode': 'rollout-worker', 'policy_fingerprint': fingerprint},
-                        run_id=run_id, batch_id=batch_id)
+    log = _log_factory(directory, {'mode': 'rollout-worker', 'log_profile': _system.log_profile,
+                                   'policy_fingerprint': fingerprint},
+                       run_id=run_id, batch_id=batch_id)
     failure = None
     try:
         if _policy != policy_path or _batch.fingerprint != fingerprint:
@@ -71,7 +72,7 @@ def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_
                 raise ValueError('Worker policy does not match the frozen batch')
             _policy = policy_path
         torch.manual_seed(job['torch_seed'])
-        outcome = run_complete_episode(_system.new_episode(_batch, job), log, episode_id)
+        outcome = _run_episode(_system.new_episode(_batch, job), log, episode_id)
         if keep_record and outcome.status == 'completed':
             torch.save(outcome.record, directory/'episode_record.pt')
         return (outcome.status, outcome.summary, bytes(torch.get_rng_state().tolist()) if keep_record else None,
@@ -122,16 +123,18 @@ def _forward_child_diagnostics(log, directories, futures):
 
 
 class EpisodeWorkers:
-    def __init__(self, settings, workers, threads, environment_sha256):
+    def __init__(self, settings, workers, threads, environment_sha256, *,
+                 system_factory, log_factory, run_episode, outcome_factory, diagnostics=False):
+        identity = (settings['root'], settings['paths']['project'], threads,
+                    settings.get('train_episodes_override'), settings['input_fingerprints'],
+                    settings['training_source_files'], Path(sys.executable).resolve(),
+                    environment_sha256)
+        self.outcome_factory = outcome_factory
         self.pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
-            initializer=_initialize, initargs=(settings['root'], settings['paths']['project'], threads,
-                                               settings.get('train_episodes_override'), settings['input_fingerprints'],
-                                               settings['training_source_files'], Path(sys.executable).resolve(),
-                                               environment_sha256))
+            initializer=_initialize, initargs=(identity, diagnostics, system_factory, log_factory, run_episode))
 
     def collect(self, system, jobs, episode_ids, log, phase, *, keep_record, on_episode=None,
                 evaluation_policy=None):
-        from simulation_runner import EpisodeOutcome
         run_directory = log.directory.resolve()
         staging = run_directory / ('worker-' + phase)
         directories = [staging/episode_id for episode_id in episode_ids]
@@ -178,7 +181,7 @@ class EpisodeWorkers:
                     if record.policy_fingerprint != fingerprint or not record.terminal:
                         raise ValueError('Worker returned an incomplete or foreign policy rollout')
                     torch.set_rng_state(torch.tensor(list(rng), dtype=torch.uint8))
-                outcomes.append(EpisodeOutcome(episode_id, status, record, summary, motion_metrics))
+                outcomes.append(self.outcome_factory(episode_id, status, record, summary, motion_metrics))
             return outcomes
         except BaseException as error:
             failure = error

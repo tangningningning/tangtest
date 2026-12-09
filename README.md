@@ -17,6 +17,8 @@ python -B -u -X utf8 simulation_runner.py train --config config/project_config.j
 
 以上命令从冻结计划的第一回合初始化。冻结计划包含 496 个 TRAIN 回合、20 个 DEV 选模回合和 20 个独立评价回合。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
 
+训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新、DEV 选模和批次边界。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。默认关闭自动绘图；可显式加 `--auto-plot`，也可在训练结束后独立运行 `plot-training-results`。
+
 ### 开发回放与独立评价
 
 先运行只读预检。
@@ -30,7 +32,7 @@ python -B -X utf8 simulation_runner.py validate --for-mode evaluate
 
 正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
 
-`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的前 60 秒（22201–22260 s），任务和 Torch 种子均登记为 20261203。冻结回合计划保留 20 个 DEV 选模回合和 20 个独立评价回合。首个 DEV 回合的轨迹历史与合成预热从 22261 s 开始，避免使用 `run` 的观测区间。独立最终评价使用 `evaluate`。
+`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的前 60 秒（22201–22260 s），任务和 Torch 种子均登记为 20261203。冻结回合计划保留 20 个 DEV 选模回合和 20 个独立评价回合。首个 DEV 回合的轨迹历史与诊断模式下的合成预热从 22261 s 开始，避免使用 `run` 的观测区间。独立最终评价使用 `evaluate`。两种回放默认保留任务分配、通信与计算时延、CPU 分配和命中率，均可用 `--diagnostics` 完整记录。
 
 对应预检显示 `ready=true` 后，使用以下命令。
 
@@ -54,6 +56,13 @@ python -B -u -X utf8 simulation_runner.py evaluate
 | `tools/` | 训练与开发集绘图 |
 
 ## 统一命令入口
+
+| 类别 | 入口 |
+| --- | --- |
+| 正式实验 | `train` 负责 TRAIN 与 DEV 选模，`run` 负责开发回放，`evaluate` 负责独立评价 |
+| 预检与诊断 | `validate` 只读检查，`ga-snapshot` 用于静态初始缓存基准，`joint-trial` 用于完整诊断且无 PPO 更新 |
+| 离线制备 | `prepare-run-inputs`、`prepare-task-arrivals`、`verify-a1`、`prepare-informer-data`、`train-informer`、`generate-network`、`generate-a1-demand`、`generate-a1-10h` |
+| 离线结果分析 | `plot-training-results` |
 
 从项目根目录查看参数。
 

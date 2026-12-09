@@ -24,10 +24,11 @@ def training_source_paths(root):
     """复用训练快照与检查点的源码范围。"""
     files = (
         'simulation_runner.py', 'core/system_configuration.py',
+        'simulation/joint_slot.py',
         'simulation/simulation_environment.py', 'training/cache_lstm_mappo.py',
         'training/cache_mappo_training.py', 'training/mappo_checkpoint.py',
         'training/mappo_monitoring.py', 'training/training_rollout_workers.py', 'training/batch_results.py',
-        'optimization/offloading_ga.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
+        'optimization/offloading_ga.py', 'optimization/offloading_inputs.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
         'network/communication_model.py', 'simulation/task_generation.py',
         'uav/uav_mobility_controller.py', 'uav/uav_target_optimizer.py',
         'uav/uav_candidate_screening.py', 'uav/uav_predictive_greedy.py',

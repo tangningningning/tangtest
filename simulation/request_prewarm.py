@@ -27,9 +27,9 @@ def history_start(source_start_s, split_start_s, episode_start_s, window_slots):
     return max(split_start_s, episode_start_s-window_slots)
 
 
-def generate_request_history(reader, rsus, *, identity, split_start_s, episode_start_s, window_slots):
-    from simulation.simulation_environment import calculate_vehicle_reachability
-
+def generate_request_history(reader, rsus, *, identity, split_start_s, episode_start_s,
+                             window_slots, calculate_reachability):
+    """用调用方提供的正式几何规则为历史任务计算 RSU 归属。"""
     first = history_start(reader.start_time_s, split_start_s, episode_start_s, window_slots)
     if reader.step_length_s != 1 or episode_start_s > reader.end_time_s:
         raise ValueError('合成前置需求要求冻结的逐秒轨迹')
@@ -47,7 +47,7 @@ def generate_request_history(reader, rsus, *, identity, split_start_s, episode_s
         active = tuple(sorted(vehicles))
         tasks = tuple(replace(task, task_id=f'{slot}:{HISTORY_SOURCE}:{seed:x}:{task.task_id}')
                       for task in generator.generate_slot_tasks(active, slot))
-        reachability = {key: calculate_vehicle_reachability(vehicles[key], rsus) for key in active}
+        reachability = {key: calculate_reachability(vehicles[key], rsus) for key in active}
         state = SimpleNamespace(slot=slot, source_time_s=time_s, active_vehicle_ids=active,
                                 tasks=tasks, vehicles=vehicles, rsus=rsus, reachability_by_vehicle=reachability)
         events = request_events(state, strategy=NEAREST_COVERED_RSU)

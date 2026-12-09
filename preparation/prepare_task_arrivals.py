@@ -12,9 +12,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from core.parameter_initialization import build_baseline_environment_kwargs
-from core.project_configuration import DEFAULT_PROJECT_CONFIG
+from core.project_configuration import DEFAULT_PROJECT_CONFIG, file_hash, load_configuration, resolved_path
 from simulation.simulation_environment import A1TrajectoryReplay, ObservationWindowReplay
-from core.system_configuration import file_hash, load_configuration, resolved_path
 from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES, ZIPF_EXPONENT, Task, TaskGenerator, task_parameters
 
 

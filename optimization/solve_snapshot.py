@@ -1,25 +1,20 @@
-"""当前时隙的不可变求解输入和内容指纹。"""
+"""构造包含合法域、链路和资源就绪状态的当槽求解快照。"""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import InitVar, dataclass, field, fields, is_dataclass, replace
-import hashlib
-import json
+from dataclasses import dataclass, fields, is_dataclass, replace
 import math
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
-from network.communication_model import CommunicationModel, CommunicationParameters, LinkGainResult
-from optimization.cloud_kkt import CloudAllocation, allocate_cloud
+from network.communication_model import CommunicationModel, CommunicationParameters
+from optimization.cloud_kkt import allocate_cloud
 from optimization.cpu_kkt import CPUParameterValidationError, ReferenceTimePolicy, check_cpu_parameters, reference_context
+from optimization.offloading_inputs import (
+    FORMAL_MODES, GAParameters, GARandomness, OffloadingInputError, SolveSnapshot,
+    _canonical_hash, _json_value, build_legal_node_sets, content_hash, derive_ga_seed,
+)
 from simulation.simulation_environment import EnvironmentSlot, calculate_vehicle_reachability
 from simulation.task_generation import TASK_TYPES
-
-if TYPE_CHECKING:
-    from optimization.offloading_ga import LegalNodeSets
-
-
-FORMAL_MODES = ('static_initial', 'dynamic_joint', 'lookahead')
 
 
 def _freeze(value):
@@ -33,112 +28,6 @@ def _freeze(value):
     if is_dataclass(value):
         return replace(value, **{field.name: _freeze(getattr(value, field.name)) for field in fields(value)})
     return value
-
-
-def _json_value(value):
-    value_type = type(value)
-    if value_type is float:
-        return 0.0 if value == 0 else value
-    if value_type in (str, int, bool, type(None)):
-        return value
-    if isinstance(value, tuple):
-        return [_json_value(item) for item in value]
-    if is_dataclass(value):
-        optional = ('urban', 'max_spectral_efficiency_bps_hz') if isinstance(value, CommunicationParameters) else (
-            ('is_los', 'path_loss_db') if isinstance(value, LinkGainResult) else ())
-        return {field.name: _json_value(getattr(value, field.name)) for field in fields(value)
-                if field.name not in optional or getattr(value, field.name) is not None}
-    if isinstance(value, Mapping):
-        result = {}
-        for key, item in value.items():
-            name = json.dumps(key, ensure_ascii=False, separators=(',', ':')) if isinstance(key, tuple) else str(key)
-            if name in result:
-                raise ValueError(f'Ambiguous snapshot key: {name}')
-            result[name] = _json_value(item)
-        return result
-    return value
-
-
-def content_hash(value):
-    """以排序后的紧凑 JSON 和 UTF-8 字节计算 SHA-256。"""
-    return _canonical_hash(_json_value(value))
-
-
-def _canonical_hash(canonical):
-    payload = json.dumps(canonical, ensure_ascii=False, sort_keys=True,
-                         separators=(',', ':'), allow_nan=False)
-    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
-
-
-@dataclass(frozen=True, slots=True)
-class SolveSnapshot:
-    schema_version: int
-    environment: EnvironmentSlot
-    mode: str
-    ga_identity: Mapping
-    previous_labels_by_vehicle: Mapping
-    ga_parameters: object
-    ga_randomness: object
-    provenance: Mapping
-    position_validation: Mapping
-    cache_before: Mapping
-    cache_event_triggered: bool
-    cache_update_cost: float | None
-    uav_motion: Mapping
-    communication_parameters: CommunicationParameters
-    candidate_links: Mapping
-    edge_cpu_cycle_per_s: Mapping
-    cloud_cpu_cycle_per_s: float | None
-    cloud_resources: Mapping
-    cloud_allocation: CloudAllocation | None
-    legal: LegalNodeSets
-    reference_service_s: Mapping
-    reference_provider_id: str | None
-    reference_source: Mapping
-    reference_policy: ReferenceTimePolicy
-    reference_times_s: Mapping
-    fingerprints: Mapping
-    readiness_issues: tuple[str, ...]
-    snapshot_content_hash: str = field(init=False)
-    _canonical_parts: InitVar[Mapping | None] = None
-
-    def __post_init__(self, _canonical_parts):
-        payload = self._payload()
-        if _canonical_parts is None:
-            digest = content_hash(payload)
-        else:
-            digest = _canonical_hash({key: _canonical_parts[key] if key in _canonical_parts else _json_value(value)
-                                      for key, value in payload.items()})
-        object.__setattr__(self, 'snapshot_content_hash', digest)
-
-    @property
-    def ready_for_solve(self):
-        return self.mode in FORMAL_MODES and not self.readiness_issues
-
-    def _payload(self):
-        return {field.name: getattr(self, field.name) for field in fields(self)
-                if field.name != 'snapshot_content_hash'}
-
-    def to_record(self):
-        """导出与内容指纹对应的输入及派生的就绪状态。"""
-        return {**_json_value(self._payload()), 'snapshot_content_hash': self.snapshot_content_hash,
-                'ready_for_solve': self.ready_for_solve, 'diagnostic_snapshot': not self.ready_for_solve}
-
-    def validate_assignment(self, assignments, task_ids=None):
-        """核验完整方案，或核验显式限定的局部任务域。"""
-        from optimization.offloading_ga import OffloadingInputError
-
-        ids = self.legal.task_ids if task_ids is None else tuple(task_ids)
-        expected = set(ids)
-        if (len(expected) != len(ids) or not expected <= self.legal.nodes_by_task.keys()
-                or not isinstance(assignments, Mapping) or set(assignments) != expected):
-            raise OffloadingInputError('Assignment must cover exactly its current snapshot task domain')
-        for task_id in ids:
-            if task_id in self.legal.unresolved_tasks:
-                raise OffloadingInputError(f'Unresolved legal domain for task {task_id}')
-            if assignments[task_id] not in self.legal.nodes_by_task[task_id]:
-                raise OffloadingInputError(f'Illegal execution node for {task_id}: {assignments[task_id]}')
-        return ids
 
 
 def _candidate_links(slot, model, legal, link_cache=None, gain_cache=None, precomputed=None):
@@ -184,8 +73,6 @@ def _candidate_links(slot, model, legal, link_cache=None, gain_cache=None, preco
 
 
 def _verify_reachability(slot, communication, geometry_cache):
-    from optimization.offloading_ga import OffloadingInputError
-
     nodes = (*slot.rsus, *slot.uavs)
     urban = communication.parameters.urban
     active = set(slot.active_vehicle_ids)
@@ -236,9 +123,6 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
                          lookahead_fingerprint_cache=None, lookahead_geometry=None,
                          lookahead_scenario_tasks=None):
     """一次构造合法域、通信输入、KKT 容量和可核对的同槽来源。"""
-    from optimization.offloading_ga import (GAParameters, GARandomness, OffloadingInputError,
-                               build_legal_node_sets, derive_ga_seed)
-
     if mode not in (*FORMAL_MODES, 'evaluation'):
         raise OffloadingInputError(f'Unknown solve snapshot mode: {mode}')
     if mode != 'lookahead' and any(value is not None for value in (

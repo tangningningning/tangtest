@@ -12,7 +12,7 @@ import numpy as np
 
 from training.cache_lstm_mappo import hit_rates, node_demand_loads, service_report_totals, service_upload_costs, slot_local_reports
 from network.communication_model import CommunicationModel
-from optimization.offloading_ga import build_legal_node_sets
+from optimization.offloading_inputs import build_legal_node_sets
 from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
 from simulation.simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
@@ -60,7 +60,8 @@ def load_inputs(project_root, config_path):
         raise ConfigurationError('Preparation requires non-overlapping split IDs and windows')
     protocol_files = {*paths.values(), *(root/name for name in (
         '模型2.pdf', 'simulation/task_generation.py', 'preparation/prepare_run_inputs.py', 'network/network_topology.py',
-        'simulation/simulation_environment.py', 'network/communication_model.py', 'optimization/cpu_kkt.py', 'optimization/offloading_ga.py',
+        'simulation/simulation_environment.py', 'network/communication_model.py', 'optimization/cpu_kkt.py',
+        'optimization/offloading_ga.py', 'optimization/offloading_inputs.py',
         'optimization/solve_snapshot.py', 'optimization/cloud_kkt.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py',
         'core/project_configuration.py'))}
     return dict(root=root, docs=docs, kwargs=kwargs, manifest=manifest, splits=splits,
