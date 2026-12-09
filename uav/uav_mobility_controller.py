@@ -261,14 +261,14 @@ class UAVMobilityController:
 
 
 def run_joint_slot(environment,cache_runner,controller,predictor,target_optimizer,
-                   communication_model,reference_time_s,ga_parameters,previous_labels,observer=None,
-                   *,reference_policy=None,ga_randomness=None,ga_identity_context=None,
-                   reference_provider=None,snapshot_provenance=None):
+                   communication_model,ga_parameters,previous_labels,observer=None,
+                   *,reference_provider,reference_policy=None,ga_randomness=None,
+                   ga_identity_context=None,snapshot_provenance=None):
     """执行一个因果联合时隙，不启动循环或训练，不填造物理参数。
     
     仅在当前实际GA及finish_slot完成后提交新位置；该顺序优先于非正式流程图箭头。
     """
-    from core.parameter_initialization import TaskReferenceProvider
+    from core.parameter_initialization import InitializationParameterError, TaskReferenceProvider
     from optimization.offloading_ga import (solve_task_offloading_ga, normalized_fitness_for_system,
                               GARandomness, ga_snapshot_identity,
                               validate_ga_identity_context, validate_current_tasks,
@@ -278,16 +278,15 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     from training.cache_lstm_mappo import node_demand_loads
     from uav.uav_target_optimizer import EvaluationUnavailable
     # 正式效用必须有参考值；在推进环境或产生任务之前拒绝缺失值。
-    if reference_provider is None:
-        reference_provider = TaskReferenceProvider({'mode': 'uniform', 'uniform_s': reference_time_s})
-    elif reference_time_s is not None:
-        raise MotionUnavailable('Conflicting task reference sources')
-    elif controller.parameters.max_speed_by_node:
-        reference_provider.require_lookahead()
+    if not isinstance(reference_provider, TaskReferenceProvider):
+        raise MotionUnavailable('Joint execution requires an explicit by_service reference provider')
+    try:
+        reference_provider.require_by_service()
+    except InitializationParameterError as error:
+        raise MotionUnavailable(str(error)) from error
+    if controller.parameters.max_speed_by_node:
         if target_optimizer.forward_parameters.reference_provider is not reference_provider:
             raise MotionUnavailable('Actual and forecast tasks must share a reference provider')
-    episode_id = (ga_identity_context or {}).get('episode_id')
-    reference_provider.require_episode(episode_id)
     reference_context((),None,reference_policy)
     if ga_randomness is not None:
         if not isinstance(ga_randomness, GARandomness) or ga_randomness.issues():

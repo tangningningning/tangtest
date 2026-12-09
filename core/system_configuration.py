@@ -122,10 +122,6 @@ def load_configuration(root, config_path=DEFAULT_PROJECT_CONFIG, *, include_cach
         raise ConfigurationError('Selected GA parameters differ from the approved scheme')
     baseline = dict(baseline, scenario_name=topology['scenario_name'])
     uav['informer']['scene_id'] = f"{baseline['scenario_name']}/{baseline['traffic_name']}"
-    for key in ('solver_mode', 'joint_trial_solver_mode'):
-        # 历史配置的旧标识映射到当时已实际使用的自适应求解器。
-        if uav['forward_evaluation'].get(key) == 'greedy_kkt_top3':
-            uav['forward_evaluation'][key] = ADAPTIVE_UAV_SOLVER
     documents = dict(system=system, baseline=baseline, topology=topology, uav=uav, experiment=experiment)
     if include_cache:
         documents['cache'] = project['cache_mappo']

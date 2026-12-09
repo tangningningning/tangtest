@@ -328,7 +328,8 @@ class UtilityWeights:
 
 
 def system_utility(slot, normalized_mean_delay, normalized_cache_cost, normalized_previous_movement_cost, weights,
-                   *, communication=None, potential_rates=None):
+                   *, communication=None, potential_rates=None, return_hit_rates=False):
+    """默认返回效用和实际命中率，明细模式同时返回期望命中率。"""
     components = (normalized_mean_delay, normalized_cache_cost, normalized_previous_movement_cost)
     if any(v is None or not math.isfinite(float(v)) or v < 0 for v in components):
         raise ValueError('Need finite actual delay and normalized costs; missing values are not zero')
@@ -337,4 +338,6 @@ def system_utility(slot, normalized_mean_delay, normalized_cache_cost, normalize
     expected, actual = hit_rates(slot,communication=communication,potential_rates=potential_rates)
     utility = (weights.alpha_hit * expected - weights.alpha_delay * normalized_mean_delay
                - weights.beta_cache * normalized_cache_cost - weights.beta_movement * normalized_previous_movement_cost)
+    if return_hit_rates:
+        return utility, expected, actual
     return utility, actual

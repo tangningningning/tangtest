@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from core.parameter_initialization import TaskReferenceProvider
 from network.communication_model import CommunicationModel, CommunicationParameters, LinkCalculationError
@@ -22,9 +22,10 @@ from simulation.simulation_environment import (
     CacheSnapshot, CloudState, EnvironmentConfigurationError, EnvironmentSlot, Model2Environment, RSUState, UAVState,
 )
 from simulation.task_generation import TASK_TYPES, Task
-from training.cache_lstm_mappo import UtilityWeights
+from training.cache_lstm_mappo import UtilityWeights, system_utility
+from training.cache_mappo_training import CacheEpisodeRunner
 from uav import uav_candidate_screening as screening
-from uav.uav_mobility_controller import MotionParameters, joint_trajectory, movement_cost
+from uav.uav_mobility_controller import MotionParameters, MotionUnavailable, joint_trajectory, movement_cost, run_joint_slot
 from uav.uav_predictive_greedy import GreedyForwardEvaluator, GreedyWork
 from uav.uav_screening_proxy import CertifiedUtilityBound, UtilityBound, _ProxyStep
 from uav.uav_target_optimizer import EvaluationUnavailable, ForwardEvaluationParameters, ForwardEvaluator, PredictedDemand
@@ -52,8 +53,10 @@ def evaluation_case(reference_s=2.):
     model = CommunicationModel(CommunicationParameters(beta_g=1., alpha_g=2., beta_L=1., alpha_L=2.,
         beta_N=.01, alpha_N=2., eta_1=9.61, eta_2=.16, edge_bandwidth_hz=2e7,
         vehicle_transmit_power_w=.2, noise_power_spectral_density_w_per_hz=5e-21))
-    params = ForwardEvaluationParameters(model, GAParameters(4, 2, .8, .02, 0., 1, 1, 1, 10, 42),
-        None, UtilityWeights(.5, .5, .005, .1), 1, 42, ga_randomness=GARandomness(),
+    params = ForwardEvaluationParameters(
+        communication_model=model, ga_parameters=GAParameters(4, 2, .8, .02, 0., 1, 1, 1, 10, 42),
+        utility_weights=UtilityWeights(.5, .5, .005, .1), scenario_count=1, random_seed=42,
+        ga_randomness=GARandomness(),
         reference_provider=TaskReferenceProvider({'mode': 'by_service',
             'by_service_s': dict.fromkeys(TASK_TYPES, reference_s)}),
         ga_identity_context={'dataset_id': 'fixture', 'topology_id': slot.topology_id, 'episode_id': 'fixture-1'},
@@ -70,6 +73,88 @@ def evaluation_case(reference_s=2.):
 
 
 class SolverRegression(unittest.TestCase):
+    def test_reference_provider_checked_before_joint_step_and_lookahead_tasks(self):
+        base, _ = evaluation_case()
+        environment = Mock()
+        args = (environment, None, None, None, None, None, None, None)
+        with self.assertRaises(TypeError):
+            run_joint_slot(*args)
+        uniform = TaskReferenceProvider({'mode': 'uniform', 'uniform_s': 2.})
+        for service_table in ({1: 2.}, dict.fromkeys(TASK_TYPES, 0.), dict.fromkeys(TASK_TYPES, float('inf'))):
+            invalid = TaskReferenceProvider({'mode': 'by_service', 'by_service_s': dict.fromkeys(TASK_TYPES, 2.)})
+            invalid._services = service_table
+            with self.assertRaisesRegex(MotionUnavailable, 'by_service_s'):
+                run_joint_slot(*args, reference_provider=invalid)
+        for provider in (None, uniform):
+            with self.assertRaisesRegex(MotionUnavailable, 'by_service'):
+                run_joint_slot(*args, reference_provider=provider)
+            for evaluator_type in (ForwardEvaluator, GreedyForwardEvaluator):
+                params = replace(base.parameters, reference_provider=provider)
+                evaluator = evaluator_type(base.slot, base.demand, base.motion, base.total_slots, params, {}, None)
+                with self.assertRaisesRegex(EvaluationUnavailable, 'by_service'):
+                    evaluator.prepare()
+                self.assertEqual(evaluator.tasks, {})
+        environment.step.assert_not_called()
+        evaluator = ForwardEvaluator(base.slot, base.demand, base.motion, base.total_slots, base.parameters, {}, None)
+        evaluator.prepare()
+        self.assertIs(evaluator.reference_provider, base.parameters.reference_provider)
+        self.assertTrue(evaluator.tasks)
+
+    def test_slot_trace_reuses_settled_hit_rates(self):
+        from simulation_runner import SlotTrace
+
+        slot, _, _, _ = fixture()
+        slot = replace(slot, tasks=(Task('actual-task', 'v1', 1, 100000, 1000000, 1),))
+        weights = UtilityWeights(.5, .5, .005, .1)
+        collector = object.__new__(CacheEpisodeRunner)
+        collector.pending = (slot, 0., None)
+        collector.record = SimpleNamespace(terminal=False, rewards=[])
+        collector.loads = {'RSU:R0': 0.}
+        collector.weights = weights
+        collector.ema = None
+        collector.trigger = SimpleNamespace(ema_delta=.8, supply_gap_threshold=None)
+        collector._settled_hit_rates = None
+        with self.assertRaisesRegex(ValueError, 'No settled hit rates for slot 1'):
+            collector.settled_hit_rates(1)
+
+        result = Mock(work=SolverWork(), best_fitness=.4, effective_random_seed=None)
+        result.evaluation.task_delays = {'actual-task': {'completion_delay_s': .8}}
+        log = Mock(training_monitoring=False)
+        components = SimpleNamespace(collector=collector, environment=Mock(),
+                                     predictor=SimpleNamespace(last_forecast=None, last_slot=None))
+        trace = SlotTrace(components, log, 'test-episode')
+        trace.payloads = {'environment': {'snapshot': slot},
+                          'cache': {'triggered': False, 'cost': 0., 'previous_loads': {}, 'previous_velocities': {}},
+                          'ga_completed': {'loads': {}}, 'committed': {'seconds_by_stage': {}}}
+        with patch('training.cache_lstm_mappo.hit_rates', return_value=(.7, .5)) as hit_rates:
+            default = system_utility(slot, .4, 0., 0., weights)
+            self.assertEqual(default, (.5 * .7 - .5 * .4, .5))
+            hit_rates.reset_mock()
+            utility = collector.finish_slot(.4, 0., {'RSU:R0': .3})
+            with patch('simulation_runner.extract_histories', return_value=((), {})), \
+                    patch('simulation_runner.normalized_fitness_for_system', side_effect=AssertionError):
+                row = trace.complete(slot, Mock(lookahead=None), result, utility)
+            hit_rates.assert_called_once()
+        self.assertEqual((row['expected_hit_rate'], row['actual_hit_rate']), (.7, .5))
+        self.assertEqual((row['system_utility'], collector.ema, collector.record.rewards), (default[0], .5, [utility]))
+        log.write.assert_called_once_with('slots', row)
+        with self.assertRaisesRegex(ValueError, 'No settled hit rates for slot 2'):
+            collector.settled_hit_rates(2)
+
+    def test_terminal_training_checkpoint_cannot_republish_formal_policy(self):
+        from simulation_runner import ConfigurationError, train_complete_batches
+
+        system = SimpleNamespace(settings={'jobs': [{}], 'training_schedule': SimpleNamespace(evaluation_interval_episodes=1)},
+                                 make_trainer=Mock())
+        log = Mock()
+        for stage in ('completed', 'early_stopped'):
+            with patch('simulation_runner.restore_training_checkpoint', return_value=SimpleNamespace(stage=stage)), \
+                    patch('simulation_runner.publish_selected_policy') as publish:
+                with self.assertRaisesRegex(ConfigurationError, 'terminal training checkpoint'):
+                    train_complete_batches(system, log, {'batch_size': 1}, resume_train_checkpoint=Path('unused.pt'))
+                publish.assert_not_called()
+        log.write.assert_not_called()
+
     def test_ga_population_unique_cloud_and_greedy(self):
         evaluator, positions = evaluation_case()
         future = evaluator.state((positions, positions), 1, evaluator.tasks[(0, 1)])

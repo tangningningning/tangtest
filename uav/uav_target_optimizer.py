@@ -138,14 +138,13 @@ def candidate_targets(slot,demand,motion,old_targets, *, origins=None, diversify
 class ForwardEvaluationParameters:
     communication_model: object
     ga_parameters: object
-    reference_time_s: float
     utility_weights: object
     scenario_count: int
     random_seed: int
+    reference_provider: TaskReferenceProvider
     reference_policy: object = None
     ga_randomness: object = None
     ga_identity_context: object = None
-    reference_provider: TaskReferenceProvider | None = None
     snapshot_provenance: object = None
 
 
@@ -165,11 +164,10 @@ class ForwardEvaluator:
         p=self.parameters;issues=[]
         if p is None:raise EvaluationUnavailable(('forward_evaluation_parameters',))
         try:
-            if p.reference_provider is not None and p.reference_time_s is not None:
-                raise ValueError('Conflicting task reference sources')
-            self.reference_provider = p.reference_provider or TaskReferenceProvider(
-                {'mode': 'uniform', 'uniform_s': p.reference_time_s})
-            self.reference_provider.require_lookahead()
+            if not isinstance(p.reference_provider, TaskReferenceProvider):
+                raise ValueError('Lookahead requires an explicit by_service reference provider')
+            p.reference_provider.require_by_service()
+            self.reference_provider = p.reference_provider
             policy = ReferenceTimePolicy() if p.reference_policy is None else p.reference_policy
             if not isinstance(policy, ReferenceTimePolicy):
                 issues.append('reference_policy')

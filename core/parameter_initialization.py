@@ -127,6 +127,12 @@ class TaskReferenceProvider:
         """返回已验证的逐服务参考表。"""
         return self._services
 
+    def require_by_service(self):
+        """正式联合执行和前瞻需要完整的逐服务正参考时延。"""
+        if self.mode != 'by_service':
+            raise InitializationParameterError('task_reference: explicit by_service provider required')
+        self._service_seconds(self.service_reference_times_s, 'by_service_s')
+
     def require_episode(self, episode_id):
         """逐任务来源按回合限定，防止同名任务串用。"""
         if self.mode == 'by_task' and episode_id not in self._episodes:

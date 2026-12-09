@@ -118,6 +118,7 @@ class CacheEpisodeRunner:
         if self.channel_observation and (communication is None or service_references is None):
             raise ValueError('Communication-aware observation requires the active channel and per-service references')
         self.pending = None
+        self._settled_hit_rates = None
         self.record = CacheEpisode(batch.fingerprint,
             {n: [] for n in self.networks.node_ids}, {n: [] for n in self.networks.node_ids})
 
@@ -131,6 +132,7 @@ class CacheEpisodeRunner:
             raise ValueError('Slots must be sequential and each preceding slot must be finished')
         if slot.slot != self.environment.current_slot:
             raise ValueError('Need the current actual environment snapshot')
+        self._settled_hit_rates = None
         potential = self.communication.potential_solo_rates(slot) if self.channel_observation else None
         inputs = slot_local_inputs(slot, self.loads, self.statistics,
                                    potential_rates=potential,references=self.service_references)
@@ -174,8 +176,9 @@ class CacheEpisodeRunner:
         if set(node_loads) != set(self.loads) or any(v is None or not math.isfinite(float(v)) or v < 0 for v in node_loads.values()):
             raise ValueError('Need actual finite nonnegative demand loads for every node')
         slot, cost, potential = self.pending
-        utility, actual_hit = system_utility(slot, normalized_mean_delay, cost,
-                                             normalized_previous_movement_cost, self.weights,potential_rates=potential)
+        utility, expected_hit, actual_hit = system_utility(
+            slot, normalized_mean_delay, cost, normalized_previous_movement_cost,
+            self.weights, potential_rates=potential, return_hit_rates=True)
         self.record.rewards.append(float(utility))
         self.ema = actual_hit if self.ema is None else self.trigger.ema_delta * self.ema + (1-self.trigger.ema_delta)*actual_hit
         if self.trigger.supply_gap_threshold is not None:
@@ -184,7 +187,13 @@ class CacheEpisodeRunner:
             self.gap_ema = gap if self.gap_ema is None else self.trigger.ema_delta*self.gap_ema + (1-self.trigger.ema_delta)*gap
         self.loads = dict(node_loads)
         self.pending = None
+        self._settled_hit_rates = (slot.slot, expected_hit, actual_hit)
         return utility
+
+    def settled_hit_rates(self, slot):
+        if self._settled_hit_rates is None or self._settled_hit_rates[0] != slot:
+            raise ValueError(f'No settled hit rates for slot {slot}')
+        return self._settled_hit_rates[1:]
 
     def end_episode(self):
         if self.pending is not None or self.record.terminal or not self.record.rewards:

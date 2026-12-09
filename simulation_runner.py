@@ -13,7 +13,6 @@ import json
 import math
 import os
 import random
-import shutil
 from time import perf_counter
 import uuid
 from importlib import import_module
@@ -21,12 +20,12 @@ from importlib import import_module
 import torch
 import numpy as np
 
-from core.system_configuration import (validate_configuration, ConfigurationError,
+from core.system_configuration import (validate_configuration, ConfigurationError, ValidationResult,
                                   load_policy, file_hash, episode_history_floor, episode_identity, episode_window,
                                   verify_configuration_fingerprints)
 from core.project_configuration import ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG
 from simulation.simulation_environment import Model2Environment, CacheManager, calculate_vehicle_reachability
-from training.cache_lstm_mappo import CacheNetworks, hit_rates, system_utility, CACHE_TRAINING_SEMANTICS
+from training.cache_lstm_mappo import CacheNetworks, system_utility, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import FrozenCollectionBatch, CachePPOTrainer
 from training.batch_results import (ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, batch_directory,
                                     committed_batches, publish_batch, selected_checkpoint)
@@ -203,18 +202,19 @@ class EpisodeComponents:
     predictor: object
     optimizer: object
     communication: object
-    reference_time_s: float
     ga_parameters: object
+    reference_provider: object
     reference_policy: object = None
     ga_randomness: object = None
     ga_identity_context: object = None
-    reference_provider: object = None
     snapshot_provenance: object = None
 
 
 class IntegratedSystem:
     """统一网络与工厂；每个新回合重新创建环境、历史和控制状态。"""
     def __init__(self, validation, *, joint_trial=False):
+        if not isinstance(validation, ValidationResult):
+            raise ConfigurationError('Integrated system requires a ready ValidationResult')
         self.settings = validation.require_ready()
         self.mode = 'joint-trial' if joint_trial else validation.mode
         if self.mode == 'ga':
@@ -286,9 +286,12 @@ class IntegratedSystem:
             identity_context = {'dataset_id': dataset_id,
                 'topology_id': p['topology_id'],
                 'episode_id': episode_identity(job)}
-            evaluation = ForwardEvaluationParameters(p['communication'], p['ga'], None,
-                p['weights'], forward['scenario_count'], forward['random_seed'], p['ga_reference_policy'],
-                p['ga_randomness'], identity_context, p['reference_provider'], provenance)
+            evaluation = ForwardEvaluationParameters(
+                communication_model=p['communication'], ga_parameters=p['ga'],
+                utility_weights=p['weights'], scenario_count=forward['scenario_count'],
+                random_seed=forward['random_seed'], reference_provider=p['reference_provider'],
+                reference_policy=p['ga_reference_policy'], ga_randomness=p['ga_randomness'],
+                ga_identity_context=identity_context, snapshot_provenance=provenance)
             optimizer_type = (AdaptiveGreedyUAVTargetOptimizer if self.uav_solver_mode == ADAPTIVE_UAV_SOLVER
                               else UAVTargetOptimizer)
             from network.urban_adaptation import motion_for_scene
@@ -297,9 +300,13 @@ class IntegratedSystem:
             if isinstance(optimizer, AdaptiveGreedyUAVTargetOptimizer) and self.mode == 'train':
                 optimizer.record_diagnostics = True
             controller = UAVMobilityController(motion, uav['control']['load_imbalance_threshold'], env.num_slots)
-            return EpisodeComponents(env, collector, controller, RecordedPredictor(p['predictor']),
-                                     optimizer, p['communication'], None, p['ga'], p['ga_reference_policy'],
-                                     p['ga_randomness'], identity_context, p['reference_provider'], provenance)
+            return EpisodeComponents(
+                environment=env, collector=collector, controller=controller,
+                predictor=RecordedPredictor(p['predictor']), optimizer=optimizer,
+                communication=p['communication'], ga_parameters=p['ga'],
+                reference_provider=p['reference_provider'], reference_policy=p['ga_reference_policy'],
+                ga_randomness=p['ga_randomness'], ga_identity_context=identity_context,
+                snapshot_provenance=provenance)
         except BaseException:
             env.close()
             raise
@@ -355,7 +362,7 @@ class SlotTrace:
                                                     'snapshot': payload['snapshot'].to_record()})
 
     def complete(self, slot, motion, result, utility):
-        normalized_fitness_for_system(result)
+        expected, actual = self.components.collector.settled_hit_rates(slot.slot)
         cache = self.payloads['cache']
         forecast = self.components.predictor.last_forecast
         current_forecast = forecast if forecast is not None and forecast.control_slot == slot.slot else None
@@ -363,10 +370,6 @@ class SlotTrace:
         if set(tasks) != {t.task_id for t in slot.tasks}:
             raise ValueError('Incomplete actual static task results')
         delay_s = math.fsum(d['completion_delay_s'] for d in tasks.values())/len(tasks)
-        normalized = math.fsum(d['normalized_completion_delay'] for d in tasks.values())/len(tasks)
-        if not math.isclose(normalized, result.best_fitness, rel_tol=1e-9, abs_tol=1e-9):
-            raise ValueError('Actual normalized delay and GA fitness disagree')
-        expected, actual = hit_rates(slot,communication=self.components.communication)
         before = self.payloads['environment']['snapshot']
         changed = [n for n in slot.cache_state if before.cache_state[n].service_instances != slot.cache_state[n].service_instances]
         row = {'topology_id': self.components.environment.topology_id, 'episode_id': self.episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
@@ -471,7 +474,7 @@ def run_complete_episode(components, log, episode_id):
             trace.phase = 'environment_read'
             slot, motion, result, utility = run_joint_slot(env, components.collector,
                 components.controller, components.predictor, components.optimizer,
-                components.communication, components.reference_time_s, components.ga_parameters,
+                components.communication, components.ga_parameters,
                 labels, observer=trace.observe, reference_policy=components.reference_policy,
                 ga_randomness=components.ga_randomness,ga_identity_context=components.ga_identity_context,
                 reference_provider=components.reference_provider, snapshot_provenance=components.snapshot_provenance)
@@ -791,6 +794,8 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
     """只求解一个已登记稀疏快照；后续槽的静态初始缓存基准须显式选择。"""
     from preparation.prepare_task_arrivals import FrozenTaskSource
 
+    if validation.mode != 'ga':
+        raise ConfigurationError('Standalone snapshot requires ga validation mode')
     p = validation.require_ready()
     verify_configuration_fingerprints(p)
     archive = p.get('task_arrival_archive')
@@ -814,9 +819,9 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
     normalized_delay = normalized_fitness_for_system(result)
     weights = p['weights']
     # 静态初始基准无缓存更新或实际运动。
-    utility, actual_hit = system_utility(snapshot.environment,normalized_delay,snapshot.cache_update_cost,0.,weights,
-                                        communication=p['communication'])
-    expected_hit, _ = hit_rates(snapshot.environment,communication=p['communication'])
+    utility, expected_hit, actual_hit = system_utility(
+        snapshot.environment, normalized_delay, snapshot.cache_update_cost, 0., weights,
+        communication=p['communication'], return_hit_rates=True)
     return {'status': result.status, 'dataset_id': manifest['dataset_id'], 'cache_basis': 'static_c0',
             'topology_id': slot.topology_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
             'solve_snapshot': snapshot.to_record(), 'result': result,
@@ -903,6 +908,8 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                                     training_split_ids=sorted(initial.get('training_split_ids', ())))
     else:
         progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer)
+        if progress.stage != 'between_batches':
+            raise ConfigurationError(f'Cannot resume a terminal training checkpoint ({progress.stage})')
     starting_episode = progress.completed_episodes
     end = len(jobs) if max_train_batches is None else min(len(jobs), starting_episode + size*max_train_batches)
     batch_total = end//size
