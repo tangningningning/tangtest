@@ -18,13 +18,16 @@ def unique_object(pairs):
     return result
 
 
-def read_project_config(project_root, config_path=DEFAULT_PROJECT_CONFIG):
+def read_project_config(project_root, config_path=DEFAULT_PROJECT_CONFIG, *, fingerprints=None):
     root = Path(project_root).resolve()
     path = (root / Path(config_path)).resolve()
-    document = json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_object)
+    raw = path.read_bytes()
+    document = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_object)
     if (not isinstance(document, dict) or set(document) != set(PROJECT_SECTIONS)
         or any(not isinstance(document[key], dict) for key in PROJECT_SECTIONS)):
         raise ValueError('Project configuration requires the six unified object sections')
+    if fingerprints is not None:
+        fingerprints[path] = hashlib.sha256(raw).hexdigest()
     return root, document, path
 
 
