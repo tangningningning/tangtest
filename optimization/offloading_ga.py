@@ -13,8 +13,8 @@ import random
 from network.communication_model import CommunicationModel
 from optimization.cpu_kkt import ReferenceTimePolicy, solve_snapshot_kkt
 from optimization.offloading_inputs import (
-    GAParameters, GARandomness, LegalNodeSets, OffloadingInputError, SolveSnapshot, build_legal_node_sets,
-    content_hash, derive_ga_seed, frozen, ga_snapshot_identity, validate_current_tasks, validate_ga_identity_context,
+    GAParameters, GARandomness, LegalNodeSets, OffloadingInputError, SolveSnapshot,
+    content_hash, derive_ga_seed, frozen, validate_current_tasks,
 )
 from optimization.solve_snapshot import build_solve_snapshot
 
@@ -368,10 +368,6 @@ def _fitness_state(assignments, delays, nodes, cloud_cost, cpu, cloud_raw, scale
         raise OffloadingInputError('Non-finite mean completion delay')
     return FitnessEvaluation(frozen(assignments), fitness, frozen(delays), frozen(nodes), cloud_cost,
                              frozen(cpu), raw_mean, cloud_raw, scale, frozen(links), snapshot_hash)
-
-
-def evaluate_fitness(evaluator, assignments):
-    return evaluator.evaluate(assignments)
 
 
 def evaluate_directed_mutation_delta(evaluator, state, task_id, target_node):

@@ -1,0 +1,166 @@
+"""Dispatch admitted runs and manage their workers, outputs and finalization."""
+
+from datetime import datetime, timezone
+import os
+import random
+import sys
+import uuid
+
+import numpy as np
+import torch
+
+from core.system_configuration import ConfigurationError, episode_window
+from experiments.artifacts import ExperimentLog, configuration_snapshot
+from experiments.episode import EpisodeOutcome, run_complete_episode
+from experiments.system import IntegratedSystem
+from experiments.training import train_complete_batches
+from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, committed_batches, selected_checkpoint
+from training.cache_mappo_training import FrozenCollectionBatch
+from training.mappo_checkpoint import training_identity
+from training.mappo_monitoring import failure_details, write_failure
+
+
+def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
+                   auto_plot=False, diagnostics=False, rollout_workers=1, command_line_arguments=None):
+    """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
+    system = IntegratedSystem(validation, joint_trial=joint_trial, diagnostics=diagnostics)
+    p = system.settings
+    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
+    snapshot = configuration_snapshot(system)
+    snapshot['run_id'] = run_id
+    snapshot['log_profile'] = system.log_profile
+    environment_digest = p['runtime_environment_sha256']
+    if command_line_arguments is not None:
+        snapshot['command_line_arguments'] = command_line_arguments
+    if resume_train_checkpoint is not None:
+        resume_train_checkpoint = selected_checkpoint(resume_train_checkpoint)
+    snapshot['resume_training_checkpoint'] = resume_train_checkpoint
+    if system.mode == 'train':
+        snapshot['training_result_layout'] = ATOMIC_BATCH_LAYOUT
+        snapshot['rollout_workers'] = rollout_workers
+        snapshot['auto_plot'] = auto_plot
+        snapshot['train_episodes_override'] = p['train_episodes_override']
+        if resume_train_checkpoint is None and p['policy_path'] is None:
+            seed = p['documents']['cache']['torch_random_seed']
+            random.seed(seed)
+            np.random.seed(seed % (2**32))
+            torch.manual_seed(seed)
+            snapshot['fresh_training_seed'] = seed
+    jobs = p['jobs'][:1] if joint_trial else p['jobs']
+    if joint_trial:
+        job = jobs[0]
+        begin, end = episode_window(job, p['splits'][job['split_id']])
+        if end-begin+1 != 60:
+            raise ConfigurationError('Joint trial requires the first complete frozen 60-slot training episode')
+        snapshot['joint_trial'] = {'selected_job': job, 'ppo_update': False}
+    log = ExperimentLog(p['output_directory']/run_id, snapshot)
+    outcomes = []
+    status = 'interrupted'
+    plotter = None
+    workers = None
+    execution_error = None
+    try:
+        if system.mode == 'train':
+            identity = training_identity(p, snapshot['source_files'], rollout_workers)
+            if identity['runtime']['environment_sha256'] != environment_digest:
+                raise ConfigurationError('Python environment changed while starting the run')
+            log.write('run', {'status': 'running', 'mode': 'train', 'output_directory': log.directory,
+                              'planned_training_episodes': len(jobs), 'rollout_workers': rollout_workers,
+                              'fresh_training_seed': snapshot.get('fresh_training_seed'),
+                              'resume_training_checkpoint': resume_train_checkpoint,
+                              'process_id': os.getpid()})
+            if rollout_workers > 1:
+                from training.training_rollout_workers import EpisodeWorkers
+                workers = EpisodeWorkers(
+                    p, rollout_workers, torch.get_num_threads(), identity['runtime']['environment_sha256'],
+                    system_factory=IntegratedSystem, log_factory=ExperimentLog,
+                    run_episode=run_complete_episode, outcome_factory=EpisodeOutcome,
+                    diagnostics=system.log_profile == 'diagnostic')
+            if auto_plot:
+                try:
+                    from tools.plot_training_results import TrainingPlotUpdates
+                    plotter = TrainingPlotUpdates(log.directory)
+                except Exception as error:
+                    _plot_warning(log, f'Could not initialize training plotting: {error}')
+            summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
+                                             resume_train_checkpoint=resume_train_checkpoint,
+                                             on_committed_boundary=plotter.request if plotter else None,
+                                             workers=workers)
+            summary.update(mode=system.mode, output_directory=str(log.directory))
+        else:
+            batch = FrozenCollectionBatch(system.networks)
+            for index, job in enumerate(jobs):
+                torch.manual_seed(job['torch_seed'])
+                episode_id = 'joint-trial-episode-1' if joint_trial else f'episode-{index+1}'
+                try:
+                    components = system.new_episode(batch, job)
+                except (Exception, KeyboardInterrupt) as error:
+                    diagnostic = {'episode_id': episode_id, 'status': 'interrupted',
+                                  'phase': 'initialization', 'reason': str(error), 'ppo_eligible': False}
+                    log.write('diagnostics', diagnostic)
+                    log.write('episodes', diagnostic)
+                    return {'status': 'interrupted', 'output_directory': str(log.directory), 'reason': str(error)}
+                outcome = run_complete_episode(components, log, episode_id)
+                outcomes.append(outcome)
+                if outcome.status != 'completed':
+                    return {'status': 'interrupted', 'output_directory': str(log.directory)}
+            summary = {'status': 'completed', 'mode': system.mode, 'episode_count': len(outcomes),
+                       'output_directory': str(log.directory)}
+            if joint_trial:
+                summary.update(ppo_updates=0, training_batches=0, episode=outcomes[0].summary)
+        log.write('run', summary)
+        status = summary['status']
+        return summary
+    except (Exception, KeyboardInterrupt) as error:
+        execution_error = error
+        write_failure(log, error, failure_details(log, error, 'schedule', worker_exit_status='not_applicable'))
+        checkpoint = resume_train_checkpoint
+        try:
+            batches = committed_batches(log.directory)
+            if batches:
+                checkpoint = batches[-1][0]/CHECKPOINT_NAME
+        except Exception as checkpoint_error:
+            error.add_note(f'Could not inspect committed batches: {checkpoint_error!r}')
+        failure = {'status': 'interrupted', 'mode': system.mode, 'output_directory': str(log.directory),
+                   'reason': str(error), 'training_checkpoint': checkpoint}
+        try:
+            log.write('run', failure)
+        except BaseException as log_error:
+            error.add_note(f'Could not record interrupted run: {log_error!r}')
+        if isinstance(error, KeyboardInterrupt) and system.mode == 'train':
+            raise
+        return failure
+    finally:
+        try:
+            if workers is not None:
+                workers.close()
+        except BaseException as error:
+            if execution_error is None:
+                execution_error = error
+                raise
+            execution_error.add_note(f'Could not close rollout workers: {error!r}')
+        finally:
+            try:
+                if plotter is not None:
+                    try:
+                        for message in plotter.finish():
+                            _plot_warning(log, message)
+                    except Exception as error:
+                        _plot_warning(log, f'Could not finish training plotting: {error}')
+                log.close()
+                log.write_manifest(status)
+            except BaseException as error:
+                if execution_error is None:
+                    raise
+                execution_error.add_note(f'Could not finalize run output: {error!r}')
+
+
+def _plot_warning(log, message):
+    try:
+        print(message, file=sys.stderr)
+    except OSError:
+        pass
+    try:
+        log.write('plot_warnings', {'message': message})
+    except OSError:
+        pass

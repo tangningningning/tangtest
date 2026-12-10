@@ -10,9 +10,9 @@ from simulation.task_generation import TaskGenerator,TASK_TYPES,ZIPF_PROBABILITI
 from simulation.simulation_environment import VehicleState,calculate_vehicle_reachability
 from core.parameter_initialization import TaskReferenceProvider
 from optimization.offloading_ga import (solve_task_offloading_ga, normalized_fitness_for_system,
-                          GARandomness, SolverWork, ga_snapshot_identity,
-                          validate_ga_identity_context,
+                          SolverWork,
                           EvaluationUnavailable as OffloadingEvaluationUnavailable)
+from optimization.offloading_inputs import GARandomness, ga_snapshot_identity, validate_ga_identity_context
 from optimization.cpu_kkt import ReferenceTimePolicy
 from optimization.solve_snapshot import build_solve_snapshot
 from training.cache_lstm_mappo import hit_rates,UtilityWeights

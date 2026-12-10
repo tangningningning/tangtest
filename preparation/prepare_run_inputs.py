@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 
@@ -17,7 +18,9 @@ from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
 from simulation.simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
 from core.system_configuration import (
-    ConfigurationError, cache_statistics_windows, calibration_candidate_paths, calibration_communication_sha256,
+    CALIBRATION_CACHE_TRIGGER_POLICIES, CALIBRATION_CANDIDATE_SCHEMA, CALIBRATION_PUBLICATION_CONFIG,
+    CALIBRATION_PUBLICATION_SCHEMA, ConfigurationError, approved_calibration_trigger, cache_statistics_windows,
+    calibration_candidate_paths, calibration_communication_sha256, read_approved_calibration_candidate,
     feature_statistics_provenance, file_hash, load_configuration, quality_statistics_basis,
     read_calibration_threshold_source, resolved_path, validate_calibration_candidate,
 )
@@ -518,7 +521,10 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
 
 def prepare_reference_candidate(inputs, config_path, task_seed):
     """为待审批候选登记本次实际的任务、配置、拓扑和计算源码。"""
-    root, project, project_path = read_project_config(inputs['root'], config_path)
+    configuration_hashes = {}
+    root, project, project_path = read_project_config(inputs['root'], config_path, fingerprints=configuration_hashes)
+    if inputs['fingerprints'][project_path] != configuration_hashes[project_path]:
+        raise ConfigurationError(f'Calibration input changed before calculation: {project_path}')
     settings = project['runtime']['reference_calibration']
     def git(*args):
         return subprocess.run(('git', '-C', str(root), *args), capture_output=True, check=True,
@@ -526,7 +532,7 @@ def prepare_reference_candidate(inputs, config_path, task_seed):
 
     git_state = dict(commit=git('rev-parse', '--verify', 'HEAD'),
                      working_tree_clean=not git('status', '--porcelain=v1'))
-    candidate_paths = calibration_candidate_paths(root, project_path, project, 2)
+    candidate_paths = calibration_candidate_paths(root, project_path, project, CALIBRATION_CANDIDATE_SCHEMA)
     fingerprints = {}
     for name, path in candidate_paths.items():
         digest = file_hash(path)
@@ -538,14 +544,16 @@ def prepare_reference_candidate(inputs, config_path, task_seed):
     task = resolved_path(root, settings['frozen_task_manifest_path'])
     records = resolved_path(root, settings['frozen_task_records_path'])
     identity = dict(
-        configuration_sha256=inputs['fingerprints'][project_path],
+        configuration_sha256=configuration_hashes[project_path],
         calibration_basis_sha256=calibration_basis_sha256(project),
         communication_sha256=calibration_communication_sha256(project),
         frozen_task_manifest_sha256=inputs['fingerprints'][task],
     )
     dataset_id = inputs['manifest']['dataset_id']
-    prefix = hashlib.sha256(json.dumps(fingerprints, sort_keys=True).encode('utf-8')).hexdigest()[:16]
-    result.update(schema_version=2, calibration_id=f'{dataset_id}_reference_candidate_{prefix}',
+    calculation_identity = {'basis': identity['calibration_basis_sha256'],
+                            'communication': identity['communication_sha256'], 'files': fingerprints}
+    prefix = hashlib.sha256(json.dumps(calculation_identity, sort_keys=True).encode('utf-8')).hexdigest()[:16]
+    result.update(schema_version=CALIBRATION_CANDIDATE_SCHEMA, calibration_id=f'{dataset_id}_reference_candidate_{prefix}',
                   dataset_id=dataset_id, aggregation=settings['aggregation'], git=git_state,
                   frozen_task_records_sha256=inputs['fingerprints'][records], current_inputs=identity,
                   input_fingerprints=fingerprints)
@@ -562,9 +570,13 @@ def calibration_quantile(values, probability):
                 minimum=float(samples.min()), maximum=float(samples.max()))
 
 
-def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
-    """用原冻结任务发布新通信模型的参考值，保留已批准的事件阈值。"""
-    root, project, path = read_project_config(inputs['root'], config_path)
+def publish_reference_calibration(inputs, config_path, *, publish_urban=False, approved_candidate_sha256=None,
+                                  cache_trigger_policy=None):
+    """发布获批城市候选，保留历史非城市参考值的制备流程。"""
+    config_hashes = {}
+    root, project, path = read_project_config(inputs['root'], config_path, fingerprints=config_hashes)
+    if inputs['fingerprints'].get(path) != config_hashes[path]:
+        raise ConfigurationError('Publication configuration changed after loading inputs')
     settings = project['runtime']['reference_calibration']
     method = settings['aggregation']
     if method != 'system_vehicle_weighted_s':
@@ -573,8 +585,13 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
     control = project['uav_control']['control']
     reference = project['uav_control']['forward_evaluation']['task_reference']
     urban = project['runtime']['communication'].get('urban_scenario_path') is not None
-    if urban != publish_urban or (urban and path == root/DEFAULT_PROJECT_CONFIG):
-        raise ConfigurationError('Urban calibration publication requires explicit --publish-urban and a separate config')
+    if urban != publish_urban or (urban and path != root/DEFAULT_PROJECT_CONFIG):
+        raise ConfigurationError('Urban calibration publication requires --publish-urban and the formal configuration')
+    if urban:
+        if cache_trigger_policy not in CALIBRATION_CACHE_TRIGGER_POLICIES or approved_candidate_sha256 is None:
+            raise ConfigurationError('Urban publication requires an approved candidate SHA256 and cache trigger policy')
+    elif approved_candidate_sha256 is not None or cache_trigger_policy is not None:
+        raise ConfigurationError('Candidate approval fields require urban publication')
     if reference['mode'] != 'by_service':
         raise ConfigurationError('Formal calibration requires by_service reference mode')
 
@@ -587,18 +604,29 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
     task_bytes = task_path.read_bytes()
     task_manifest = json.loads(task_bytes)
     if urban:
-        result = calibration_candidates(inputs,settings['task_seed'],ema_delta=trigger['ema_delta'])
+        candidate_path = resolved_path(root, settings['candidate_manifest_path'])
+        result, verified = read_approved_calibration_candidate(
+            root, path, project, inputs['kwargs']['topology'].topology_id, candidate_path, approved_candidate_sha256)
+        for source_path, digest in verified.items():
+            if inputs['fingerprints'].get(source_path, digest) != digest:
+                raise ConfigurationError(f'Calibration input changed before publication: {source_path}')
+            inputs['fingerprints'][source_path] = digest
+        split_path = resolved_path(root, project['runtime']['data']['split_manifest_path'])
+        if task_manifest['split_manifest_sha256'] != verified[split_path]:
+            raise ConfigurationError('Frozen calibration task manifest refers to another split')
         thresholds = result['event_thresholds']
         history_digest = inputs['fingerprints'][task_path]
+        trigger.update(approved_calibration_trigger(result, cache_trigger_policy))
+        control['load_imbalance_threshold'] = thresholds['load_imbalance_threshold']['value']
+        approval = dict(candidate_id=result['calibration_id'], candidate_sha256=approved_candidate_sha256,
+                        candidate_path=(candidate_path.relative_to(root) if candidate_path.is_relative_to(root)
+                                        else candidate_path).as_posix(),
+                        cache_trigger_policy=cache_trigger_policy)
         bound_task = dict(task_manifest,configuration_basis_sha256=basis_sha256,source_task_manifest_sha256=history_digest)
         published_task_name = 'calibration_task_manifest.json'
         artifacts = {published_task_name:encoded(bound_task)}
         task_manifest_digest = hashlib.sha256(artifacts[published_task_name]).hexdigest()
-        trigger['hit_threshold'] = thresholds['hit_threshold']['value']
-        trigger['supply_gap_threshold'] = thresholds['supply_gap_threshold']['value']
-        trigger['rising_edge_only'] = thresholds['diagnostic_exceedance']['repeated_count'] > 0
-        control['load_imbalance_threshold'] = thresholds['load_imbalance_threshold']['value']
-        threshold_provenance = dict(status='recomputed_on_reused_frozen_task_batch',source_task_manifest_sha256=history_digest)
+        threshold_provenance = dict(status='approved_candidate', source_task_manifest_sha256=history_digest)
     else:
         published_task_name = task_path.name
         threshold_path, historical_calibration, source = read_calibration_threshold_source(root, settings)
@@ -623,23 +651,31 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
     if b'\r\n' in path.read_bytes():
         config_bytes = config_bytes.replace(b'\n', b'\r\n')
     configuration_sha256 = hashlib.sha256(config_bytes).hexdigest()
-    fingerprints = dict(sorted((p.relative_to(root).as_posix(), digest)
-                               for p, digest in inputs['fingerprints'].items()))
-    fingerprints[path.relative_to(root).as_posix()] = configuration_sha256
-    fingerprints[task_records.relative_to(root).as_posix()] = task_manifest['canonical_task_batch_sha256']
     reference_bytes = encoded(dict(status='frozen', mode='by_service', unit='second',
         aggregation=method, by_service_s=reference['by_service_s'],
         task_manifest_sha256=task_manifest_digest,
         configuration_basis_sha256=basis_sha256))
     artifacts['service_reference_delays.json'] = reference_bytes
+    file_hashes = {published_task_name: task_manifest_digest,
+                   'service_reference_delays.json': hashlib.sha256(reference_bytes).hexdigest()}
+    if urban:
+        fingerprints = result['input_fingerprints']
+        artifacts[CALIBRATION_PUBLICATION_CONFIG] = config_bytes
+        file_hashes[CALIBRATION_PUBLICATION_CONFIG] = configuration_sha256
+        publication = dict(publication_schema_version=CALIBRATION_PUBLICATION_SCHEMA, approval=approval)
+    else:
+        fingerprints = dict(sorted((p.relative_to(root).as_posix(), digest)
+                                   for p, digest in inputs['fingerprints'].items()))
+        fingerprints[path.relative_to(root).as_posix()] = configuration_sha256
+        fingerprints[task_records.relative_to(root).as_posix()] = task_manifest['canonical_task_batch_sha256']
+        publication = {}
     artifacts['calibration_manifest.json'] = encoded(dict(
         status='frozen', protocol=result['protocol'], topology_id=result['topology_id'],
         aggregation=method, configuration_basis_sha256=basis_sha256, configuration_sha256=configuration_sha256,
-        input_fingerprints=fingerprints, file_sha256={published_task_name: task_manifest_digest,
-            'service_reference_delays.json': hashlib.sha256(reference_bytes).hexdigest()},
+        input_fingerprints=fingerprints, file_sha256=file_hashes,
         aggregation_results=result['candidates'], event_thresholds=thresholds,
-        event_threshold_provenance=threshold_provenance))
-    directory = resolved_path(root, settings['output_directory'])
+        event_threshold_provenance=threshold_provenance, **publication))
+    directory = resolved_path(root, settings['output_directory']).resolve()
     if not directory.is_relative_to(root/'results'):
         raise ConfigurationError('Calibration artifacts must be published under project results')
     outputs = {directory/name: body for name, body in artifacts.items()}
@@ -649,17 +685,35 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False):
     verify_sources(inputs)
     directory.mkdir(parents=True, exist_ok=True)
     for output, body in outputs.items():
-        if not output.exists():
-            with output.open('xb') as stream:
+        if output.exists() and output.read_bytes() == body:
+            continue
+        with NamedTemporaryFile(dir=directory, suffix='.pending', delete=False) as stream:
+            staged = Path(stream.name)
+            try:
                 stream.write(body)
-    if path.read_bytes() != config_bytes:
+                stream.close()
+                os.link(staged, output)
+            except FileExistsError:
+                if output.read_bytes() != body:
+                    raise ConfigurationError(f'Calibration artifact already exists with different contents: {output}')
+            finally:
+                stream.close()
+                staged.unlink(missing_ok=True)
+    current_config = path.read_bytes()
+    if current_config != config_bytes:
+        if hashlib.sha256(current_config).hexdigest() != config_hashes[path]:
+            raise ConfigurationError('Publication configuration changed before registration')
         pending = path.with_suffix('.json.pending')
         with pending.open('xb') as stream:
-            stream.write(config_bytes)
-        try:
-            pending.replace(path)
-        finally:
-            pending.unlink(missing_ok=True)
+            try:
+                stream.write(config_bytes)
+                stream.close()
+                if path.read_bytes() != current_config:
+                    raise ConfigurationError('Publication configuration changed before registration')
+                pending.replace(path)
+            finally:
+                stream.close()
+                pending.unlink(missing_ok=True)
     return dict(status='frozen', output_directory=str(directory), configuration_sha256=configuration_sha256,
                 by_service_s=reference['by_service_s'], event_thresholds=thresholds)
 
@@ -753,7 +807,10 @@ def main(argv=None):
     parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
     parser.add_argument('--task-seed', type=int)
     parser.add_argument('--output', help='New UTF-8 cache statistics or reference candidate artifact path')
-    parser.add_argument('--publish-urban',action='store_true',help='Publish once to an approved separate urban configuration')
+    parser.add_argument('--publish-urban', action='store_true', help='Publish an approved urban candidate to the formal configuration')
+    parser.add_argument('--approved-candidate-sha256', help='SHA256 of the reviewed reference candidate file')
+    parser.add_argument('--cache-trigger-policy', choices=CALIBRATION_CACHE_TRIGGER_POLICIES,
+                        help='Explicitly approved cache trigger rule')
     args = parser.parse_args(argv)
     if args.output is not None and args.operation not in ('cache-statistics', 'reference-candidate'):
         parser.error('--output requires cache-statistics or reference-candidate')
@@ -761,6 +818,10 @@ def main(argv=None):
         parser.error('--task-seed is only available with reference-candidate')
     if args.publish_urban and args.operation != 'reference-calibration':
         parser.error('--publish-urban requires reference-calibration')
+    if args.publish_urban and (args.approved_candidate_sha256 is None or args.cache_trigger_policy is None):
+        parser.error('--publish-urban requires --approved-candidate-sha256 and --cache-trigger-policy')
+    if not args.publish_urban and (args.approved_candidate_sha256 is not None or args.cache_trigger_policy is not None):
+        parser.error('Candidate approval requires --publish-urban')
     try:
         path = None
         if args.output is not None:
@@ -770,6 +831,7 @@ def main(argv=None):
                 raise ConfigurationError('Preparation output must be separate from project inputs and reports')
             if args.operation == 'reference-candidate' and path.name.casefold() in {
                 'calibration_manifest.json', 'calibration_task_manifest.json', 'service_reference_delays.json',
+                CALIBRATION_PUBLICATION_CONFIG,
             }:
                 raise ConfigurationError('Use a distinct reference candidate filename')
             if path.exists() or path.is_symlink():
@@ -784,7 +846,9 @@ def main(argv=None):
             task_seed = settings['task_seed'] if args.task_seed is None else args.task_seed
             result = prepare_reference_candidate(inputs, args.config, task_seed)
         elif args.operation == 'reference-calibration':
-            result = publish_reference_calibration(inputs,args.config,publish_urban=args.publish_urban)
+            result = publish_reference_calibration(
+                inputs, args.config, publish_urban=args.publish_urban,
+                approved_candidate_sha256=args.approved_candidate_sha256, cache_trigger_policy=args.cache_trigger_policy)
         else:
             result = prepare_cache_statistics(inputs)
         artifact = result

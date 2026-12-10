@@ -5,8 +5,9 @@ import math
 
 from training.cache_lstm_mappo import hit_rates
 from optimization.offloading_ga import (
-    EvaluationUnavailable as OffloadingUnavailable, FitnessEvaluator, GARandomness, ga_snapshot_identity,
+    EvaluationUnavailable as OffloadingUnavailable, FitnessEvaluator,
 )
+from optimization.offloading_inputs import GARandomness, ga_snapshot_identity
 from optimization.solve_snapshot import build_solve_snapshot, prepare_lookahead_geometry, prepare_lookahead_tasks
 from uav.uav_mobility_controller import MotionUnavailable, joint_trajectory, movement_cost
 from uav.uav_screening_proxy import CertifiedUtilityBound

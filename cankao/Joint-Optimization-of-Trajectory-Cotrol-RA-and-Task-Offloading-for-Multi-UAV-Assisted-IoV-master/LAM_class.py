@@ -8,7 +8,7 @@ from openai import OpenAI
 from PIL import Image # 引入 Pillow 用于创建占位符图片
 
 class CommunicationOptimizer:
-    def __init__(self, api_key=None,  # 请替换为你的有效 API Key
+    def __init__(self, api_key=None,
                  base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
                  output_base_dir="llm_outputs",  # 新增：定义输出文件根目录
                  image_input_dir="prompt_image"):  # 新增：定义图片输入目录
@@ -17,8 +17,8 @@ class CommunicationOptimizer:
         base_url_deepseek = "https://api.deepseek.com/v1"
         api_key_deepseek1 = os.environ.get("DEEPSEEK_API_KEY_1") or os.environ.get("DEEPSEEK_API_KEY")
         api_key_deepseek2 = os.environ.get("DEEPSEEK_API_KEY_2") or os.environ.get("DEEPSEEK_API_KEY")
-        if api_key == "sk-xxx" or not api_key:
-             raise ValueError("请提供有效的 OpenAI API Key")
+        if not api_key:
+            raise ValueError("请设置 DASHSCOPE_API_KEY 或传入阿里云 API 密钥")
         self.client_aliyun = OpenAI(api_key=api_key, base_url=base_url)
         self.client_aliyun2 = OpenAI(api_key=api_key, base_url=base_url)
         self.client_deepseek1 = OpenAI(api_key=api_key_deepseek1, base_url=base_url_deepseek)
@@ -647,13 +647,9 @@ class CommunicationOptimizer:
 # ==========================
 if __name__ == "__main__":
 
-    # !!! 重要：请替换为你自己的 API Key !!!
-    API_KEY = "sk-xxxxxxx" # 在这里填入你的 API Key
-
     try:
         # 初始化时指定图片输入目录和总输出目录
         optimizer = CommunicationOptimizer(
-            api_key=API_KEY,
             output_base_dir="llm_outputs",  # 新增：定义输出文件根目录
             image_input_dir="prompt_image")  # 新增：定义图片输入目录
     except ValueError as e:

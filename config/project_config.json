@@ -79,7 +79,7 @@
     },
     "node_groups": {
       "rsu": {
-        "count": 9,
+        "count": 6,
         "nodes": [
           {
             "id": "RSU:R00",
@@ -141,87 +141,6 @@
             "position": {
               "x_m": 518,
               "y_m": 9
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
-            }
-          },
-          {
-            "id": "RSU:R10",
-            "enabled": true,
-            "position": {
-              "x_m": 9,
-              "y_m": 269
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
-            }
-          },
-          {
-            "id": "RSU:R11",
-            "enabled": true,
-            "position": {
-              "x_m": 269,
-              "y_m": 269
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
-            }
-          },
-          {
-            "id": "RSU:R12",
-            "enabled": true,
-            "position": {
-              "x_m": 518,
-              "y_m": 269
             },
             "compute": {
               "cpu_capacity_cycle_per_s": 12000000000
@@ -491,8 +410,8 @@
       "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
       "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
       "frozen_bundle_manifest_path": "data/a1_10h_frozen_bundle_manifest.json",
-      "feature_statistics_id": null,
-      "feature_statistics_frozen": false,
+      "feature_statistics_id": "8d2458cbb26888e133256a8acf9fb824293d038aec3fa7f4aa382f9932c6f724",
+      "feature_statistics_frozen": true,
       "feature_statistics_training_split_ids": [
         "train_6h"
       ],
@@ -527,7 +446,7 @@
       "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
       "output_directory": "results/model2/A1_10h/calibration",
-      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v3.json",
+      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v4.json",
       "frozen_task_manifest_path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
       "frozen_task_records_path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
       "event_threshold_manifest_path": "results/model2/A1_10h/calibration/legacy_event_threshold_source.json"
@@ -543,9 +462,9 @@
     },
     "trigger": {
       "ema_delta": 0.8,
-      "hit_threshold": null,
+      "hit_threshold": 0.7788194728644293,
       "supply_gap_threshold": null,
-      "rising_edge_only": true
+      "rising_edge_only": false
     },
     "utility": {
       "alpha_hit": 0.5,
@@ -566,7 +485,7 @@
     },
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
-    "training_feature_statistics_path": null,
+    "training_feature_statistics_path": "results/model2/A1_10h/calibration/training_feature_statistics_10_8_v4.json",
     "training_feature_collection": {
       "geometry": "fixed_initial_topology",
       "approval_reference": "本阶段授权离线准备节点训练统计，使用 train_6h 全窗和冻结初始几何",
@@ -652,7 +571,7 @@
       }
     },
     "control": {
-      "load_imbalance_threshold": null,
+      "load_imbalance_threshold": 1.937066666666667,
       "coordination_rounds": 2
     },
     "forward_evaluation": {
@@ -664,16 +583,16 @@
       "task_reference": {
         "mode": "by_service",
         "by_service_s": {
-          "1": null,
-          "2": null,
-          "3": null,
-          "4": null,
-          "5": null,
-          "6": null,
-          "7": null,
-          "8": null,
-          "9": null,
-          "10": null
+          "1": 4.212200562423911,
+          "2": 3.7876793221757143,
+          "3": 3.2974617150689194,
+          "4": 2.8251590242282556,
+          "5": 2.391498522038694,
+          "6": 2.00806957295167,
+          "7": 5.68662085918746,
+          "8": 4.196275746678602,
+          "9": 2.794514297275819,
+          "10": 1.351147843571413
         }
       },
       "ga_reference_policy": {

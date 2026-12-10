@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "run_id": "20261209T081104Z-cc4f5131",
+  "status": "completed",
+  "snapshot_count": 60,
+  "task_count": 1811,
+  "canonical_task_order": "capture order; vehicle_id ascending within snapshot",
+  "canonical_task_encoding": "UTF-8 compact JSON arrays with LF",
+  "canonical_task_batch_sha256": "60ca20cc7db0200b09826eecb8c362ae32596271d7fbf8596b719a2fc4a29662",
+  "committed_task_digests": {},
+  "files_sha256": {
+    "best_links.jsonl": "87c891c26157def3ade65c7c696fb7405a2f09400ac51db1166470dc6bf4722b",
+    "cache_events.jsonl": "7acc7fec9531f8a9b2c8785c705d536f72650d0b353b651401ac70ea2a66ce70",
+    "configuration_snapshot.json": "576c4d7b36fbf57ba129d69e93899b94705ee3c0f59040abb2927dd4d574b98b",
+    "episodes.jsonl": "57f3d6c9a85da24ff8f4880c6702e3be8eddf6ec919f4216601cfbaaf1972f02",
+    "rsu_service_popularity.jsonl": "2a43b99ad41fd07bacd33b220ff36ad8c4e50b3e34edc64c7e0ac97eb82e4fc3",
+    "run.jsonl": "6104bccaf380e02daa72a857ce7b71848709b1ab471d6c3f9a0764569059b8e0",
+    "slots.jsonl": "acf139d083dc93efd23dbeb44bd62a3d78c3fddb8fecf84b77cf378e3b994abb",
+    "snapshots.jsonl": "6401352ce959aa6e30fd1cfc1421f6d34735c16778a440e9f556d889abad77cb",
+    "solve_stages.jsonl": "87339acff85172782208bfa04c3d455b336b60e9f0416e6e2c7f85f2af61c9d4",
+    "uav_candidates.jsonl": "06cd8795bda1b94e755a93fc4117a77321901cf9f55bbc34b43aab5b169ad647"
+  }
+}

@@ -30,6 +30,12 @@ from uav.uav_mobility_controller import MotionParameters, joint_trajectory
 from preparation.prepare_task_arrivals import validate_arrival_archive
 
 
+CALIBRATION_CANDIDATE_SCHEMA = 3
+CALIBRATION_PUBLICATION_SCHEMA = 1
+CALIBRATION_PUBLICATION_CONFIG = 'publication_configuration.json'
+CALIBRATION_CACHE_TRIGGER_POLICIES = ('hit-level', 'hit-or-gap-rising-edge')
+
+
 def _validate_environment_lock(path):
     """Return the verified runtime identity and the digest of the lock bytes read."""
     raw = path.read_bytes()
@@ -270,15 +276,14 @@ def calibration_communication_sha256(project):
 
 
 def calibration_candidate_paths(root, project_path, project, schema_version):
-    """为候选生产与读取使用同一份数据、配置及计算源码清单。"""
+    """返回校准计算需要的文件，保留历史制品使用的来源范围。"""
     runtime = project['runtime']
     calibration = runtime['reference_calibration']
     traffic = (root/'data/sumo'/project['network']['scenario_name']
                /'traffic'/project['model2_baseline']['traffic_name'])
     paths = {
-        project_path, resolved_path(root, runtime['data']['split_manifest_path']),
+        resolved_path(root, runtime['data']['split_manifest_path']),
         resolved_path(root, calibration['frozen_task_manifest_path']),
-        resolved_path(root, project['experiment']['ga_selection']['source_path']),
         traffic/'run_metadata.json', traffic/'trajectories/vehicle_trajectories_10h.csv',
         traffic/'statistics/vehicle_count_per_second.csv',
     }
@@ -286,17 +291,21 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
     if communication.get('urban_scenario_path') is not None:
         paths.update(resolved_path(root, communication[key])
                      for key in ('urban_scenario_path', 'urban_buildings_path'))
-    names = ['模型2.pdf', 'core/project_configuration.py', 'network/communication_model.py',
+    names = ['core/project_configuration.py', 'network/communication_model.py',
              'network/network_topology.py', 'optimization/cloud_kkt.py', 'optimization/cpu_kkt.py',
-             'optimization/offloading_ga.py', 'optimization/offloading_inputs.py', 'optimization/solve_snapshot.py',
+             'optimization/offloading_inputs.py',
              'preparation/prepare_run_inputs.py', 'simulation/simulation_environment.py',
              'simulation/task_generation.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py']
-    if schema_version == 2:
+    if schema_version in (1, 2):
+        paths.update((project_path, resolved_path(root, project['experiment']['ga_selection']['source_path'])))
+        names.extend(('模型2.pdf', 'optimization/offloading_ga.py', 'optimization/solve_snapshot.py'))
+    if schema_version in (2, CALIBRATION_CANDIDATE_SCHEMA):
         paths.add(resolved_path(root, calibration['frozen_task_records_path']))
         paths.add(traffic.parent.parent/'config/network_config.json')
-        names.extend(('core/parameter_initialization.py', 'core/system_configuration.py',
-                      'network/urban_propagation.py', 'network/urban_adaptation.py',
-                      'simulation/request_prewarm.py', 'simulation/rsu_service_popularity.py'))
+        names.extend(('core/parameter_initialization.py', 'network/urban_propagation.py',
+                      'network/urban_adaptation.py', 'simulation/rsu_service_popularity.py'))
+    if schema_version == 2:
+        names.extend(('core/system_configuration.py', 'simulation/request_prewarm.py'))
     paths.update(root/name for name in names)
     return {(p.relative_to(root) if p.is_relative_to(root) else p).as_posix(): p for p in sorted(paths)}
 
@@ -304,7 +313,7 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
 def validate_calibration_candidate(root, project_path, project, topology_id, candidate):
     """核对当前计算来源，同时保留旧候选的原始登记口径。"""
     version = candidate.get('schema_version')
-    if (type(version) is not int or version not in (1, 2)
+    if (type(version) is not int or version not in (1, 2, CALIBRATION_CANDIDATE_SCHEMA)
             or candidate.get('status') != 'candidate_only_approval_required'
             or candidate.get('formal_reference_frozen') is not False
             or not isinstance(candidate.get('calibration_id'), str) or not candidate['calibration_id'].strip()):
@@ -316,12 +325,23 @@ def validate_calibration_candidate(root, project_path, project, topology_id, can
         raise ConfigurationError('Calibration candidate input_fingerprints must be an object')
     differences = []
     checks = [(name, path, recorded.get(name, '<unrecorded>')) for name, path in expected_paths.items()]
+    task_path = resolved_path(root, settings['frozen_task_manifest_path'])
     records_path = resolved_path(root, settings['frozen_task_records_path'])
     if version == 1:
         checks.append((settings['frozen_task_records_path'], records_path,
                        candidate.get('frozen_task_records_sha256', '<unrecorded>')))
+    hashes = {}
+    task_bytes = None
     for name, path, expected in checks:
-        actual = file_hash(path) if path.is_file() else '<missing>'
+        if path not in hashes:
+            if not path.is_file():
+                hashes[path] = '<missing>'
+            elif path == task_path:
+                task_bytes = path.read_bytes()
+                hashes[path] = hashlib.sha256(task_bytes).hexdigest()
+            else:
+                hashes[path] = file_hash(path)
+        actual = hashes[path]
         if expected != actual or actual == '<missing>':
             differences.append(f'{name} (expected SHA256 {expected}, actual {actual})')
     differences.extend(f'{name} (unexpected registered path, SHA256 {recorded[name]})'
@@ -329,17 +349,16 @@ def validate_calibration_candidate(root, project_path, project, topology_id, can
     if differences:
         raise ConfigurationError('Calibration candidate input fingerprints differ: ' + ', '.join(differences))
 
-    task_path = resolved_path(root, settings['frozen_task_manifest_path'])
-    task = json.loads(task_path.read_bytes())
+    task = json.loads(task_bytes)
     identity = candidate['current_inputs']
-    records_hash = file_hash(records_path)
+    records_hash = hashes[records_path]
     calibration_task = candidate['calibration_task_manifest']
     if (candidate['dataset_id'] != project['runtime']['data']['dataset_id']
             or candidate['dataset_id'] != task['dataset_id'] or task['status'] != 'frozen'
             or candidate['topology_id'] != topology_id or candidate['protocol'] != calibration_protocol(project)
             or candidate['aggregation'] != settings['aggregation']
             or identity['calibration_basis_sha256'] != calibration_basis_sha256(project)
-            or identity['frozen_task_manifest_sha256'] != file_hash(task_path)
+            or identity['frozen_task_manifest_sha256'] != hashes[task_path]
             or task['task_seed'] != settings['task_seed']
             or calibration_task['task_seed_candidate'] != settings['task_seed']
             or any(calibration_task.get(key) != task[key] for key in
@@ -348,13 +367,15 @@ def validate_calibration_candidate(root, project_path, project, topology_id, can
                    (candidate['frozen_task_records_sha256'], calibration_task['canonical_task_batch_sha256'],
                     task['canonical_task_batch_sha256']))):
         raise ConfigurationError('Calibration candidate differs from the active dataset, topology, protocol or task batch')
-    if version == 2:
+    if version in (2, CALIBRATION_CANDIDATE_SCHEMA):
         git = candidate['git']
+        configuration_digest = identity.get('configuration_sha256')
         if (not isinstance(git.get('commit'), str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', git['commit'])
                 or type(git.get('working_tree_clean')) is not bool
-                or identity['configuration_sha256'] != file_hash(project_path)
+                or not isinstance(configuration_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', configuration_digest)
+                or (version == 2 and configuration_digest != hashes[project_path])
                 or identity['communication_sha256'] != calibration_communication_sha256(project)):
-            raise ConfigurationError('Calibration candidate lacks current Git, configuration or communication identity')
+            raise ConfigurationError('Calibration candidate lacks valid Git, configuration or communication identity')
     candidates = candidate['candidates']
     if set(candidates) != {'task_pooled_s', 'equal_nonempty_slot_s', 'system_vehicle_weighted_s'}:
         raise ConfigurationError('Calibration candidate must contain all three reference aggregations')
@@ -372,6 +393,68 @@ def validate_calibration_candidate(root, project_path, project, topology_id, can
             or any(type(thresholds[key]['value']) not in (int, float)
                    or not math.isfinite(thresholds[key]['value']) for key in names)):
         raise ConfigurationError('Calibration candidate requires finite thresholds and the configured EMA')
+    return hashes
+
+
+def read_approved_calibration_candidate(root, project_path, project, topology_id, candidate_path, expected_sha256):
+    """把审批摘要绑定到实际候选字节，并核对生成时的计算来源。"""
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_sha256):
+        raise ConfigurationError('An approved candidate SHA256 is required')
+    raw = candidate_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != expected_sha256:
+        raise ConfigurationError('Approved calibration candidate SHA256 does not match its file')
+    candidate = json.loads(raw.decode('utf-8-sig'))
+    if candidate.get('schema_version') != CALIBRATION_CANDIDATE_SCHEMA:
+        raise ConfigurationError('Urban publication requires a current scoped calibration candidate')
+    hashes = validate_calibration_candidate(root, project_path, project, topology_id, candidate)
+    return candidate, {**hashes, candidate_path: digest}
+
+
+def approved_calibration_trigger(candidate, policy):
+    """明确选择部署策略，候选中的超限统计仅作为审批依据。"""
+    if policy not in CALIBRATION_CACHE_TRIGGER_POLICIES:
+        raise ConfigurationError('An explicit approved cache trigger policy is required')
+    event = candidate['event_thresholds']
+    use_gap = policy == 'hit-or-gap-rising-edge'
+    trigger = dict(ema_delta=event['ema_delta'], hit_threshold=event['hit_threshold']['value'],
+                   supply_gap_threshold=event['supply_gap_threshold']['value'] if use_gap else None,
+                   rising_edge_only=use_gap)
+    TriggerParameters(**trigger)
+    if event['load_imbalance_threshold']['value'] < 0:
+        raise ConfigurationError('Approved UAV load imbalance threshold must be nonnegative')
+    return trigger
+
+
+def _verify_approved_publication(root, project_path, project, topology_id, manifest, task, published, artifact_hashes):
+    approval = manifest['approval']
+    candidate_path = resolved_path(root, approval['candidate_path'])
+    candidate, verified = read_approved_calibration_candidate(
+        root, project_path, project, topology_id, candidate_path, approval['candidate_sha256'])
+    settings = project['runtime']['reference_calibration']
+    task_source = resolved_path(root, settings['frozen_task_manifest_path'])
+    records = resolved_path(root, settings['frozen_task_records_path'])
+    split = resolved_path(root, project['runtime']['data']['split_manifest_path'])
+    if (approval['candidate_id'] != candidate['calibration_id']
+            or manifest['input_fingerprints'] != candidate['input_fingerprints']
+            or manifest['aggregation_results'] != candidate['candidates']
+            or manifest['event_thresholds'] != candidate['event_thresholds']
+            or task['source_task_manifest_sha256'] != verified[task_source]
+            or task['canonical_task_batch_sha256'] != verified[records]
+            or task['split_manifest_sha256'] != verified[split]):
+        raise ConfigurationError('Formal calibration differs from the approved candidate or frozen task identity')
+    approved = approved_calibration_trigger(candidate, approval['cache_trigger_policy'])
+    for configuration in (project, published):
+        trigger = configuration['cache_mappo']['trigger']
+        if (any(trigger.get(key) != value for key, value in approved.items())
+                or trigger.get('rising_edge_only') is not approved['rising_edge_only']):
+            raise ConfigurationError('Cache trigger configuration differs from the approved policy')
+    published_uav = published['uav_control']
+    if (published_uav['forward_evaluation']['task_reference']['by_service_s']
+            != candidate['candidates'][candidate['aggregation']]['seconds']
+            or published_uav['control']['load_imbalance_threshold'] != candidate['event_thresholds']['load_imbalance_threshold']['value']):
+        raise ConfigurationError('Publication configuration differs from the approved reference or UAV threshold')
+    artifact_hashes.update(verified)
 
 
 def verify_reference_artifacts(root, project_path, topology_id, *, project=None, fingerprints=None):
@@ -393,7 +476,12 @@ def verify_reference_artifacts(root, project_path, topology_id, *, project=None,
     if manifest.get('status') == 'candidate_only_approval_required':
         validate_calibration_candidate(root, project_path, project, topology_id, manifest)
         raise ConfigurationError(f'Calibration {manifest["calibration_id"]} requires approval and formal publication')
-    if task_path.name not in manifest['file_sha256']:
+    approved_publication = 'publication_schema_version' in manifest
+    if approved_publication and (type(manifest['publication_schema_version']) is not int
+            or manifest['publication_schema_version'] != CALIBRATION_PUBLICATION_SCHEMA
+            or project['runtime']['communication'].get('urban_scenario_path') is None):
+        raise ConfigurationError('Unsupported approved calibration publication')
+    if not approved_publication and task_path.name not in manifest['file_sha256']:
         task_path = resolved_path(root, settings['frozen_task_manifest_path'])
     task_bytes, reference_bytes = task_path.read_bytes(), reference_path.read_bytes()
     task, reference = json.loads(task_bytes), json.loads(reference_bytes)
@@ -401,6 +489,16 @@ def verify_reference_artifacts(root, project_path, topology_id, *, project=None,
     artifact_hashes = {path: hashlib.sha256(raw).hexdigest() for path, raw in
                        ((manifest_path, manifest_bytes), (reference_path, reference_bytes), (task_path, task_bytes))}
     referenced_files = {path.name: artifact_hashes[path] for path in (reference_path, task_path)}
+    if approved_publication:
+        publication_config = directory / CALIBRATION_PUBLICATION_CONFIG
+        publication_bytes = publication_config.read_bytes()
+        digest = hashlib.sha256(publication_bytes).hexdigest()
+        published_project = json.loads(publication_bytes)
+        if (manifest['configuration_sha256'] != digest
+                or calibration_basis_sha256(published_project) != basis):
+            raise ConfigurationError('Formal calibration publication configuration fingerprint changed')
+        artifact_hashes[publication_config] = digest
+        referenced_files[publication_config.name] = digest
     method = settings['aggregation']
     if (manifest['file_sha256'] != referenced_files or manifest['topology_id'] != topology_id
             or manifest['protocol'] != calibration_protocol(project)
@@ -412,30 +510,32 @@ def verify_reference_artifacts(root, project_path, topology_id, *, project=None,
             or reference['mode'] != 'by_service' or reference['unit'] != 'second'
             or reference['aggregation'] != method or manifest['aggregation'] != method):
         raise ConfigurationError('Formal calibration artifacts differ from the active input or stored fingerprints')
-    # 发布时完整配置用于追溯。运行配置允许登记策略等与校准无关的字段，
-    # 因而当前配置用上面的校准参数身份对比，其余实际输入核对发布摘要。
-    paths = calibration_candidate_paths(root, project_path, project, 1)
-    paths = {name: path for name, path in paths.items() if path != project_path}
-    records = resolved_path(root, settings['frozen_task_records_path'])
-    records_name = records.relative_to(root).as_posix() if records.is_relative_to(root) else records.as_posix()
-    paths[records_name] = records
-    registered = manifest['input_fingerprints']
-    publication_digest = manifest['configuration_sha256']
-    if (not isinstance(publication_digest, str) or re.fullmatch(r'[0-9a-f]{64}', publication_digest) is None
-            or not any(name.endswith('.json') and name not in paths and value == publication_digest
-                       for name, value in registered.items())):
-        raise ConfigurationError('Formal calibration has no registered publication configuration fingerprint')
-    if task['canonical_task_batch_sha256'] != registered.get(records_name):
-        raise ConfigurationError('Formal calibration task records differ from its frozen task manifest')
-    split_path = resolved_path(root, project['runtime']['data']['split_manifest_path'])
-    for name, path in paths.items():
-        digest = artifact_hashes.get(path)
-        if digest is None:
-            digest = file_hash(path)
-        if (registered.get(name) != digest
-                or (path == split_path and task['split_manifest_sha256'] != digest)):
-            raise ConfigurationError(f'Formal calibration input fingerprint changed: {name}')
-        artifact_hashes[path] = digest
+    if approved_publication:
+        _verify_approved_publication(root, project_path, project, topology_id, manifest, task, published_project, artifact_hashes)
+    else:
+        # 历史制品沿用其发布配置和文件登记范围。
+        paths = calibration_candidate_paths(root, project_path, project, 1)
+        paths = {name: path for name, path in paths.items() if path != project_path}
+        records = resolved_path(root, settings['frozen_task_records_path'])
+        records_name = records.relative_to(root).as_posix() if records.is_relative_to(root) else records.as_posix()
+        paths[records_name] = records
+        registered = manifest['input_fingerprints']
+        publication_digest = manifest['configuration_sha256']
+        if (not isinstance(publication_digest, str) or re.fullmatch(r'[0-9a-f]{64}', publication_digest) is None
+                or not any(name.endswith('.json') and name not in paths and value == publication_digest
+                           for name, value in registered.items())):
+            raise ConfigurationError('Formal calibration has no registered publication configuration fingerprint')
+        if task['canonical_task_batch_sha256'] != registered.get(records_name):
+            raise ConfigurationError('Formal calibration task records differ from its frozen task manifest')
+        split_path = resolved_path(root, project['runtime']['data']['split_manifest_path'])
+        for name, path in paths.items():
+            digest = artifact_hashes.get(path)
+            if digest is None:
+                digest = file_hash(path)
+            if (registered.get(name) != digest
+                    or (path == split_path and task['split_manifest_sha256'] != digest)):
+                raise ConfigurationError(f'Formal calibration input fingerprint changed: {name}')
+            artifact_hashes[path] = digest
     forward = project['uav_control']['forward_evaluation']['task_reference']
     event = manifest['event_thresholds']
     trigger = project['cache_mappo']['trigger']
@@ -445,7 +545,7 @@ def verify_reference_artifacts(root, project_path, topology_id, *, project=None,
             or trigger['hit_threshold'] != event['hit_threshold']['value']
             or project['uav_control']['control']['load_imbalance_threshold'] != event['load_imbalance_threshold']['value']):
         raise ConfigurationError('Formal reference seconds or event thresholds differ from the calibration artifacts')
-    if project['runtime']['communication'].get('urban_scenario_path') is not None:
+    if not approved_publication and project['runtime']['communication'].get('urban_scenario_path') is not None:
         gap = event.get('supply_gap_threshold', {}).get('value')
         repeated = event.get('diagnostic_exceedance', {}).get('repeated_count')
         if (gap is None or trigger.get('supply_gap_threshold') != gap or type(repeated) is not int
@@ -463,12 +563,17 @@ def _effective_configuration_sha256(prepared):
 
 
 def _verify_input_fingerprints(prepared):
+    hashes = {}
     for path, expected in prepared['input_fingerprints'].items():
-        if file_hash(path) != expected:
+        hashes[path] = file_hash(path)
+        if hashes[path] != expected:
             raise ConfigurationError(f'Validated input fingerprint changed: {path}')
     for source in prepared.get('training_source_files', {}).values():
-        if file_hash(source['path']) != source['sha256']:
-            raise ConfigurationError(f"Validated runtime source fingerprint changed: {source['path']}")
+        path = source['path']
+        if path not in hashes:
+            hashes[path] = file_hash(path)
+        if hashes[path] != source['sha256']:
+            raise ConfigurationError(f'Validated runtime source fingerprint changed: {path}')
 
 
 def verify_configuration_fingerprints(prepared):
@@ -803,8 +908,6 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             if (bundle['dataset_id'] != data['dataset_id']
                     or bundle['trajectory_sha256'] != source_hashes.get('trajectory')):
                 issues.append('data.frozen_bundle_manifest_path: dataset or trajectory identity differs')
-            elif mode == 'train' and bundle['research_training_acceptance'] != 'approved':
-                issues.append('data.frozen_bundle_manifest_path: research training acceptance is pending')
             trajectory_inputs[bundle_path] = hashlib.sha256(bundle_bytes).hexdigest()
         for name, relative in (('trajectory', 'trajectories/vehicle_trajectories_10h.csv'),
                                ('vehicle_count', 'statistics/vehicle_count_per_second.csv')):

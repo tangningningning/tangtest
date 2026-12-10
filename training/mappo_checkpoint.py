@@ -24,6 +24,8 @@ def training_source_paths(root):
     """复用训练快照与检查点的源码范围。"""
     files = (
         'simulation_runner.py', 'core/system_configuration.py',
+        'experiments/artifacts.py', 'experiments/episode.py', 'experiments/execution.py',
+        'experiments/system.py', 'experiments/training.py',
         'simulation/joint_slot.py',
         'simulation/simulation_environment.py', 'training/cache_lstm_mappo.py',
         'training/cache_mappo_training.py', 'training/mappo_checkpoint.py',

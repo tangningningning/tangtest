@@ -8,7 +8,7 @@
 
 ### 从头训练
 
-只有 `validate --for-mode train` 显示 `ready=true`，且研究者已经确认数据来源和校准适用性时，才启动下方命令。当前 RSU/UAV 总上行带宽为 10/8 MHz。运行预检会核对参考时延候选制品的计算来源，并要求正式发布。已登记的 10/8 MHz 候选保存其原计算指纹。 [历史候选](results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest.json)
+正式训练前应确认 `validate --for-mode train` 显示 `ready=true`。预检核对冻结数据集、轨迹和划分身份；A1 的 `development_candidate` 来源说明随运行保留。当前 RSU/UAV 总上行带宽为 10/8 MHz，缓存采用已发布的命中率 EMA 水平触发。 [正式校准清单](results/model2/A1_10h/calibration/calibration_manifest.json) · [v4 校准来源](results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v4.json)
 
 ```powershell
 conda activate adaptive_cache_mec
@@ -46,14 +46,17 @@ python -B -u -X utf8 simulation_runner.py evaluate
 | 目录 | 职责 |
 | --- | --- |
 | `core/` | 项目配置解析、正式预检、拓扑及任务参考参数初始化 |
-| `training/` | Actor/Critic、PPO 回合和更新、Worker、批次状态及实时监控 |
-| `simulation/` | 时隙环境、轨迹回放、任务生成与请求历史 |
+| `experiments/` | 正式系统构造、完整回合执行、模式与 TRAIN/DEV 编排、日志和运行制品 |
+| `training/` | Actor/Critic、PPO 更新、Worker、批次状态与检查点 |
+| `simulation/` | 真实环境、联合时隙调度、轨迹回放、任务生成与请求历史 |
 | `network/` | 拓扑、上行链路、城市传播和协同特征 |
 | `optimization/` | GA、边缘/Cloud KKT、求解快照 |
 | `uav/` | 移动控制、候选筛选、目标优化、贪心前瞻与代理评分 |
 | `informer/` | 模型推理、训练、样本制备及选样诊断 |
 | `preparation/` | 训练制品准备、冻结到达构建和 A1 轨迹校验 |
 | `tools/` | 训练与开发集绘图 |
+
+参考项目以 `ChannelManager.run_simulation()` 组织帧循环，单独安排资源策略训练和结果输出。本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN、DEV、RUN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `simulation/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和策略发布由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
 
 ## 统一命令入口
 
@@ -79,6 +82,10 @@ python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 ```
 
 离线准备的 `reference-candidate --output <新候选文件>` 写出待审核的候选清单和当前来源指纹。`cache-statistics --output <新统计文件>` 写出 `statistics_by_node` 和 `provenance`，并在标准输出显示源码 SHA256 和服务顺序。两个入口保留已有制品。
+
+新校准候选使用内部 `schema_version=3`，整份配置的 SHA256 用于记录生成来源，有效性由校准参数摘要、计算源码和冻结输入决定。策略路径、回合编排和输出目录的变更不影响候选可用性。历史候选和已发布参考制品继续按原登记口径校验。
+
+城市参考值发布使用唯一正式配置 `config/project_config.json`。审批后执行 `prepare-run-inputs reference-calibration --publish-urban`，同时传入 `--approved-candidate-sha256` 和 `--cache-trigger-policy`。触发策略可选 `hit-level`（命中率水平触发）或 `hit-or-gap-rising-edge`（命中率或供给缺口的联合上升沿）。发布直接读取通过身份核验的候选数值，保存批准记录和发布时配置快照。
 
 当前前瞻求解模式为 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 

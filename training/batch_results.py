@@ -148,7 +148,10 @@ def training_result_records(run, name, end):
         if record['completed_episodes'] > end:
             break
         if name in record['files']:
-            yield from result_jsonl(directory / name)
+            path = directory / name
+            if sha256_file(path) != record['files'][name]['sha256']:
+                raise ValueError(f'Committed training result digest mismatch: {path}')
+            yield from result_jsonl(path)
 
 
 def selected_checkpoint(path):
