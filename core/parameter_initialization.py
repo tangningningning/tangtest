@@ -4,15 +4,16 @@ T0仅在独立基准校准后提供，见2.4.1报告。缓存初值通过离线�
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
 from numbers import Integral, Real
 from pathlib import Path
 from types import MappingProxyType
 
-from simulation.task_generation import TASK_TYPES
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, read_project_config
+from network.network_topology import load_topology
+from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES
 
 
 class InitializationParameterError(ValueError):
@@ -255,7 +256,6 @@ def generate_initial_cache(
 
 def build_baseline_environment_kwargs(project_root, config_path=DEFAULT_PROJECT_CONFIG, *, baseline=None, network=None):
     """服务目录由基准配置读取，节点和c(0)只由统一拓扑生成。"""
-    from network.network_topology import load_topology
     root = Path(project_root).resolve()
     if baseline is None and network is None:
         _, document, _ = read_project_config(root, config_path)
@@ -271,10 +271,18 @@ def build_baseline_environment_kwargs(project_root, config_path=DEFAULT_PROJECT_
     if obsolete.intersection(config):
         raise InitializationParameterError('Node parameters belong only in the project network section')
     sizes = _service_map(config['service_sizes_bit'], 'service_sizes_bit')
-    topology = load_topology(root, service_sizes_bit=sizes, configuration=network)
+    topology = load_topology(root, service_sizes_bit=sizes, service_ids=TASK_TYPES, configuration=network)
+    capacities = {node.node_id: node.cache_capacity_bit for node in topology.edge_nodes
+                  if node.cache_capacity_bit is not None}
+    if capacities:
+        generated = generate_initial_cache(dict(zip(TASK_TYPES, ZIPF_PROBABILITIES)), sizes,
+                                           capacities, tuple(capacities))
+        initial = dict(topology.initial_cache_by_node)
+        for node in topology.zipf_cache_nodes:
+            if node in capacities:
+                initial[node] = MappingProxyType(generated.initial_cache_by_node[node])
+        topology = replace(topology, initial_cache_by_node=MappingProxyType(initial))
     scenario_name = topology.document['scenario_name']
     if config.get('scenario_name', scenario_name) != scenario_name:
         raise InitializationParameterError('Topology scenario differs from service/data baseline')
-    return {'scenario_name': scenario_name, 'traffic_name': config['traffic_name'],
-            'service_sizes_bit': sizes, 'initial_cache_by_node': {n: dict(c) for n, c in topology.initial_cache_by_node.items()},
-            'topology': topology}
+    return {'scenario_name': scenario_name, 'traffic_name': config['traffic_name'], 'topology': topology}

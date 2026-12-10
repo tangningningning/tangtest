@@ -12,12 +12,10 @@ import numpy as np
 import torch
 from torch import nn
 
+from core.prediction import PredictionUnavailable
+
 
 FORMAL_INFORMER_CHECKPOINT = 'informer_best.pt'
-
-
-class PredictionUnavailable(ValueError):
-    pass
 
 
 class XYStatistics:

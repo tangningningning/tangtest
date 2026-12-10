@@ -9,19 +9,20 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 import math
+from pathlib import Path
 from types import MappingProxyType
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 import numpy as np
 
-from simulation.simulation_environment import (
-    EnvironmentSlot,
-    RSUState,
-    UAVState,
-    VehicleState,
-)
-from simulation.task_generation import Task
+from network.network_topology import RSUConfig, UAVConfig, TopologyConfigurationError
+from network.urban_propagation import load_urban_scene
 from optimization.cloud_kkt import check_cloud_allocation
+
+if TYPE_CHECKING:
+    from simulation.simulation_environment import EnvironmentSlot
+    from simulation.trajectory_replay import VehicleState
+    from simulation.task_generation import Task
 
 
 LinkKey: TypeAlias = tuple[str, str]
@@ -279,10 +280,10 @@ class CommunicationParameters:
             return float(selected), None
         return float(value), None
 
-    def missing_gain_parameters(self, node: RSUState | UAVState) -> tuple[str, ...]:
+    def missing_gain_parameters(self, node: RSUConfig | UAVConfig) -> tuple[str, ...]:
         if self.urban is not None:
             return ()
-        fields = ("beta_g", "alpha_g") if isinstance(node, RSUState) else (
+        fields = ("beta_g", "alpha_g") if isinstance(node, RSUConfig) else (
             "beta_L", "alpha_L", "beta_N", "alpha_N", "eta_1", "eta_2"
         )
         return tuple(field for field in fields if getattr(self, field) is None)
@@ -406,7 +407,7 @@ class CommunicationModel:
             return ParameterReadiness(vehicle_id, node_id, "unreachable", False, False, ())
         if reachable is None:
             missing_geometry: list[str] = []
-            if isinstance(node, UAVState):
+            if isinstance(node, UAVConfig):
                 if node.fixed_altitude_m is None:
                     missing_geometry.append(f"{node.node_id}.fixed_altitude_m")
                 if node.max_3d_communication_distance_m is None:
@@ -431,7 +432,7 @@ class CommunicationModel:
             )
 
         gain_missing = list(self.parameters.missing_gain_parameters(node))
-        if isinstance(node, UAVState):
+        if isinstance(node, UAVConfig):
             if node.fixed_altitude_m is None:
                 gain_missing.append(f"{node.node_id}.fixed_altitude_m")
             elif node.fixed_altitude_m <= 0.0 or not math.isfinite(node.fixed_altitude_m):
@@ -471,15 +472,15 @@ class CommunicationModel:
         )
 
     @staticmethod
-    def _edge_node(slot: EnvironmentSlot, node_id: str) -> RSUState | UAVState:
+    def _edge_node(slot: EnvironmentSlot, node_id: str) -> RSUConfig | UAVConfig:
         for node in (*slot.rsus, *slot.uavs):
             if node.node_id == node_id:
                 return node
         raise KeyError(f"Unknown edge node ID {node_id!r}")
 
     @staticmethod
-    def _validate_uav_geometry(node: RSUState | UAVState) -> None:
-        if not isinstance(node, UAVState):
+    def _validate_uav_geometry(node: RSUConfig | UAVConfig) -> None:
+        if not isinstance(node, UAVConfig):
             return
         height = node.fixed_altitude_m
         max_distance = node.max_3d_communication_distance_m
@@ -500,7 +501,7 @@ class CommunicationModel:
 
     def _link_geometry(
         self, slot: EnvironmentSlot, vehicle_id: str, node_id: str
-    ) -> tuple[VehicleState, RSUState | UAVState, float | None, bool | None]:
+    ) -> tuple[VehicleState, RSUConfig | UAVConfig, float | None, bool | None]:
         try:
             vehicle = slot.vehicles[vehicle_id]
         except KeyError as error:
@@ -511,7 +512,7 @@ class CommunicationModel:
             return vehicle, node, None, None
         distance = relation.distances_m.get(node_id)
         urban = self.parameters.urban
-        if distance is not None and urban is not None and isinstance(node, RSUState):
+        if distance is not None and urban is not None and isinstance(node, RSUConfig):
             distance = math.hypot(distance, urban.rsu_antenna_m-urban.vehicle_antenna_m)
         return (
             vehicle,
@@ -591,7 +592,7 @@ class CommunicationModel:
         key = (type(node), self._gain_signature(node), distance) if gain_cache is not None else None
         if key is not None and key in gain_cache:
             return gain_cache[key]
-        if isinstance(node, RSUState):
+        if isinstance(node, RSUConfig):
             values = (self.calculate_rsu_channel_gain(distance), None, None)
         else:
             values = self.calculate_uav_channel_gain(distance, node.fixed_altitude_m)
@@ -617,7 +618,7 @@ class CommunicationModel:
             )
         if coverage is None:
             missing: list[str] = []
-            if isinstance(node, UAVState):
+            if isinstance(node, UAVConfig):
                 if node.fixed_altitude_m is None:
                     missing.append(f"{node.node_id}.fixed_altitude_m")
                 if node.max_3d_communication_distance_m is None:
@@ -639,7 +640,7 @@ class CommunicationModel:
                 "zero_distance", (), "Distance-dependent channel formula is undefined at zero distance.",
             )
         missing_gain = self.parameters.missing_gain_parameters(node)
-        if isinstance(node, UAVState) and node.fixed_altitude_m is None:
+        if isinstance(node, UAVConfig) and node.fixed_altitude_m is None:
             missing_gain = (*missing_gain, f"{node.node_id}.fixed_altitude_m")
         if missing_gain:
             return LinkGainResult(
@@ -680,11 +681,11 @@ class CommunicationModel:
             calculation_signature=self._gain_signature(node, vehicle), is_los=is_los, path_loss_db=loss_db,
         )
 
-    def _gain_signature(self, node: RSUState | UAVState, vehicle=None) -> tuple:
+    def _gain_signature(self, node: RSUConfig | UAVConfig, vehicle=None) -> tuple:
         if self.parameters.urban is not None:
             return (self.parameters.urban.fingerprint, vehicle.position_xy_m, node.position_xy_m,
                     getattr(node, 'fixed_altitude_m', None))
-        if isinstance(node, RSUState):
+        if isinstance(node, RSUConfig):
             return (float(self.parameters.beta_g), float(self.parameters.alpha_g))
         return (
             float(self.parameters.beta_L),
@@ -1077,7 +1078,7 @@ class CommunicationModel:
             distance_m=gain_result.distance_m, channel_gain=gain, interference_w=0., sinr=sinr, rate_bps=rate,
             upload_delay_s=delay, status='computed_edge', los_probability=gain_result.los_probability,
             nlos_probability=gain_result.nlos_probability,
-            link_type='vehicle_to_rsu' if isinstance(node, RSUState) else 'vehicle_to_uav',
+            link_type='vehicle_to_rsu' if isinstance(node, RSUConfig) else 'vehicle_to_uav',
             transmit_power_w=power, signal_power_w=signal, noise_power_w=noise, bandwidth_hz=bandwidth,
             data_bits=task.data_bits, node_total_bandwidth_hz=total_bandwidth, node_vehicle_count=count)
 
@@ -1103,9 +1104,46 @@ class CommunicationModel:
         view = replace(
             slot, tasks=tasks,
             active_vehicle_ids=tuple(str(task.vehicle_id) for task in tasks),
-            rsus=(node,) if isinstance(node, RSUState) else (),
-            uavs=(node,) if isinstance(node, UAVState) else (),
+            rsus=(node,) if isinstance(node, RSUConfig) else (),
+            uavs=(node,) if isinstance(node, UAVConfig) else (),
         )
         return self.evaluate_assignment(
             view, {str(task.vehicle_id): node_id for task in tasks}, channel_gains, edge_rate_cache=edge_rate_cache
         )
+
+
+def communication_parameters_for_topology(topology, propagation, *, project_root=None):
+    """逐接收节点带宽/噪声适用于任意当前车辆，不读取未来车辆ID。"""
+    propagation = dict(propagation)
+    urban_path = propagation.pop('urban_scenario_path', None)
+    buildings_path = propagation.pop('urban_buildings_path', None)
+    scenario_digest = propagation.pop('urban_scenario_sha256', None)
+    buildings_digest = propagation.pop('urban_buildings_sha256', None)
+    reference = propagation.pop('air_to_ground_reference', None)
+    if reference is not None:
+        try:
+            carrier = reference['carrier_frequency_hz']
+            free_space = (299792458 / (4 * math.pi * carrier)) ** 2
+            for field, loss in (('beta_L', 'los_excess_loss_db'), ('beta_N', 'nlos_excess_loss_db')):
+                expected = free_space * 10 ** (-reference[loss] / 10)
+                if not math.isclose(propagation[field], expected, rel_tol=1e-12):
+                    raise ValueError(f'{field} differs from its 1 m reference gain')
+            if not math.isfinite(carrier) or carrier <= 0:
+                raise ValueError('carrier_frequency_hz must be finite and positive')
+        except (KeyError, TypeError, ValueError, ArithmeticError) as error:
+            raise TopologyConfigurationError(f'system.communication.air_to_ground_reference: {error}') from error
+    assets = (urban_path, buildings_path, scenario_digest, buildings_digest)
+    if any(value is not None for value in assets):
+        if project_root is None or reference is None or not all(isinstance(value, str) and value for value in assets):
+            raise TopologyConfigurationError('Urban propagation needs two pinned assets and air_to_ground_reference')
+        root = Path(project_root)
+        propagation['urban'] = load_urban_scene(
+            (root / urban_path, scenario_digest), (root / buildings_path, buildings_digest), reference)
+    allowed = ('beta_g', 'alpha_g', 'beta_L', 'alpha_L', 'beta_N', 'alpha_N', 'eta_1', 'eta_2',
+               'noise_power_spectral_density_w_per_hz', 'max_spectral_efficiency_bps_hz', 'urban')
+    if set(propagation)-set(allowed):
+        raise TopologyConfigurationError('system.communication: node/vehicle values must be configured only in the project network section')
+    return CommunicationParameters(**propagation,
+        vehicle_transmit_power_w=topology.vehicle_transmit_power_w,
+        edge_bandwidth_hz_by_node=topology.bandwidth_hz_by_node,
+        noise_power_w_by_node=topology.noise_power_w_by_node)

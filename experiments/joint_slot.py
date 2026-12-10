@@ -2,6 +2,16 @@
 from time import perf_counter
 
 from uav.uav_mobility_controller import MotionUnavailable
+from core.parameter_initialization import InitializationParameterError, TaskReferenceProvider
+from optimization.offloading_ga import (solve_task_offloading_ga, normalized_fitness_for_system,
+                          EvaluationUnavailable as OffloadingEvaluationUnavailable)
+from optimization.offloading_inputs import (
+    GARandomness, ga_snapshot_identity, validate_ga_identity_context, validate_current_tasks,
+)
+from optimization.cpu_kkt import reference_context
+from optimization.solve_snapshot import build_solve_snapshot
+from training.cache_lstm_mappo import node_demand_loads
+from uav.uav_target_optimizer import EvaluationUnavailable
 
 
 def run_joint_slot(environment,cache_runner,controller,predictor,target_optimizer,
@@ -12,16 +22,6 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     
     仅在当前实际GA及finish_slot完成后提交新位置；该顺序优先于非正式流程图箭头。
     """
-    from core.parameter_initialization import InitializationParameterError, TaskReferenceProvider
-    from optimization.offloading_ga import (solve_task_offloading_ga, normalized_fitness_for_system,
-                              EvaluationUnavailable as OffloadingEvaluationUnavailable)
-    from optimization.offloading_inputs import (
-        GARandomness, ga_snapshot_identity, validate_ga_identity_context, validate_current_tasks,
-    )
-    from optimization.cpu_kkt import reference_context
-    from optimization.solve_snapshot import build_solve_snapshot
-    from training.cache_lstm_mappo import node_demand_loads
-    from uav.uav_target_optimizer import EvaluationUnavailable
     # 正式效用必须有参考值；在推进环境或产生任务之前拒绝缺失值。
     if not isinstance(reference_provider, TaskReferenceProvider):
         raise MotionUnavailable('Joint execution requires an explicit by_service reference provider')

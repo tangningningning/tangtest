@@ -12,11 +12,13 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 
 from training.cache_lstm_mappo import hit_rates, node_demand_loads, service_report_totals, service_upload_costs, slot_local_reports
-from network.communication_model import CommunicationModel
+from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import build_legal_node_sets
 from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
-from simulation.simulation_environment import A1TrajectoryReplay, Model2Environment, ObservationWindowReplay
+from simulation.cache_manager import service_supply_gap
+from simulation.simulation_environment import Model2Environment
+from simulation.trajectory_replay import A1TrajectoryReplay, ObservationWindowReplay
 from core.system_configuration import (
     CALIBRATION_CACHE_TRIGGER_POLICIES, CALIBRATION_CANDIDATE_SCHEMA, CALIBRATION_PUBLICATION_CONFIG,
     CALIBRATION_PUBLICATION_SCHEMA, ConfigurationError, approved_calibration_trigger, cache_statistics_windows,
@@ -63,7 +65,8 @@ def load_inputs(project_root, config_path):
         raise ConfigurationError('Preparation requires non-overlapping split IDs and windows')
     protocol_files = {*paths.values(), *(root/name for name in (
         '模型2.pdf', 'simulation/task_generation.py', 'preparation/prepare_run_inputs.py', 'network/network_topology.py',
-        'simulation/simulation_environment.py', 'network/communication_model.py', 'optimization/cpu_kkt.py',
+        'simulation/simulation_environment.py', 'simulation/trajectory_replay.py', 'simulation/cache_manager.py',
+        'network/communication_model.py', 'optimization/cpu_kkt.py',
         'optimization/offloading_ga.py', 'optimization/offloading_inputs.py',
         'optimization/solve_snapshot.py', 'optimization/cloud_kkt.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py',
         'core/project_configuration.py'))}
@@ -408,7 +411,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
                '.max_3d_distance_m:', '.cpu_capacity_cycle_per_s:', '.transmit_power_w:',
                '.shared_upload_capacity_bit_per_s:', '.shared_cpu_capacity_cycle_per_s:')
     missing = [x for x in topology.missing_parameters if any(field in x for field in physics)]
-    model = CommunicationModel(topology.communication_parameters(inputs['docs']['system']['communication'],project_root=inputs['root']))
+    model = CommunicationModel(communication_parameters_for_topology(topology, inputs['docs']['system']['communication'],project_root=inputs['root']))
     urban = model.parameters.urban
     missing.extend(f'communication.{field}' for n in topology.edge_nodes
                    for field in model.parameters.missing_gain_parameters(n))
@@ -448,7 +451,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
                         loads = node_demand_loads(slot, assignments, env.step_length_s)
                         imbalance_observations.append(load_imbalance(loads, loads))
                         if urban:
-                            from network.urban_adaptation import ground_quality_gap, service_supply_gap
+                            from network.urban_adaptation import ground_quality_gap
                             seconds,_ = service_supply_gap(slot,potential)
                             gap_terms.append(tuple(seconds[f]/vehicles for f in TASK_TYPES))
                             ground_terms.append(ground_quality_gap(slot.active_vehicle_ids,slot.rsus,potential,
@@ -765,7 +768,7 @@ def prepare_cache_statistics(inputs):
     model = references = None
     if quality:
         from core.parameter_initialization import TaskReferenceProvider
-        model = CommunicationModel(topology.communication_parameters(docs['system']['communication'],project_root=inputs['root']))
+        model = CommunicationModel(communication_parameters_for_topology(topology, docs['system']['communication'],project_root=inputs['root']))
         references = TaskReferenceProvider(docs['uav']['forward_evaluation']['task_reference'],
                                            require_lookahead=True).service_reference_times_s
         if model.parameters.urban is None or references is None:

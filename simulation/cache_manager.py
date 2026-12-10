@@ -1,0 +1,200 @@
+"""维护生效缓存快照，原子提交全节点缓存事件。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from types import MappingProxyType
+from typing import Mapping, Sequence, TYPE_CHECKING
+
+from simulation import EnvironmentConfigurationError
+from simulation.task_generation import TASK_TYPES
+
+if TYPE_CHECKING:
+    from simulation.simulation_environment import EdgeNodeState
+
+
+def _normalise_service_map(
+    values: Mapping[object, object], *, field: str, allow_bool: bool
+) -> dict[int, int]:
+    normalised: dict[int, int] = {}
+    for raw_service, raw_value in values.items():
+        try:
+            service = int(raw_service)
+        except (TypeError, ValueError) as error:
+            raise EnvironmentConfigurationError(f"{field} has a non-integer service ID") from error
+        if service in normalised:
+            raise EnvironmentConfigurationError(f"{field} contains duplicate service IDs")
+        if isinstance(raw_value, bool) and not allow_bool:
+            raise EnvironmentConfigurationError(f"{field}[{service}] must be numeric")
+        try:
+            value = int(raw_value)  # type: ignore[arg-type]
+            exact = float(raw_value) == value  # type: ignore[arg-type]
+        except (TypeError, ValueError) as error:
+            raise EnvironmentConfigurationError(f"{field}[{service}] must be an integer") from error
+        if not exact:
+            raise EnvironmentConfigurationError(f"{field}[{service}] must be an integer")
+        normalised[service] = value
+    return normalised
+
+
+@dataclass(frozen=True, slots=True)
+class CacheSnapshot:
+    node_id: str
+    service_instances: Mapping[int, int] | None
+    capacity_bit: int | None
+    used_capacity_bit: int | None
+    capacity_feasible: bool | None
+    initialized_at_slot: int
+    applies_to_slot: int
+    status: str
+    missing_parameters: tuple[str, ...]
+    # 首次配置为版本 0，之后用最近全局缓存事件的实际时隙标识版本。
+    version_slot: int = 0
+
+
+class CacheManager:
+    """验证c(0)，保存有效缓存，并原子地应用事件动作。"""
+
+    def __init__(
+        self,
+        edge_nodes: Sequence[EdgeNodeState],
+        *,
+        initial_cache_by_node: Mapping[str, Mapping[object, object]] | None = None,
+        service_sizes_bit: Mapping[object, object] | None = None,
+    ) -> None:
+        node_ids = {node.node_id for node in edge_nodes}
+        raw_initial = dict(initial_cache_by_node or {})
+        unknown_nodes = set(raw_initial) - node_ids
+        if unknown_nodes:
+            raise EnvironmentConfigurationError(
+                f"Initial cache references unknown/non-edge nodes: {sorted(unknown_nodes)}"
+            )
+        self._service_sizes: dict[int, int] | None = None
+        if service_sizes_bit is not None:
+            sizes = _normalise_service_map(
+                service_sizes_bit, field="service_sizes_bit", allow_bool=False
+            )
+            if set(sizes) != set(TASK_TYPES) or any(value <= 0 for value in sizes.values()):
+                raise EnvironmentConfigurationError(
+                    "service_sizes_bit must provide a positive size for each service 1..10"
+                )
+            self._service_sizes = sizes
+
+        self._nodes = {node.node_id: node for node in edge_nodes}
+        self._last_action_slot = 1
+        self._initial: dict[
+            str, tuple[dict[int, int] | None, int | None, bool | None, str, tuple[str, ...]]
+        ] = {}
+        for node_id, node in self._nodes.items():
+            capacity = node.cache_capacity_bit
+            raw_vector = raw_initial.get(node_id)
+            if raw_vector is None:
+                missing = ["initial_cache_by_node"]
+                if capacity is None:
+                    missing.append("cache_capacity_bit")
+                if self._service_sizes is None:
+                    missing.append("service_sizes_bit")
+                self._initial[node_id] = (
+                    None, None, None, "unconfigured", tuple(missing)
+                )
+                continue
+            if not isinstance(raw_vector, Mapping):
+                raise EnvironmentConfigurationError(
+                    f"Initial cache for {node_id} must be a service-to-bit mapping"
+                )
+            vector = _normalise_service_map(
+                raw_vector, field=f"initial_cache_by_node[{node_id}]", allow_bool=True
+            )
+            if set(vector) != set(TASK_TYPES) or any(value not in (0, 1) for value in vector.values()):
+                raise EnvironmentConfigurationError(
+                    f"Initial cache for {node_id} must define binary c(m,f) for every service 1..10"
+                )
+            used = (
+                sum(self._service_sizes[service] * vector[service] for service in TASK_TYPES)
+                if self._service_sizes is not None
+                else None
+            )
+            feasible: bool | None = None
+            status = "capacity_unverified"
+            missing = []
+            if capacity is None:
+                missing.append("cache_capacity_bit")
+            if self._service_sizes is None:
+                missing.append("service_sizes_bit")
+            if capacity is not None and used is not None:
+                feasible = used <= capacity
+                if not feasible:
+                    raise EnvironmentConfigurationError(
+                        f"Initial cache at {node_id} uses {used} bit, above capacity {capacity} bit"
+                    )
+                status = "valid"
+            self._initial[node_id] = (vector, used, feasible, status, tuple(missing))
+
+    def apply_event(self, slot: int, configurations: Mapping[str, Mapping[int, int]]) -> Mapping[str, int]:
+        """应用一次完整全局缓存事件，返回每节点新增下载bit数。
+
+        首槽仅初始化c(0)；修改前验证全部节点，删除或保留不计下载量。
+        下载速率及成本参考值由算法层负责，不属于本存储管理器。
+        """
+        if isinstance(slot, bool) or not isinstance(slot, int) or slot <= self._last_action_slot:
+            raise EnvironmentConfigurationError('Cache events require a new slot >= 2')
+        if set(configurations) != set(self._nodes):
+            raise EnvironmentConfigurationError('Global cache action must cover every edge node')
+        if any(vector[0] is None for vector in self._initial.values()):
+            raise EnvironmentConfigurationError('Cannot update unknown initial cache state')
+        candidate = CacheManager(tuple(self._nodes.values()), initial_cache_by_node=configurations,
+                                 service_sizes_bit=self._service_sizes)
+        if any(value[2] is not True for value in candidate._initial.values()):
+            raise EnvironmentConfigurationError('Event cache capacity must be fully verified')
+        added = {node: sum(self._service_sizes[f] * max(candidate._initial[node][0][f] - self._initial[node][0][f], 0)
+                           for f in TASK_TYPES) for node in self._nodes}
+        self._initial = candidate._initial
+        self._last_action_slot = slot
+        return MappingProxyType(added)
+
+    def snapshot(self, slot: int) -> Mapping[str, CacheSnapshot]:
+        if self._last_action_slot > 1 and slot < self._last_action_slot:
+            raise EnvironmentConfigurationError('Past cache snapshots are not retained; do not relabel current caches as past state')
+        snapshots: dict[str, CacheSnapshot] = {}
+        for node_id, node in self._nodes.items():
+            vector, used, feasible, status, missing = self._initial[node_id]
+            snapshots[node_id] = CacheSnapshot(
+                node_id=node_id,
+                service_instances=(
+                    MappingProxyType(dict(vector)) if vector is not None else None
+                ),
+                capacity_bit=node.cache_capacity_bit,
+                used_capacity_bit=used,
+                capacity_feasible=feasible,
+                initialized_at_slot=0,
+                applies_to_slot=slot,
+                status=status,
+                missing_parameters=missing,
+                version_slot=self._last_action_slot if self._last_action_slot > 1 else 0,
+            )
+        return MappingProxyType(snapshots)
+
+
+def service_supply_gap(slot, potential_rates):
+    """仅对已命中服务测量由缓存而非传播引起的独占上传代价增量。"""
+    seconds = dict.fromkeys(TASK_TYPES,0.)
+    no_radio = unavailable = degraded = 0
+    for task in slot.tasks:
+        rates = {n: potential_rates[task.vehicle_id,n] for n in slot.cache_state
+                 if (task.vehicle_id,n) in potential_rates}
+        if not rates:
+            no_radio += 1
+            continue
+        present = [r for n,r in rates.items() if slot.cache_state[n].service_instances[task.service_type]]
+        if not present:
+            unavailable += 1
+            continue
+        difference = task.data_bits * (1/max(present)-1/max(rates.values()))
+        seconds[task.service_type] += difference
+        degraded += difference > 0
+    return seconds, dict(no_radio=no_radio, unavailable=unavailable, degraded=degraded)
+
+
+def supply_gap_value(slot, potential_rates, references):
+    seconds,_ = service_supply_gap(slot,potential_rates)
+    return math.fsum(value/references[f] for f,value in seconds.items())/len(slot.tasks)

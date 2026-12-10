@@ -9,6 +9,7 @@ from time import perf_counter
 import torch
 
 from core.project_configuration import file_hash
+from core.run_diagnostics import failure_details, write_failure
 from core.system_configuration import ConfigurationError, load_policy
 from experiments.artifacts import ExperimentLog
 from experiments.episode import EpisodeOutcome, run_complete_episode
@@ -19,7 +20,7 @@ from training.mappo_checkpoint import (
     TrainingProgress, restore_training_checkpoint, save_evaluation_policy, save_training_checkpoint,
 )
 from training.mappo_monitoring import (
-    development_summary, failure_details, print_episode, print_ppo, print_progress, system_summary, write_failure,
+    development_summary, print_episode, print_ppo, print_progress, system_summary,
 )
 
 

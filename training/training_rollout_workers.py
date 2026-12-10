@@ -12,7 +12,7 @@ import torch
 
 from training.batch_results import result_jsonl
 from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256
-from training.mappo_monitoring import failure_details, write_failure
+from core.run_diagnostics import failure_details, write_failure
 
 
 _system = _policy = _batch = None

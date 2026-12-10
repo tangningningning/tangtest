@@ -16,7 +16,8 @@ from experiments.system import _validated_settings, snapshot_provenance
 from optimization.offloading_ga import normalized_fitness_for_system, solve_task_offloading_ga
 from optimization.offloading_inputs import ga_snapshot_identity, validate_current_tasks
 from optimization.solve_snapshot import build_solve_snapshot
-from simulation.simulation_environment import CacheManager, Model2Environment
+from simulation.cache_manager import CacheManager
+from simulation.simulation_environment import Model2Environment, initial_runtime_nodes
 from training.cache_lstm_mappo import system_utility
 from training.mappo_monitoring import print_progress
 
@@ -34,8 +35,9 @@ def _solve_validated_ga_snapshot(prepared, slot, episode_id, previous_by_vehicle
     if slot.topology_id != prepared['topology_id']:
         raise ConfigurationError('Snapshot and validated topology identities differ')
     topology = prepared['topology']
-    if (slot.rsus != topology.rsus or slot.cloud != topology.cloud or slot.region_bounds_xy_m != topology.bounds_xy_m
-        or slot.uavs != topology.uavs or slot.uav_position_version_slot != 0):
+    rsus, uavs, cloud = initial_runtime_nodes(topology)
+    if (slot.rsus != rsus or slot.cloud != cloud or slot.region_bounds_xy_m != topology.bounds_xy_m
+        or slot.uavs != uavs or slot.uav_position_version_slot != 0):
         raise ConfigurationError('Static snapshot must use the validated topology and initial UAV positions')
     nodes = (*slot.rsus, *slot.uavs)
     if set(slot.cache_state) != {node.node_id for node in nodes}:

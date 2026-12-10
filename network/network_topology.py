@@ -1,13 +1,12 @@
 """统一基础设施拓扑；复用现有节点、背包和CacheManager，不创建第二套节点管理。"""
 from dataclasses import dataclass, asdict
+from functools import cached_property
 from pathlib import Path
 from types import MappingProxyType
 import hashlib
 import json
 import math
 
-from simulation.simulation_environment import RSUState, UAVState, CloudState, CacheManager
-from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, read_project_config
 
 
@@ -15,13 +14,45 @@ class TopologyConfigurationError(ValueError):
     """拓扑错误包含可定位的配置字段。"""
 
 
+@dataclass(frozen=True, slots=True)
+class RSUConfig:
+    node_id: str
+    source_id: str
+    position_xy_m: tuple[float, float]
+    communication_radius_m: float
+    cache_capacity_bit: int | None
+    compute_capacity_cycle_per_s: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class UAVConfig:
+    node_id: str
+    source_id: str
+    position_xy_m: tuple[float, float]
+    fixed_altitude_m: float | None
+    max_3d_communication_distance_m: float | None
+    max_horizontal_speed_m_per_s: float | None
+    minimum_horizontal_separation_m: float | None
+    cache_capacity_bit: int | None
+    compute_capacity_cycle_per_s: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class CloudConfig:
+    node_id: str
+    stored_service_ids: tuple[int, ...]
+    shared_upload_capacity_bit_per_s: float | None
+    shared_cpu_capacity_cycle_per_s: float | None
+
+
 @dataclass(frozen=True)
 class NetworkTopology:
     """不可变初始节点集合；文档属性返回副本，不能覆盖运行中位置。"""
-    rsus: tuple
-    uavs: tuple
-    cloud: CloudState
+    rsus: tuple[RSUConfig, ...]
+    uavs: tuple[UAVConfig, ...]
+    cloud: CloudConfig
     initial_cache_by_node: object
+    zipf_cache_nodes: tuple[str, ...]
     service_sizes_bit: object
     bandwidth_hz_by_node: object
     noise_power_w_by_node: object
@@ -32,7 +63,6 @@ class NetworkTopology:
     minimum_separation_m: float | None
     bounds_xy_m: tuple
     missing_parameters: tuple
-    topology_id: str
     serialized_document: str
 
     @property
@@ -55,6 +85,29 @@ class NetworkTopology:
     def document(self):
         return json.loads(self.serialized_document)
 
+    @cached_property
+    def topology_id(self):
+        """保持既有初始拓扑的规范序列化格式及身份。"""
+        document = self.document
+        coordinate = document['coordinate_system']
+        semantics = {
+            'coordinate_system': {key: coordinate[key] for key in ('unit', 'frame')},
+            'bounds': self.bounds_xy_m,
+            'rsus': [dict(asdict(node), fixed_position=True, kind='rsu') for node in self.rsus],
+            'uavs': [dict(asdict(node), fixed_position=True, kind='uav') for node in self.uavs],
+            'cloud': dict(asdict(self.cloud), kind='cloud'),
+            'cache': {node: dict(vector) for node, vector in self.initial_cache_by_node.items()},
+            'sizes': dict(self.service_sizes_bit),
+            'bandwidth': dict(self.bandwidth_hz_by_node),
+            'noise': dict(self.noise_power_w_by_node),
+            'power': dict(self.vehicle_transmit_power_w) if isinstance(self.vehicle_transmit_power_w, MappingProxyType)
+                     else self.vehicle_transmit_power_w,
+            'energy': dict(self.energy_j_per_meter_by_node),
+            'energy_ref': dict(self.energy_reference_j_by_node),
+            'cache_ref': dict(self.cache_reference_times_s_by_node),
+        }
+        return hashlib.sha256(json.dumps(semantics, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
     def __deepcopy__(self, memo):
         return self
 
@@ -63,49 +116,11 @@ class NetworkTopology:
             raise TopologyConfigurationError('\n'.join(self.missing_parameters))
         return self
 
-    def communication_parameters(self, propagation, *, project_root=None):
-        """逐接收节点带宽/噪声适用于任意当前车辆，不读取未来车辆ID。"""
-        from network.communication_model import CommunicationParameters
-        propagation = dict(propagation)
-        urban_path = propagation.pop('urban_scenario_path', None)
-        buildings_path = propagation.pop('urban_buildings_path', None)
-        scenario_digest = propagation.pop('urban_scenario_sha256', None)
-        buildings_digest = propagation.pop('urban_buildings_sha256', None)
-        reference = propagation.pop('air_to_ground_reference', None)
-        if reference is not None:
-            try:
-                carrier = reference['carrier_frequency_hz']
-                free_space = (299792458 / (4 * math.pi * carrier)) ** 2
-                for field, loss in (('beta_L', 'los_excess_loss_db'), ('beta_N', 'nlos_excess_loss_db')):
-                    expected = free_space * 10 ** (-reference[loss] / 10)
-                    if not math.isclose(propagation[field], expected, rel_tol=1e-12):
-                        raise ValueError(f'{field} differs from its 1 m reference gain')
-                if not math.isfinite(carrier) or carrier <= 0:
-                    raise ValueError('carrier_frequency_hz must be finite and positive')
-            except (KeyError, TypeError, ValueError, ArithmeticError) as error:
-                raise TopologyConfigurationError(f'system.communication.air_to_ground_reference: {error}') from error
-        assets = (urban_path, buildings_path, scenario_digest, buildings_digest)
-        if any(value is not None for value in assets):
-            from network.urban_propagation import load_urban_scene
-            if project_root is None or reference is None or not all(isinstance(value, str) and value for value in assets):
-                raise TopologyConfigurationError('Urban propagation needs two pinned assets and air_to_ground_reference')
-            root = Path(project_root)
-            propagation['urban'] = load_urban_scene(
-                (root / urban_path, scenario_digest), (root / buildings_path, buildings_digest), reference)
-        allowed = ('beta_g', 'alpha_g', 'beta_L', 'alpha_L', 'beta_N', 'alpha_N', 'eta_1', 'eta_2',
-                   'noise_power_spectral_density_w_per_hz', 'max_spectral_efficiency_bps_hz', 'urban')
-        if set(propagation)-set(allowed):
-            raise TopologyConfigurationError('system.communication: node/vehicle values must be configured only in the project network section')
-        return CommunicationParameters(**propagation,
-            vehicle_transmit_power_w=self.vehicle_transmit_power_w,
-            edge_bandwidth_hz_by_node=self.bandwidth_hz_by_node,
-            noise_power_w_by_node=self.noise_power_w_by_node)
-
 
 def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
-                  service_sizes_bit, configuration=None, require_complete=False):
+                  service_sizes_bit, service_ids, configuration=None, require_complete=False):
     """缺失资源保留None并报告；非法值/几何/ID始终拒绝，不用默认值掩盖。"""
-    from core.parameter_initialization import generate_initial_cache
+    service_ids = tuple(service_ids)
     root = Path(project_root).resolve()
     if configuration is None:
         _, project, _ = read_project_config(root, config_path)
@@ -149,7 +164,7 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise TopologyConfigurationError(f'scenario_name/coordinate_system: {error}') from error
     sizes = {int(f): value for f, value in service_sizes_bit.items()}
-    if set(sizes) != set(TASK_TYPES) or any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in sizes.values()):
+    if set(sizes) != set(service_ids) or any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in sizes.values()):
         fail('service_sizes_bit', 'must match existing positive bit sizes for services 1..10')
     groups = document.get('node_groups', {})
     if not isinstance(groups, dict) or set(groups) != {'rsu', 'uav', 'cloud'}:
@@ -230,18 +245,18 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
                 plans[identifier] = plan
                 if plan['strategy'] == 'explicit_service_ids':
                     services = plan.get('service_ids')
-                    if (not isinstance(services, list) or any(isinstance(f, bool) or not isinstance(f, int) or f not in TASK_TYPES for f in services)
+                    if (not isinstance(services, list) or any(isinstance(f, bool) or not isinstance(f, int) or f not in service_ids for f in services)
                         or len(set(services)) != len(services)):
                         fail(label+'.initial_cache.service_ids', 'must be unique service IDs from 1..10; an explicit empty list is allowed')
                     else:
-                        initial[identifier] = {f: int(f in services) for f in TASK_TYPES}
+                        initial[identifier] = {f: int(f in services) for f in service_ids}
             if kind == 'rsu':
                 field = label+'.communication.coverage_radius_m'
                 radius = communication.get('coverage_radius_m')
                 if (type(radius) not in (int, float) or radius != 300.0):
                     fail(field, f'formal RSU coverage must be a finite 300 m, got {radius!r}')
                 else:
-                    rsus.append(RSUState(identifier, identifier.partition(':')[2], xy, float(radius), capacity, compute))
+                    rsus.append(RSUConfig(identifier, identifier.partition(':')[2], xy, float(radius), capacity, compute))
             else:
                 height = number(position.get('z_m'), label+'.position.z_m')
                 maximum_range = number(communication.get('max_3d_distance_m'), label+'.communication.max_3d_distance_m')
@@ -250,7 +265,7 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
                 speed = number(node.get('mobility', {}).get('maximum_horizontal_speed_m_per_s'), label+'.mobility.maximum_horizontal_speed_m_per_s')
                 energy[identifier] = number(node.get('energy', {}).get('movement_j_per_meter'), label+'.energy.movement_j_per_meter')
                 energy_ref[identifier] = number(node.get('energy', {}).get('reference_energy_j'), label+'.energy.reference_energy_j')
-                uavs.append(UAVState(identifier, identifier.partition(':')[2], xy, height, maximum_range,
+                uavs.append(UAVConfig(identifier, identifier.partition(':')[2], xy, height, maximum_range,
                                      speed, separation, capacity, compute))
     heights = {u.fixed_altitude_m for u in uavs if u.fixed_altitude_m is not None}
     if len(heights) > 1:
@@ -268,7 +283,7 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
             fail(label+'.compute', 'only the shared cloud CPU capacity is defined')
         if set(node.get('communication', {}))-{'shared_upload_capacity_bit_per_s'}:
             fail(label+'.communication', 'only the shared V2C upload capacity is defined')
-        cloud = CloudState(node['id'], TASK_TYPES,
+        cloud = CloudConfig(node['id'], service_ids,
             number(node.get('communication', {}).get('shared_upload_capacity_bit_per_s'), label+'.communication.shared_upload_capacity_bit_per_s'),
             number(node.get('compute', {}).get('shared_cpu_capacity_cycle_per_s'), label+'.compute.shared_cpu_capacity_cycle_per_s'))
         number(node.get('storage', {}).get('total_capacity_bit'), label+'.storage.total_capacity_bit', zero=True, integer=True, required=False)
@@ -284,24 +299,23 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
         power = number(power, 'vehicle_uplink.transmit_power_w')
     if errors:
         raise TopologyConfigurationError('\n'.join(errors))
-    known = {n: k for n, k in capacities.items() if k is not None}
-    if known:
-        generated = generate_initial_cache(dict(zip(TASK_TYPES, ZIPF_PROBABILITIES)), sizes, known, tuple(known))
-        for n, plan in plans.items():
-            if plan['strategy'] == 'zipf_knapsack' and n in known:
-                initial[n] = generated.initial_cache_by_node[n]
     for n, vector in initial.items():
-        if capacities[n] is not None and sum(sizes[f]*vector[f] for f in TASK_TYPES) > capacities[n]:
+        if capacities[n] is not None and sum(sizes[f]*vector[f] for f in service_ids) > capacities[n]:
             raise TopologyConfigurationError(initial_labels[n]+': selected services exceed cache capacity')
-    CacheManager((*rsus, *uavs), initial_cache_by_node=initial, service_sizes_bit=sizes)
-    semantics = {'coordinate_system': {k: coordinate[k] for k in ('unit', 'frame')}, 'bounds': bounds, 'rsus': [asdict(n) for n in rsus],
-        'uavs': [asdict(n) for n in uavs], 'cloud': asdict(cloud), 'cache': initial, 'sizes': sizes,
-        'bandwidth': bandwidth, 'noise': noise, 'power': power, 'energy': energy,
-        'energy_ref': energy_ref, 'cache_ref': cache_ref}
-    identity = hashlib.sha256(json.dumps(semantics, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    topology = NetworkTopology(tuple(rsus), tuple(uavs), cloud,
-        MappingProxyType({n: MappingProxyType(dict(v)) for n, v in initial.items()}), MappingProxyType(sizes),
-        MappingProxyType(bandwidth), MappingProxyType(noise), MappingProxyType(power) if isinstance(power, dict) else power,
-        MappingProxyType(energy), MappingProxyType(energy_ref), MappingProxyType(cache_ref), separation,
-        bounds, tuple(dict.fromkeys(missing)), identity, json.dumps(document, ensure_ascii=False))
+    topology = NetworkTopology(
+        rsus=tuple(rsus), uavs=tuple(uavs), cloud=cloud,
+        initial_cache_by_node=MappingProxyType({n: MappingProxyType(dict(v)) for n, v in initial.items()}),
+        zipf_cache_nodes=tuple(n for n, plan in plans.items() if plan['strategy'] == 'zipf_knapsack'),
+        service_sizes_bit=MappingProxyType(sizes),
+        bandwidth_hz_by_node=MappingProxyType(bandwidth),
+        noise_power_w_by_node=MappingProxyType(noise),
+        vehicle_transmit_power_w=MappingProxyType(power) if isinstance(power, dict) else power,
+        energy_j_per_meter_by_node=MappingProxyType(energy),
+        energy_reference_j_by_node=MappingProxyType(energy_ref),
+        cache_reference_times_s_by_node=MappingProxyType(cache_ref),
+        minimum_separation_m=separation,
+        bounds_xy_m=bounds,
+        missing_parameters=tuple(dict.fromkeys(missing)),
+        serialized_document=json.dumps(document, ensure_ascii=False),
+    )
     return topology.require_complete() if require_complete else topology

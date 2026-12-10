@@ -56,7 +56,7 @@ python -B -u -X utf8 simulation_runner.py evaluate
 | `preparation/` | 训练制品准备、冻结到达构建和 A1 轨迹校验 |
 | `tools/` | 训练与开发集绘图 |
 
-参考项目以 `ChannelManager.run_simulation()` 组织帧循环，单独安排资源策略训练和结果输出。本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN、DEV、RUN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `simulation/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和策略发布由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
+参考项目以 `ChannelManager.run_simulation()` 组织帧循环，单独安排资源策略训练和结果输出。本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN、DEV、RUN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `experiments/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和策略发布由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
 
 ## 统一命令入口
 

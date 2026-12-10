@@ -19,7 +19,7 @@ from network.communication_model import CommunicationModel, CommunicationParamet
 from optimization.offloading_ga import SolverWork, solve_task_offloading_ga
 from optimization.offloading_inputs import GAParameters, GARandomness, ga_snapshot_identity
 from optimization.solve_snapshot import build_solve_snapshot
-from simulation.joint_slot import run_joint_slot
+from experiments.joint_slot import run_joint_slot
 from simulation.simulation_environment import (
     CacheSnapshot, CloudState, EnvironmentConfigurationError, EnvironmentSlot, Model2Environment, RSUState, UAVState,
 )

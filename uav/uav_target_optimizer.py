@@ -7,7 +7,8 @@ import math
 from time import perf_counter
 
 from simulation.task_generation import TaskGenerator,TASK_TYPES,ZIPF_PROBABILITIES,task_parameters
-from simulation.simulation_environment import VehicleState,calculate_vehicle_reachability
+from simulation.simulation_environment import calculate_vehicle_reachability
+from simulation.trajectory_replay import VehicleState
 from core.parameter_initialization import TaskReferenceProvider
 from optimization.offloading_ga import (solve_task_offloading_ga, normalized_fitness_for_system,
                           SolverWork,

@@ -4,6 +4,9 @@ from itertools import combinations
 import math
 from time import perf_counter
 
+from core.geometry import interval_separation_is_safe
+from core.prediction import PredictionUnavailable
+
 
 class MotionUnavailable(ValueError):
     pass
@@ -47,15 +50,6 @@ def tracking_velocity(position,target,max_speed,dt):
 
 def inside(point,bounds):
     return len(point)==2 and all(math.isfinite(float(v)) for v in point) and all(bounds[0][i]<=point[i]<=bounds[1][i] for i in (0,1))
-
-
-def interval_separation_is_safe(a_start, a_end, b_start, b_end, minimum):
-    """检查两架 UAV 同步直线飞行区间内的最小水平间距。"""
-    dx, dy = a_start[0] - b_start[0], a_start[1] - b_start[1]
-    vx, vy = a_end[0] - b_end[0] - dx, a_end[1] - b_end[1] - dy
-    squared_speed = vx * vx + vy * vy
-    closest = max(0., min(1., -(dx * vx + dy * vy) / squared_speed)) if squared_speed else 0.
-    return math.hypot(dx + closest * vx, dy + closest * vy) + 1e-9 >= minimum
 
 
 def joint_trajectory(positions,targets,total_slots,current_slot,parameters,old_targets,horizon,*,track_cache=None,
@@ -218,7 +212,6 @@ class UAVMobilityController:
         lookahead_ga_calls,lookahead_ga_seconds=0,0.
         lookahead = None
         if slot.slot==1 or triggered:
-            from informer.informer_predictor import PredictionUnavailable
             started = perf_counter()
             try:
                 forecast=predictor.predict(slot,self.total_slots)

@@ -13,8 +13,7 @@ import sys
 import torch
 
 from core.project_configuration import file_hash
-from preparation.prepare_task_arrivals import task_record_rows
-from training.batch_results import COMMIT_NAME, committed_batches
+from core.task_records import TASK_COLUMNS, task_record_rows
 
 
 def json_value(value):
@@ -74,7 +73,7 @@ class ExperimentLog:
         slot = snapshot.environment
         record = {'episode_id': episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
                   'snapshot_content_hash': snapshot.snapshot_content_hash,
-                  'task_columns': ['task_id', 'vehicle_id', 'slot', 'service_type', 'data_bits', 'cpu_cycles'],
+                  'task_columns': list(TASK_COLUMNS),
                   'tasks': task_record_rows(slot.slot, slot.tasks)}
         if self.log_profile == 'diagnostic':
             record['solve_snapshot'] = snapshot.to_record()
@@ -110,31 +109,25 @@ class ExperimentLog:
             stream.flush()
             os.fsync(stream.fileno())
 
-    def write_manifest(self, status):
+    def write_manifest(self, status, *, artifact_files=(), committed_tasks=()):
         """新运行目录只写一次清单，中断产物明确标记状态。"""
         path = self.directory/'manifest.json'
         if path.exists():
             raise FileExistsError(path)
         files = [file for file in self.directory.iterdir() if file.is_file()]
-        formal = self.directory/'mappo_formal'
-        if formal.is_dir():
-            files.extend(formal/name for name in ('cache_policy_best.pt', 'metadata.json'))
-        batches = committed_batches(self.directory)
-        files.extend(directory / COMMIT_NAME for directory, _ in batches)
-        strategies = self.directory / 'evaluation_strategies'
-        if strategies.is_dir():
-            files.extend(strategies.glob('selection-*.pt'))
+        files.extend(artifact_files)
+        batches = tuple(committed_tasks)
         pending = self.directory/'manifest.pending'
         with pending.open('x', encoding='utf-8') as stream:
             json.dump({'schema_version': 1, 'run_id': self.directory.name, 'status': status,
-                       'snapshot_count': (sum(entry['snapshot_count'] for _, entry in batches)
+                       'snapshot_count': (sum(snapshots for _, snapshots, _, _ in batches)
                                           if batches else len(self.snapshot_ids)),
-                       'task_count': (sum(entry['task_count'] for _, entry in batches)
+                       'task_count': (sum(tasks for _, _, tasks, _ in batches)
                                       if batches else self.task_count),
                        'canonical_task_order': 'capture order; vehicle_id ascending within snapshot',
                        'canonical_task_encoding': 'UTF-8 compact JSON arrays with LF',
                        'canonical_task_batch_sha256': None if batches else self.task_digest.hexdigest(),
-                       'committed_task_digests': {directory.name: entry['task_sha256'] for directory, entry in batches},
+                       'committed_task_digests': {name: digest for name, _, _, digest in batches},
                        'files_sha256': {file.relative_to(self.directory).as_posix(): file_hash(file)
                                         for file in sorted(files)}},
                       stream, ensure_ascii=False, indent=2, allow_nan=False)

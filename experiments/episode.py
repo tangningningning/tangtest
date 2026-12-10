@@ -1,12 +1,14 @@
 """Complete episodes and the observer for settled simulation slots."""
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 import math
 from time import perf_counter
 
 from informer.informer_predictor import extract_histories
-from simulation.joint_slot import run_joint_slot
-from training.mappo_monitoring import episode_monitoring, failure_details, slot_monitoring, write_failure
+from experiments.joint_slot import run_joint_slot
+from core.run_diagnostics import failure_details, slot_monitoring, write_failure
+from uav.uav_mobility_controller import movement_cost
 
 
 class RecordedPredictor:
@@ -43,6 +45,7 @@ class EpisodeComponents:
     ga_randomness: object = None
     ga_identity_context: object = None
     snapshot_provenance: object = None
+    monitor_episode: Callable | None = None
 
 
 class SlotTrace:
@@ -167,7 +170,6 @@ class SlotTrace:
                 row['ga_objective_history'] = result.objective_history
             self.log.write('slots', row)
         if profile == 'diagnostic' and motion.lookahead and motion.lookahead.get('diagnostic') is not None:
-            from uav.uav_mobility_controller import movement_cost
             velocities = motion.velocities or {}
             self.log.write('uav_candidates', dict(episode_id=self.episode_id, slot=slot.slot,
                 source_time_s=slot.source_time_s, snapshot_content_hash=result.snapshot_content_hash,
@@ -253,9 +255,10 @@ def run_complete_episode(components, log, episode_id):
             'task_semantics': 'Independent static per-slot completion delays; no queue/deadline or carried task',
             'ppo_metrics': None}
         motion_metrics = None
-        if getattr(log, 'training_monitoring', False) and all('training_monitoring' in r for r in rows):
+        if (components.monitor_episode is not None and getattr(log, 'training_monitoring', False)
+                and all('training_monitoring' in r for r in rows)):
             try:
-                summary['training_monitoring'], motion_metrics = episode_monitoring(
+                summary['training_monitoring'], motion_metrics = components.monitor_episode(
                     rows, components.collector, record, components.controller.parameters)
             except (ArithmeticError, TypeError, ValueError, KeyError, AttributeError, RuntimeError) as error:
                 log.write('monitoring_warnings', {'episode_id': episode_id, 'reason': str(error)})

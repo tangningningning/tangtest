@@ -6,7 +6,8 @@ from collections import OrderedDict
 
 import numpy as np
 
-from simulation.simulation_environment import VehicleState, calculate_vehicle_reachability
+from simulation.simulation_environment import calculate_vehicle_reachability
+from simulation.trajectory_replay import VehicleState
 from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES
 from uav.uav_mobility_controller import movement_cost
 from uav.uav_target_optimizer import EvaluationUnavailable

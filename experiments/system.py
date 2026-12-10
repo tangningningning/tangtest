@@ -11,9 +11,11 @@ from core.system_configuration import (
     verify_configuration_fingerprints,
 )
 from experiments.episode import EpisodeComponents, RecordedPredictor
+from network.urban_adaptation import motion_for_scene
 from simulation.simulation_environment import Model2Environment
 from training.cache_lstm_mappo import CacheNetworks
 from training.cache_mappo_training import CachePPOTrainer
+from training.mappo_monitoring import episode_monitoring
 from uav.uav_candidate_screening import AdaptiveGreedyUAVTargetOptimizer
 from uav.uav_mobility_controller import UAVMobilityController
 from uav.uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
@@ -110,7 +112,6 @@ class IntegratedSystem:
                 ga_identity_context=identity_context, snapshot_provenance=provenance)
             optimizer_type = (AdaptiveGreedyUAVTargetOptimizer if self.uav_solver_mode == ADAPTIVE_UAV_SOLVER
                               else UAVTargetOptimizer)
-            from network.urban_adaptation import motion_for_scene
             motion = motion_for_scene(p['motion'], env.uavs, urban)
             optimizer = optimizer_type(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'])
             if isinstance(optimizer, AdaptiveGreedyUAVTargetOptimizer):
@@ -122,7 +123,7 @@ class IntegratedSystem:
                 communication=p['communication'], ga_parameters=p['ga'],
                 reference_provider=p['reference_provider'], reference_policy=p['ga_reference_policy'],
                 ga_randomness=p['ga_randomness'], ga_identity_context=identity_context,
-                snapshot_provenance=provenance)
+                snapshot_provenance=provenance, monitor_episode=episode_monitoring)
         except BaseException:
             env.close()
             raise

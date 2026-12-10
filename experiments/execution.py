@@ -14,10 +14,10 @@ from experiments.artifacts import ExperimentLog, configuration_snapshot
 from experiments.episode import EpisodeOutcome, run_complete_episode
 from experiments.system import IntegratedSystem
 from experiments.training import train_complete_batches
-from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, committed_batches, selected_checkpoint
+from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, committed_batches, selected_checkpoint
 from training.cache_mappo_training import FrozenCollectionBatch
 from training.mappo_checkpoint import training_identity
-from training.mappo_monitoring import failure_details, write_failure
+from core.run_diagnostics import failure_details, write_failure
 
 
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
@@ -148,11 +148,27 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                     except Exception as error:
                         _plot_warning(log, f'Could not finish training plotting: {error}')
                 log.close()
-                log.write_manifest(status)
+                _write_run_manifest(log, status)
             except BaseException as error:
                 if execution_error is None:
                     raise
                 execution_error.add_note(f'Could not finalize run output: {error!r}')
+
+
+def _write_run_manifest(log, status):
+    """交给日志写入器已经识别的策略文件和提交批次。"""
+    files = []
+    formal = log.directory / 'mappo_formal'
+    if formal.is_dir():
+        files.extend(formal / name for name in ('cache_policy_best.pt', 'metadata.json'))
+    strategies = log.directory / 'evaluation_strategies'
+    if strategies.is_dir():
+        files.extend(strategies.glob('selection-*.pt'))
+    batches = committed_batches(log.directory)
+    files.extend(directory / COMMIT_NAME for directory, _ in batches)
+    tasks = [(directory.name, entry['snapshot_count'], entry['task_count'], entry['task_sha256'])
+             for directory, entry in batches]
+    log.write_manifest(status, artifact_files=files, committed_tasks=tasks)
 
 
 def _plot_warning(log, message):

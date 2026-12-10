@@ -13,6 +13,7 @@ import torch
 from training.cache_lstm_mappo import (slot_local_inputs, global_features, cache_update_cost,
                               system_utility, positive)
 from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
+from simulation.cache_manager import supply_gap_value
 from simulation.task_generation import TASK_TYPES
 
 
@@ -182,7 +183,6 @@ class CacheEpisodeRunner:
         self.record.rewards.append(float(utility))
         self.ema = actual_hit if self.ema is None else self.trigger.ema_delta * self.ema + (1-self.trigger.ema_delta)*actual_hit
         if self.trigger.supply_gap_threshold is not None:
-            from network.urban_adaptation import supply_gap_value
             gap = supply_gap_value(slot,potential,self.service_references)
             self.gap_ema = gap if self.gap_ema is None else self.trigger.ema_delta*self.gap_ema + (1-self.trigger.ema_delta)*gap
         self.loads = dict(node_loads)

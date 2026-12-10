@@ -13,11 +13,11 @@ import numpy as np
 
 from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, file_hash, load_configuration, resolved_path
-from simulation.simulation_environment import A1TrajectoryReplay, ObservationWindowReplay
+from core.task_records import TASK_COLUMNS, task_record_rows
+from simulation.trajectory_replay import A1TrajectoryReplay, ObservationWindowReplay
 from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES, ZIPF_EXPONENT, Task, TaskGenerator, task_parameters
 
 
-TASK_COLUMNS = ('task_id', 'vehicle_id', 'slot', 'service_type', 'data_bits', 'cpu_cycles')
 DATA_ROOT = Path('data/model2_preparation/task_arrivals')
 LEGACY_BASELINE_MIGRATIONS = {
     '33a1f78783408ab8f49e333a306134578d484d83843993405a74122222b7f24f':
@@ -29,12 +29,6 @@ def canonical_bytes(value):
     """采用固定 JSON 键序和 UTF-8，使内容摘要不依赖平台换行。"""
     return (json.dumps(value, sort_keys=True, separators=(',', ':'),
                        ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
-
-
-def task_record_rows(slot, tasks):
-    """按车辆 ID 编码可跨制品复核的规范任务记录。"""
-    return [[t.task_id, t.vehicle_id, slot, t.service_type, t.data_bits, t.cpu_cycles]
-            for t in sorted(tasks, key=lambda task: task.vehicle_id)]
 
 
 def read_json(path):
@@ -182,7 +176,7 @@ def generate_archive(root, config_path):
         raise ValueError('A1 scene does not match the experiment baseline')
     inputs = dict(paths, split_manifest=source_path, model=root/'模型2.pdf',
                   task_generator=root/'simulation/task_generation.py', archive_executor=Path(__file__).resolve(),
-                  replay_executor=root/'simulation/simulation_environment.py', canonical_task_serializer=Path(__file__).resolve(),
+                  replay_executor=root/'simulation/trajectory_replay.py', canonical_task_serializer=root/'core/task_records.py',
                   network=root/'data/sumo'/kwargs['scenario_name']/'config/network_config.json')
     fingerprints = {name: {'path': str(path.relative_to(root)),
                            'sha256': hashlib.sha256(source_bytes).hexdigest() if name == 'split_manifest' else file_hash(path)}

@@ -17,9 +17,10 @@ from core.project_configuration import (
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
-from simulation.simulation_environment import HISTORY_WINDOW_SAMPLES, Model2Environment
+from simulation.simulation_environment import Model2Environment
+from simulation.trajectory_replay import HISTORY_WINDOW_SAMPLES
 from simulation.task_generation import TASK_TYPES
-from network.communication_model import CommunicationModel
+from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
 from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
@@ -30,7 +31,7 @@ from uav.uav_mobility_controller import MotionParameters, joint_trajectory
 from preparation.prepare_task_arrivals import validate_arrival_archive
 
 
-CALIBRATION_CANDIDATE_SCHEMA = 3
+CALIBRATION_CANDIDATE_SCHEMA = 4
 CALIBRATION_PUBLICATION_SCHEMA = 1
 CALIBRATION_PUBLICATION_CONFIG = 'publication_configuration.json'
 CALIBRATION_CACHE_TRIGGER_POLICIES = ('hit-level', 'hit-or-gap-rising-edge')
@@ -299,11 +300,13 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
     if schema_version in (1, 2):
         paths.update((project_path, resolved_path(root, project['experiment']['ga_selection']['source_path'])))
         names.extend(('模型2.pdf', 'optimization/offloading_ga.py', 'optimization/solve_snapshot.py'))
-    if schema_version in (2, CALIBRATION_CANDIDATE_SCHEMA):
+    if schema_version in (2, 3, CALIBRATION_CANDIDATE_SCHEMA):
         paths.add(resolved_path(root, calibration['frozen_task_records_path']))
         paths.add(traffic.parent.parent/'config/network_config.json')
         names.extend(('core/parameter_initialization.py', 'network/urban_propagation.py',
                       'network/urban_adaptation.py', 'simulation/rsu_service_popularity.py'))
+    if schema_version == CALIBRATION_CANDIDATE_SCHEMA:
+        names.extend(('simulation/trajectory_replay.py', 'simulation/cache_manager.py'))
     if schema_version == 2:
         names.extend(('core/system_configuration.py', 'simulation/request_prewarm.py'))
     paths.update(root/name for name in names)
@@ -313,7 +316,7 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
 def validate_calibration_candidate(root, project_path, project, topology_id, candidate):
     """核对当前计算来源，同时保留旧候选的原始登记口径。"""
     version = candidate.get('schema_version')
-    if (type(version) is not int or version not in (1, 2, CALIBRATION_CANDIDATE_SCHEMA)
+    if (type(version) is not int or version not in (1, 2, 3, CALIBRATION_CANDIDATE_SCHEMA)
             or candidate.get('status') != 'candidate_only_approval_required'
             or candidate.get('formal_reference_frozen') is not False
             or not isinstance(candidate.get('calibration_id'), str) or not candidate['calibration_id'].strip()):
@@ -367,7 +370,7 @@ def validate_calibration_candidate(root, project_path, project, topology_id, can
                    (candidate['frozen_task_records_sha256'], calibration_task['canonical_task_batch_sha256'],
                     task['canonical_task_batch_sha256']))):
         raise ConfigurationError('Calibration candidate differs from the active dataset, topology, protocol or task batch')
-    if version in (2, CALIBRATION_CANDIDATE_SCHEMA):
+    if version in (2, 3, CALIBRATION_CANDIDATE_SCHEMA):
         git = candidate['git']
         configuration_digest = identity.get('configuration_sha256')
         if (not isinstance(git.get('commit'), str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', git['commit'])
@@ -405,7 +408,7 @@ def read_approved_calibration_candidate(root, project_path, project, topology_id
     if digest != expected_sha256:
         raise ConfigurationError('Approved calibration candidate SHA256 does not match its file')
     candidate = json.loads(raw.decode('utf-8-sig'))
-    if candidate.get('schema_version') != CALIBRATION_CANDIDATE_SCHEMA:
+    if candidate.get('schema_version') not in (3, CALIBRATION_CANDIDATE_SCHEMA):
         raise ConfigurationError('Urban publication requires a current scoped calibration candidate')
     hashes = validate_calibration_candidate(root, project_path, project, topology_id, candidate)
     return candidate, {**hashes, candidate_path: digest}
@@ -847,10 +850,10 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                       '.energy.reference_energy_j:')
         issues.extend('topology.' + item for item in topology.missing_parameters
                       if not standalone or not any(field in item for field in joint_only))
-        node_ids = tuple(n.node_id for n in topology.edge_nodes)
+        node_ids = tuple(topology.edge_index_by_id)
         uav_ids = tuple(n.node_id for n in topology.uavs)
         try:
-            communication = CommunicationModel(topology.communication_parameters(system.get('communication', {}), project_root=root))
+            communication = CommunicationModel(communication_parameters_for_topology(topology, system.get('communication', {}), project_root=root))
             for n in topology.edge_nodes:
                 issues.extend(f'system.communication.{field}' for field in communication.parameters.missing_gain_parameters(n))
         except (ValueError, TypeError, KeyError) as error:
