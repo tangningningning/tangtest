@@ -246,7 +246,7 @@
         ]
       },
       "uav": {
-        "count": 3,
+        "count": 2,
         "constraints": {
           "minimum_horizontal_separation_m": 50
         },
@@ -292,41 +292,6 @@
             "position": {
               "x_m": 393.5,
               "y_m": 133.5,
-              "z_m": 50
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 6000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 68800000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 8000000,
-              "uplink_noise_power_w": 4e-14,
-              "node_transmit_power_w": null,
-              "max_3d_distance_m": 190.5255888325765
-            },
-            "mobility": {
-              "maximum_horizontal_speed_m_per_s": 15
-            },
-            "energy": {
-              "movement_j_per_meter": 9.2358636064,
-              "reference_energy_j": 138.5379540964
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
-            }
-          },
-          {
-            "id": "UAV:U2",
-            "enabled": true,
-            "position": {
-              "x_m": 263.5,
-              "y_m": 393.5,
               "z_m": 50
             },
             "compute": {
