@@ -252,9 +252,11 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
                         initial[identifier] = {f: int(f in services) for f in service_ids}
             if kind == 'rsu':
                 field = label+'.communication.coverage_radius_m'
-                radius = communication.get('coverage_radius_m')
-                if (type(radius) not in (int, float) or radius != 300.0):
-                    fail(field, f'formal RSU coverage must be a finite 300 m, got {radius!r}')
+                radius = number(communication.get('coverage_radius_m'), field)
+                if radius is None:
+                    fail(field, 'a positive coverage radius is required')
+                elif rsus and radius != rsus[0].communication_radius_m:
+                    fail(field, 'active RSUs must share the same configured coverage radius')
                 else:
                     rsus.append(RSUConfig(identifier, identifier.partition(':')[2], xy, float(radius), capacity, compute))
             else:

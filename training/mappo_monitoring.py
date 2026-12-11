@@ -65,7 +65,6 @@ def episode_monitoring(rows, collector, record, motion):
     metrics = [row['training_monitoring'] for row in rows]
     resources = [m['resource_utilization'] for m in metrics]
     monitoring = {
-        'task_completion_rate': sum(m['completed_tasks'] for m in metrics)/sum(r['task_count'] for r in rows),
         'mean_resource_utilization': {
             name: {node: math.fsum(r[name][node] for r in resources)/len(resources) for node in resources[0][name]}
             for name in ('cpu_by_node', 'edge_bandwidth_by_node')
@@ -103,18 +102,9 @@ def _number(value, spec='.3f'):
     return format(value, spec) if value is not None else 'n/a'
 
 
-def _completion(summary):
-    tasks = summary['tasks_evaluated']
-    monitoring = summary.get('training_monitoring')
-    if monitoring is not None:
-        return round(tasks*monitoring['task_completion_rate']), tasks
-    # 回合成功返回前，逐槽核对任务集合与时延结果一一对应。
-    return tasks, tasks
-
-
-def _performance(return_text, completion, delay, normalized_delay, actual_hit, expected_hit):
-    return (f'Return {return_text} | Completion {_number(completion, ".2%")}'
-            f' | Delay {delay:.3f}s | NormDelay {normalized_delay:.3f} | Hit {actual_hit:.2%}/{expected_hit:.2%}')
+def _performance(return_text, evaluated_tasks, delay, normalized_delay, actual_hit, expected_hit):
+    return (f'Return {return_text} | Evaluated Tasks {evaluated_tasks}'
+            f' | Static Delay {delay:.3f}s | NormDelay {normalized_delay:.3f} | Hit {actual_hit:.2%}/{expected_hit:.2%}')
 
 
 def print_episode(number, total, summary):
@@ -123,8 +113,7 @@ def print_episode(number, total, summary):
         reason = ' '.join(str(summary.get('reason', 'see diagnostics.jsonl')).splitlines())
         print_progress(f'{heading} | {summary["status"]} | {reason}')
         return
-    completed, tasks = _completion(summary)
-    detail = _performance(f'{summary["cumulative_utility"]:.3f}', completed/tasks if tasks else None,
+    detail = _performance(f'{summary["cumulative_utility"]:.3f}', summary['tasks_evaluated'],
                           summary['mean_completion_delay_s'], summary['mean_normalized_delay'],
                           summary['mean_actual_hit_rate'], summary['mean_expected_hit_rate'])
     print_progress(f'{heading} {detail}')
@@ -133,10 +122,8 @@ def print_episode(number, total, summary):
 def development_summary(outcomes):
     summaries = [outcome.summary for outcome in outcomes]
     returns = [s['cumulative_utility'] for s in summaries]
-    counts = [_completion(summary) for summary in summaries]
-    rates = [completed/total for completed, total in counts if total]
     average_return = mean(returns)
-    detail = _performance(f'{average_return:.3f}±{pstdev(returns):.3f}', mean(rates) if rates else None,
+    detail = _performance(f'{average_return:.3f}±{pstdev(returns):.3f}', sum(s['tasks_evaluated'] for s in summaries),
                           mean(s['mean_completion_delay_s'] for s in summaries),
                           mean(s['mean_normalized_delay'] for s in summaries),
                           mean(s['mean_actual_hit_rate'] for s in summaries),
@@ -177,9 +164,15 @@ def print_ppo(number, total, metrics):
     heading = f'[PPO {number:03d}/{total:03d}]'
     if metrics['skipped']:
         reason = metrics.get('reason') or f'{metrics.get("event_count", 0)} cache events'
-        print_progress(f'{heading} Skipped ({reason})')
+        print_progress(f'{heading} Skipped ({reason}) | Updates {metrics["ppo_update_count"]}')
         return
     last = metrics['epochs'][-1]
     policy_loss = mean(last['actor_losses'].values())
+    actor_norms = [norm for norm in last['actor_gradient_norms'].values() if norm is not None]
     print_progress(f'{heading} PolicyLoss {policy_loss:.4f} | ValueLoss {last["critic_loss"]:.4f}'
-                   f' | Entropy {_number(last.get("entropy"), ".4f")}')
+                   f' | Entropy {last["entropy"]:.4f} | ApproxKL {last["approximate_kl"]:.6f}'
+                   f' | ClipFraction {last["clip_fraction"]:.2%}'
+                   f' | GradNorm Actor/Critic {_number(mean(actor_norms) if actor_norms else None, ".4f")}'
+                   f'/{_number(last["critic_gradient_norm"], ".4f")}'
+                   f' | LR Actor/Critic {mean(last["actor_learning_rates"].values()):.3g}'
+                   f'/{last["critic_learning_rate"]:.3g} | Updates {metrics["ppo_update_count"]}')

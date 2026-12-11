@@ -38,7 +38,6 @@ def slot_monitoring(slot, evaluation, lookahead, bandwidth_by_node):
             edge_bandwidth[link.node_id] += link.bandwidth_hz
     search = (lookahead or {}).get('search_summary') or {}
     return {
-        'completed_tasks': len(evaluation.task_delays),
         'resource_utilization': {
             'cpu_by_node': {node.node_id: cpu[node.node_id]/node.compute_capacity_cycle_per_s
                             for node in (*slot.rsus, *slot.uavs)}

@@ -10,7 +10,7 @@ import math
 
 import torch
 
-from training.cache_lstm_mappo import (slot_local_inputs, global_features, cache_update_cost,
+from training.cache_lstm_mappo import (cache_action_distribution, slot_local_inputs, global_features, cache_update_cost,
                               system_utility, positive)
 from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
 from simulation.cache_manager import supply_gap_value
@@ -257,7 +257,7 @@ def validate_lambda_gae(value):
         raise ValueError('lambda_gae must be explicitly configured in [0,1]')
 
 
-def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False):
+def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False, *, entropy_by_node=None):
     """从零状态重算完整循环计算图，保持已采样动作不变。"""
     if not episode.terminal:
         raise ValueError('Need a complete terminal episode')
@@ -280,6 +280,11 @@ def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False
                 if masks != event.masks[node]:
                     raise ValueError('Recorded action-prefix masks cannot be restored')
                 result[node].append(logp)
+                if entropy_by_node is not None:
+                    with torch.no_grad():
+                        _, scores = cache_action_distribution(actor, state[0], sizes, capacities[node])
+                        log_probabilities = scores.log_softmax(dim=0)
+                        entropy_by_node[node].append(float(-(log_probabilities.exp()*log_probabilities).sum()))
     return result
 
 
@@ -355,15 +360,24 @@ class CachePPOTrainer:
                           for n in self.networks.node_ids} for e in episodes)
         self.last_targets = targets
         summaries = []
-        for epoch in range(self.parameters.epochs):
-            replayed = [replay_episode(self.networks, e, self.sizes, self.capacities) for e in episodes]
+        for _ in range(self.parameters.epochs):
+            entropies = {node: [] for node in self.networks.node_ids}
+            replayed = [
+                replay_episode(self.networks, episode, self.sizes, self.capacities, entropy_by_node=entropies)
+                for episode in episodes
+            ]
             actor_losses = {}
             actor_gradient_norms = {}
+            approximate_kl_by_node = {}
+            clip_fraction_by_node = {}
             for node in self.networks.node_ids:
                 terms = []
+                log_ratios = []
                 for logs, episode_targets, old in zip(replayed, targets, old_logs):
                     for logp, target, old_logp in zip(logs[node], episode_targets, old[node]):
-                        ratio = torch.exp(logp - old_logp)
+                        log_ratio = logp - old_logp
+                        ratio = log_ratio.exp()
+                        log_ratios.append(log_ratio.detach())
                         advantage = logp.new_tensor(target.advantage)
                         terms.append(torch.minimum(ratio*advantage,
                             ratio.clamp(1-self.parameters.clip_epsilon, 1+self.parameters.clip_epsilon)*advantage))
@@ -374,6 +388,10 @@ class CachePPOTrainer:
                 norm = float(torch.nn.utils.clip_grad_norm_(self.networks.actors[node].parameters(),
                                                            self.parameters.gradient_clip_norm))
                 actor_gradient_norms[node] = norm if math.isfinite(norm) else None
+                log_ratios = torch.stack(log_ratios)
+                approximate_kl_by_node[node] = float((log_ratios.expm1() - log_ratios).mean())
+                clipped = (log_ratios.expm1().abs() > self.parameters.clip_epsilon)
+                clip_fraction_by_node[node] = float(clipped.float().mean())
                 optimizer.step()
                 actor_losses[node] = float(loss.detach())
             errors = []
@@ -387,7 +405,20 @@ class CachePPOTrainer:
             critic_norm = float(torch.nn.utils.clip_grad_norm_(self.networks.critic.parameters(),
                                                               self.parameters.gradient_clip_norm))
             self.critic_optimizer.step()
-            summaries.append({'actor_losses': actor_losses, 'critic_loss': float(critic_loss.detach()),
-                              'actor_gradient_norms': actor_gradient_norms,
-                              'critic_gradient_norm': critic_norm if math.isfinite(critic_norm) else None})
+            entropy_by_node = {node: math.fsum(values)/len(values) for node, values in entropies.items()}
+            actor_count = len(self.networks.node_ids)
+            summaries.append({
+                'actor_losses': actor_losses, 'critic_loss': float(critic_loss.detach()),
+                'entropy': math.fsum(entropy_by_node.values())/actor_count,
+                'entropy_by_node': entropy_by_node,
+                'approximate_kl': math.fsum(approximate_kl_by_node.values())/actor_count,
+                'approximate_kl_by_node': approximate_kl_by_node,
+                'clip_fraction': math.fsum(clip_fraction_by_node.values())/actor_count,
+                'clip_fraction_by_node': clip_fraction_by_node,
+                'actor_gradient_norms': actor_gradient_norms,
+                'critic_gradient_norm': critic_norm if math.isfinite(critic_norm) else None,
+                'actor_learning_rates': {node: opt.param_groups[0]['lr']
+                                         for node, opt in self.actor_optimizers.items()},
+                'critic_learning_rate': self.critic_optimizer.param_groups[0]['lr'],
+            })
         return {'skipped': False, 'event_count': count, 'epochs': summaries}

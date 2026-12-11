@@ -1,0 +1,65 @@
+{
+  "status": "frozen",
+  "batch_origin": "replacement",
+  "batch_id": "calibration_1h:replacement:2026120301:2424eaf8e736",
+  "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+  "task_seed": 2026120301,
+  "windows": [
+    {
+      "split_id": "calibration_1h",
+      "start_s": 25801,
+      "end_s": 29400,
+      "active_slots": 3600,
+      "empty_slots": 0,
+      "generated_tasks": 99984
+    }
+  ],
+  "actual_task_count": 99984,
+  "tasks_by_service": {
+    "1": 28248,
+    "2": 16211,
+    "3": 11694,
+    "4": 9000,
+    "5": 7681,
+    "6": 6714,
+    "7": 5966,
+    "8": 5278,
+    "9": 4738,
+    "10": 4454
+  },
+  "service_slots": {
+    "1": 3600,
+    "2": 3544,
+    "3": 3431,
+    "4": 3293,
+    "5": 3143,
+    "6": 2987,
+    "7": 2862,
+    "8": 2711,
+    "9": 2592,
+    "10": 2545
+  },
+  "task_columns": [
+    "split_id",
+    "source_time_s",
+    "task_id",
+    "vehicle_id",
+    "service_id",
+    "data_bits",
+    "cpu_cycles"
+  ],
+  "task_generation": {
+    "entry_point": "task_generation.py:TaskGenerator.generate_slot_tasks",
+    "zipf_exponent": 0.8,
+    "slot_duration_s": 1.0,
+    "requests_per_active_vehicle_per_slot": 1,
+    "vehicle_order": "vehicle_id lexical"
+  },
+  "vehicle_trajectory_path": "data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv",
+  "vehicle_trajectory_sha256": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+  "task_generator_sha256": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
+  "split_manifest_sha256": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+  "configuration_basis_sha256": "38591f16e687bbda45887f8516ee1afc04741494718a9b59c1ca55d227f1ad86",
+  "canonical_task_batch_sha256": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c",
+  "source_task_manifest_sha256": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31"
+}

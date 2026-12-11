@@ -24,7 +24,7 @@
       }
     },
     "task_arrivals": {
-      "dataset_id": "model2_a1_gaB_20261203_v1",
+      "dataset_id": "model2_a1_gaB_20261203_6rsu_2uav_v2",
       "split_id": "development_1h",
       "task_seed": 20261203,
       "ga_snapshot_stride_s": 60
@@ -99,7 +99,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 300
+              "coverage_radius_m": 260
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -126,7 +126,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 300
+              "coverage_radius_m": 260
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -153,7 +153,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 300
+              "coverage_radius_m": 260
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -180,7 +180,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 300
+              "coverage_radius_m": 260
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -207,7 +207,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 300
+              "coverage_radius_m": 260
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -234,7 +234,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 300
+              "coverage_radius_m": 260
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -375,7 +375,7 @@
       "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
       "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
       "frozen_bundle_manifest_path": "data/a1_10h_frozen_bundle_manifest.json",
-      "feature_statistics_id": "8d2458cbb26888e133256a8acf9fb824293d038aec3fa7f4aa382f9932c6f724",
+      "feature_statistics_id": "41b38b9ec362a1baaaae5a9ad02a1ceaa04a6b61e72582df0c328601a06b3806",
       "feature_statistics_frozen": true,
       "feature_statistics_training_split_ids": [
         "train_6h"
@@ -395,7 +395,10 @@
         "run": [
           {
             "split_id": "development_1h",
-            "window_time_s": [22201, 22260],
+            "window_time_s": [
+              22201,
+              22260
+            ],
             "task_seed": 20261203,
             "torch_seed": 20261203
           }
@@ -410,8 +413,8 @@
     "reference_calibration": {
       "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
-      "output_directory": "results/model2/A1_10h/calibration",
-      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v4.json",
+      "output_directory": "results/model2/A1_10h/calibration/published_v6",
+      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v6.json",
       "frozen_task_manifest_path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
       "frozen_task_records_path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
       "event_threshold_manifest_path": "results/model2/A1_10h/calibration/legacy_event_threshold_source.json"
@@ -450,7 +453,8 @@
     },
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
-    "training_feature_statistics_path": "results/model2/A1_10h/calibration/training_feature_statistics_10_8_v4.json",
+    "training_feature_statistics_path": "results/model2/A1_10h/calibration/published_v5/training_feature_statistics_6_2_v5.json",
+    "training_feature_statistics_sha256": "7a36b1917c4a00cbd2042960368fac207287d0605f1f6e00dbc56615d3e1c986",
     "training_feature_collection": {
       "geometry": "fixed_initial_topology",
       "approval_reference": "本阶段授权离线准备节点训练统计，使用 train_6h 全窗和冻结初始几何",
@@ -536,7 +540,7 @@
       }
     },
     "control": {
-      "load_imbalance_threshold": 1.937066666666667,
+      "load_imbalance_threshold": 2.8138666666666667,
       "coordination_rounds": 2
     },
     "forward_evaluation": {
@@ -548,12 +552,12 @@
       "task_reference": {
         "mode": "by_service",
         "by_service_s": {
-          "1": 4.212200562423911,
-          "2": 3.7876793221757143,
-          "3": 3.2974617150689194,
-          "4": 2.8251590242282556,
-          "5": 2.391498522038694,
-          "6": 2.00806957295167,
+          "1": 5.099252662075394,
+          "2": 4.52436529356747,
+          "3": 3.962505670215618,
+          "4": 3.3940870078930843,
+          "5": 2.8379481245929816,
+          "6": 1.379091085735202,
           "7": 5.68662085918746,
           "8": 4.196275746678602,
           "9": 2.794514297275819,

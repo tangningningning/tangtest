@@ -6,6 +6,7 @@
 /reports/archive/checkpoint_compat/*.json -text
 /task_generation.py -text
 /data/model2_preparation/**/dataset_manifest.json -text
+/data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_6rsu_2uav_v2/task_records.jsonl -text
 /data/model2_preparation/**/split_manifest.json -text
 /data/model2_preparation/**/training_xy_statistics.json -text
 /data/artifact_inventory.json -text
@@ -16,6 +17,7 @@
 /data/sumo/scenario_A_3x3/network/scenario_A.net.xml -text
 /reports/GA-KKT正式参数建议_v2.json -text
 /results/model2/A1_10h/calibration/*.json text eol=lf
+/results/model2/A1_10h/calibration/published_v5/*.json -text
 /results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl -text
 /results/model2/A1_10h/mappo/*.json text eol=lf
 

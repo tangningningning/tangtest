@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 import math
+from statistics import quantiles
 from time import perf_counter
 
 from informer.informer_predictor import extract_histories
@@ -228,6 +229,7 @@ def run_complete_episode(components, log, episode_id):
         total = math.fsum(r['system_utility'] for r in rows)
         if not math.isclose(total, math.fsum(record.rewards), abs_tol=1e-10, rel_tol=1e-10):
             raise ValueError('Logged rewards differ from complete episode rewards')
+        task_delays = [delay['completion_delay_s'] for r in rows for delay in r['task_results'].values()]
         summary = {'episode_id': episode_id, 'status': 'completed', 'slots': len(rows),
             'episode_wall_seconds': perf_counter()-started,
             'seconds_by_stage': {name: math.fsum(r['seconds_by_stage'][name] for r in rows)
@@ -241,9 +243,9 @@ def run_complete_episode(components, log, episode_id):
             'mean_actual_hit_rate': math.fsum(r['actual_hit_rate'] for r in rows)/len(rows),
             'mean_normalized_delay': math.fsum(r['normalized_mean_delay'] for r in rows)/len(rows),
             'mean_completion_delay_s': math.fsum(r['mean_completion_delay_s'] for r in rows)/len(rows),
-            'mean_task_weighted_completion_delay_s': math.fsum(
-                delay['completion_delay_s'] for r in rows for delay in r['task_results'].values()
-            ) / sum(r['task_count'] for r in rows),
+            'mean_task_weighted_completion_delay_s': math.fsum(task_delays)/len(task_delays),
+            'p95_static_task_delay_s': (quantiles(task_delays, n=100, method='inclusive')[94]
+                                       if len(task_delays) > 1 else task_delays[0]),
             'mean_cache_update_cost': math.fsum(r['cache_update_cost'] for r in rows)/len(rows),
             'mean_uav_movement_cost': math.fsum(r['previous_actual_movement_cost'] for r in rows)/len(rows),
             'cache_events': sum(r['cache_event'] for r in rows),
@@ -251,7 +253,8 @@ def run_complete_episode(components, log, episode_id):
             'uav_events': sum(r['uav_event'] for r in rows),
             'nonzero_motion_intervals': sum(any(math.hypot(*v)>0 for v in (r['interval_velocities'] or {}).values()) for r in rows),
             'mean_node_loads': {n: math.fsum(r['node_loads'][n] for r in rows)/len(rows) for n in rows[0]['node_loads']},
-            'tasks_evaluated': sum(r['task_count'] for r in rows),
+            'tasks_arrived': sum(r['task_count'] for r in rows),
+            'tasks_evaluated': len(task_delays),
             'task_semantics': 'Independent static per-slot completion delays; no queue/deadline or carried task',
             'ppo_metrics': None}
         motion_metrics = None

@@ -24,7 +24,8 @@ from training.mappo_monitoring import (
 )
 
 
-def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None, *, episode_offset, episode_total):
+def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None, *, episode_offset, episode_total,
+                           previous_ppo_updates):
     """同一旧策略完整采集后才调用原PPO；任一中断使本批不更新。"""
     fingerprint = system.networks.fingerprint()
     episode_ids = [f'{batch_id}-episode-{i+1}' for i in range(len(jobs))]
@@ -70,6 +71,7 @@ def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None, *
     started = perf_counter()
     metrics = (trainer.update([o.record for o in outcomes]) if len(outcomes) == batch_size
                else {'skipped': True, 'reason': 'training_budget_remainder'})
+    metrics['ppo_update_count'] = previous_ppo_updates + int(not metrics['skipped'])
     ppo_seconds = perf_counter()-started
     updated_fingerprint = system.networks.fingerprint()
     log.write('training', {'batch_id': batch_id, 'episode_ids': [o.episode_id for o in outcomes],
@@ -220,12 +222,12 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                 batch_jobs = jobs[start:completed]
                 collected, metrics, updated_fingerprint = collect_training_batch(
                     system, batch_jobs, batch, batch_id, trainer, workers,
-                    episode_offset=start, episode_total=end)
+                    episode_offset=start, episode_total=end, previous_ppo_updates=progress.ppo_updates)
                 if metrics is None or len(collected) != size:
                     raise ConfigurationError(f'{batch_id} interrupted before a complete rollout batch; see diagnostics')
                 batch.policy_fingerprint = updated_fingerprint
+                progress.ppo_updates = metrics['ppo_update_count']
                 if not metrics['skipped']:
-                    progress.ppo_updates += 1
                     progress.trained = True
                     progress.training_split_ids = sorted(
                         set(progress.training_split_ids).union(j['split_id'] for j in batch_jobs))
