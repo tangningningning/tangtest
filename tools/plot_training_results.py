@@ -20,8 +20,6 @@ TRAIN_FIELDS = (
     'mean_weighted_cache_cost', 'mean_weighted_movement_cost', 'cache_update_count',
     'uav_control_count', 'episode_runtime_s',
 )
-DEV_FIELDS = ('training_episodes', 'evaluation_episodes', 'mean_system_utility',
-              'best_trained_utility_so_far', 'is_best_trained_policy', 'policy_trained')
 TRAINING_FIGURES = (
     ('01_system_utility', 'Average System Utility', (('mean_system_utility', 'System utility'),)),
     ('02_task_completion_delay', 'Average Task Completion Delay (s)',
@@ -193,15 +191,13 @@ def _indexed(entries, field):
 
 
 def read_training_curves(run_dir, notice=print):
-    """只从正式训练边界、完整回合以及正式开发评价提取曲线。"""
+    """只从正式训练边界和完整训练回合提取曲线。"""
     run_dir = Path(run_dir).resolve()
     mode = _snapshot(run_dir).get('mode')
     if mode != 'train':
         notice(f'No formal MAPPO training data in {run_dir} (mode: {mode or "unknown"}).')
-        return [], []
-    train, development = [], []
-    trained = False
-    best_trained = None
+        return []
+    train = []
     future_slot_fields = ('mean_completion_delay_s', 'mean_task_weighted_completion_delay_s',
                           'mean_normalized_delay', 'mean_expected_hit_rate', 'mean_actual_hit_rate',
                           'mean_cache_update_cost', 'mean_uav_movement_cost', 'cache_events', 'uav_events',
@@ -210,10 +206,7 @@ def read_training_curves(run_dir, notice=print):
     for directory, snapshot, start, end, size in _lineage(run_dir):
         summaries = _indexed(training_result_records(directory, 'episodes.jsonl', end), 'episode_id')
         updates = _indexed(training_result_records(directory, 'training.jsonl', end), 'batch_id')
-        evaluations = _indexed(training_result_records(directory, 'model_selection.jsonl', end), 'training_episodes')
-        selected_summaries, valid_evaluations = [], []
-        trained |= (snapshot.get('policy_training_provenance') or {}).get('trained') is True
-        expected_selection_count = len(snapshot.get('model_selection_episodes') or ())
+        selected_summaries = []
         for completed in range(start + size, end + 1, size):
             batch = f'batch-{completed // size}'
             ids = [f'{batch}-episode-{i + 1}' for i in range(size)]
@@ -223,18 +216,7 @@ def read_training_curves(run_dir, notice=print):
                     or not all(_complete(summaries.get(identifier, {})) for identifier in ids)):
                 notice(f'Skipping {directory.name}/{batch}: incomplete or inconsistent committed batch logs.')
                 continue
-            trained |= metrics['skipped'] is False
             selected_summaries.extend((completed-size+i+1, summaries[identifier]) for i, identifier in enumerate(ids))
-            evaluation = evaluations.get(completed)
-            if evaluation is not None:
-                count = evaluation.get('evaluation_episodes')
-                score = _finite(evaluation.get('mean_utility_per_slot'))
-                if (type(count) is int and count > 0 and score is not None
-                        and (not expected_selection_count or count == expected_selection_count)):
-                    evaluated_trained = evaluation.get('policy_trained', trained) is True
-                    valid_evaluations.append((completed, count, score, evaluated_trained))
-                else:
-                    notice(f'Skipping {directory.name} development evaluation at episode {completed}: invalid log.')
         if selected_summaries and any(_weight(snapshot, field) is None for field in ('beta_cache', 'beta_movement')):
             notice(f'Missing adjustment weights in {directory.name}; unavailable weighted costs remain blank.')
         need = {s['episode_id']: [] for _, s in selected_summaries
@@ -245,14 +227,7 @@ def read_training_curves(run_dir, notice=print):
                     need[row['episode_id']].append(row)
         for number, summary in selected_summaries:
             train.append(episode_metrics(number, summary, need.get(summary['episode_id'], ()), snapshot))
-        for completed, count, score, evaluated_trained in valid_evaluations:
-            improved = evaluated_trained and (best_trained is None or score > best_trained)
-            if improved:
-                best_trained = score
-            development.append(dict(training_episodes=completed, evaluation_episodes=count,
-                                    mean_system_utility=score, best_trained_utility_so_far=best_trained,
-                                    is_best_trained_policy=improved, policy_trained=evaluated_trained))
-    return train, development
+    return train
 
 
 def with_moving_averages(rows, window):
@@ -309,36 +284,19 @@ def _draw_training(axes, rows, series, window, percent):
                           label=f'{label} (raw)' if raw else f'{label} ({window}-episode average)')
 
 
-def _draw_development(axes, rows):
-    episodes = [r['training_episodes'] for r in rows]
-    axes.plot(episodes, [r['mean_system_utility'] for r in rows], 'o-', color='#245b83',
-              linewidth=1.9, markersize=4, label='Development utility')
-    best_rows = [r for r in rows if r['is_best_trained_policy']]
-    if best_rows:
-        axes.step(episodes, [math.nan if r['best_trained_utility_so_far'] is None
-                             else r['best_trained_utility_so_far'] for r in rows],
-                  where='post', color='#555555', linestyle='--', linewidth=1.8, label='Best trained so far')
-        best = best_rows[-1]
-        axes.plot(best['training_episodes'], best['mean_system_utility'], marker='*',
-                  color='#ac4b23', markersize=11, linestyle='None', label='Best trained policy')
-
-
-def write_results(run_dir, train, development, window=20, notice=print):
+def write_results(run_dir, train, window=20, notice=print):
     """只在有指标数据时输出对应图，报告缺失项并保留 CSV 空值。"""
     train = with_moving_averages(train, window)
     data = Path(run_dir) / 'plot_data'
     data.mkdir(parents=True, exist_ok=True)
     _csv(data / 'training_curves.csv', (*TRAIN_FIELDS, *(f'{f}_ma{window}' for f in TRAIN_FIELDS[1:])), train)
-    _csv(data / 'development_curves.csv', DEV_FIELDS, development)
     if not train:
         notice('No completed, committed training episodes. Training figures skipped.')
     else:
         missing = [f for f in TRAIN_FIELDS if any(r[f] is None for r in train)]
         if missing:
             notice(f'Unavailable training fields are blank: {", ".join(missing)}.')
-    if not development:
-        notice('No completed development evaluations. Development figure skipped.')
-    if not train and not development:
+    if not train:
         return 0
 
     import matplotlib
@@ -355,21 +313,15 @@ def write_results(run_dir, train, development, window=20, notice=print):
     count = 0
     with plt.rc_context(style):
         plans = [(name, 'Episode', label, series) for name, label, series in TRAINING_FIGURES]
-        plans.append(('05_development_utility', 'Training Episodes', 'Average Development Utility', ()))
         for name, xlabel, ylabel, series in plans:
             if series and not any(r[field] is not None for r in train for field, _ in series):
                 if train:
                     notice(f'{name}: no valid observations. Figure skipped.')
                 continue
-            if not series and not development:
-                continue
             figure, axes = plt.subplots(figsize=(7, 5), layout='constrained')
             try:
                 percent = name == '03_service_hit_rate'
-                if series:
-                    _draw_training(axes, train, series, window, percent)
-                else:
-                    _draw_development(axes, development)
+                _draw_training(axes, train, series, window, percent)
                 axes.set(xlabel=xlabel, ylabel=ylabel)
                 if percent:
                     axes.set_ylim(0, 100)
@@ -386,7 +338,7 @@ def write_results(run_dir, train, development, window=20, notice=print):
     return count
 
 
-def write_batch_diagnostics(run_dir, train, development):
+def write_batch_diagnostics(run_dir, train):
     """沿正式提交边界绘制训练、损失、缓存及运动诊断。"""
     import matplotlib
     matplotlib.use('Agg')
@@ -435,8 +387,7 @@ def write_batch_diagnostics(run_dir, train, development):
 
     with plt.rc_context({'font.family':'serif','pdf.fonttype':42,'axes.spines.top':False,'axes.spines.right':False}):
         save('01_batch_utility',[('Mean utility',[
-            (numbers,[r['mean_system_utility'] for r in train],'Training'),
-            ([r['training_episodes'] for r in development],[r['mean_system_utility'] for r in development],'Development')])],
+            (numbers,[r['mean_system_utility'] for r in train],'Training')])],
             'Training episode')
         epochs = list(range(1,len(updates)+1))
         save('02_batch_ppo_losses',[
@@ -490,7 +441,7 @@ class TrainingPlotUpdates:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Plot committed MAPPO training and development results.')
+    parser = argparse.ArgumentParser(description='Plot committed MAPPO training results.')
     parser.add_argument('--run-dir', type=Path, required=True)
     parser.add_argument('--smooth-window', type=int, default=20)
     parser.add_argument('--batch-diagnostics', action='store_true', help='Plot four committed-batch diagnostic figures')
@@ -504,13 +455,13 @@ def main(argv=None):
         if mode != 'train':
             print(f'No formal MAPPO training data in {args.run_dir} (mode: {mode or "unknown"}).')
             return 0
-        train, development = read_training_curves(args.run_dir, notice=lambda message: print(message, file=sys.stderr))
+        train = read_training_curves(args.run_dir, notice=lambda message: print(message, file=sys.stderr))
         if args.batch_diagnostics:
-            print(f'Wrote {write_batch_diagnostics(args.run_dir, train, development)} batch diagnostic figures (PDF and PNG).')
+            print(f'Wrote {write_batch_diagnostics(args.run_dir, train)} batch diagnostic figures (PDF and PNG).')
             return 0
-        count = write_results(args.run_dir, train, development, args.smooth_window)
+        count = write_results(args.run_dir, train, args.smooth_window)
     except (ValueError, KeyError, TypeError, OSError, ImportError) as error:
         print(f'Could not plot training results: {error}', file=sys.stderr)
         return 1
-    print(f'Wrote {count} training figures (PDF and PNG) and two curve CSV files.')
+    print(f'Wrote {count} training figures (PDF and PNG) and one curve CSV file.')
     return 0

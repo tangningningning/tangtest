@@ -198,7 +198,7 @@ def load_mappo_episode_plan(path, *, dataset_id, split_manifest_sha256, master_s
             or any(not isinstance(episodes[key], list) or not episodes[key]
                    for key in ('train', 'evaluate'))):
         raise ConfigurationError('MAPPO episode plan requires train and evaluate lists')
-    return episodes, hashlib.sha256(raw).hexdigest()
+    return {key: episodes[key] for key in ('train', 'evaluate')}, hashlib.sha256(raw).hexdigest()
 
 
 def cache_statistics_windows(system, splits, protocol=None):

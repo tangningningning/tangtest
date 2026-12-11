@@ -1,6 +1,7 @@
 """MAPPO 完整批次边界的保存和恢复。"""
 
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from hashlib import sha256
 from importlib.metadata import distributions
@@ -82,6 +83,14 @@ class TrainingProgress:
     stage: str = 'between_batches'
 
 
+def _training_configuration(documents):
+    """只忽略冻结配置中已经废弃的选模调度字段。"""
+    result = deepcopy(documents)
+    result['system']['execution']['episodes_by_mode'].pop('selection', None)
+    result['cache'].pop('training_schedule', None)
+    return result
+
+
 def training_identity(settings, source_files, rollout_workers):
     root = settings['root']
     return {
@@ -91,6 +100,7 @@ def training_identity(settings, source_files, rollout_workers):
         'jobs': settings['jobs'],
         'batch_size': settings['documents']['cache']['complete_episodes_per_batch'],
         'schedule': vars(settings['training_schedule']),
+        'model_configuration': _training_configuration(settings['documents']),
         'runtime': {'numpy': np.__version__, 'torch': str(torch.__version__),
                     'environment_sha256': runtime_environment_sha256(runtime_environment()),
                     'torch_cpu_threads': torch.get_num_threads(), 'rollout_workers': rollout_workers,
@@ -105,11 +115,10 @@ def _random_state():
             'torch_cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else []}
 
 
-def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=None, candidate=False):
+def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=None):
     """先持久化同目录临时文件，再原子替换前一完整边界。"""
     payload = {
-        'schema_version': 2, 'kind': ('model2_mappo_uncommitted_candidate' if candidate
-                                      else 'model2_mappo_training_boundary'), 'identity': identity,
+        'schema_version': 2, 'kind': 'model2_mappo_training_boundary', 'identity': identity,
         'progress': vars(progress),
         'networks': trainer.networks.state_dict(), 'policy_fingerprint': trainer.networks.fingerprint(),
         'actor_optimizers': {node: opt.state_dict() for node, opt in trainer.actor_optimizers.items()},
@@ -170,9 +179,7 @@ def restore_training_checkpoint(path, identity, trainer):
                 or commit['batch_id'] != boundary.get('batch_id')
                 or commit['policy_fingerprint'] != payload['policy_fingerprint']
                 or any(commit[key] != payload['progress'][key]
-                       for key in ('completed_episodes', 'ppo_updates', 'stage'))
-                or ('selection_count' in payload['progress']
-                    and commit.get('selection_count') != payload['progress']['selection_count'])):
+                       for key in ('completed_episodes', 'ppo_updates', 'stage'))):
             raise ValueError('Training checkpoint does not match its committed batch')
     elif run_snapshot(path.parent).get('mode') == 'train' and payload['progress']['completed_episodes']:
         end = list(result_jsonl(path.parent / 'training_boundaries.jsonl'))
@@ -183,25 +190,41 @@ def restore_training_checkpoint(path, identity, trainer):
         raise ValueError('Unsupported training checkpoint schema version')
     saved_identity = payload.get('identity')
     if saved_identity != identity:
-        # Historical boundaries include DEV jobs, DEV cadence and source fingerprints.
-        # These do not change the frozen TRAIN jobs or the optimizer state being resumed.
+        # 历史身份允许已删除的选模配置与编排源码不同，其余冻结输入及算法源码必须相同。
         saved_jobs = saved_identity.get('jobs') if isinstance(saved_identity, Mapping) else None
         current_jobs = identity['jobs']
         runtime = ('numpy', 'torch', 'environment_sha256', 'torch_cpu_threads',
                    'rollout_workers', 'ppo_epochs')
+        run = path.parent.parent.parent if boundary.get('result_layout') == ATOMIC_BATCH_LAYOUT else path.parent
+        old_configuration = run_snapshot(run).get('configurations')
+        old_inputs = saved_identity.get('inputs') if isinstance(saved_identity, Mapping) else None
+        old_code = saved_identity.get('code') if isinstance(saved_identity, Mapping) else None
+        cleanup_sources = {'code:simulation_runner.py', 'code:system_configuration.py',
+                           'code:training.py', 'code:mappo_checkpoint.py',
+                           'code:batch_results.py', 'code:plot_training_results.py'}
+        source_keys = (old_code.keys() | identity['code'].keys()) if isinstance(old_code, Mapping) else ()
+        input_keys = (old_inputs.keys() | identity['inputs'].keys()) if isinstance(old_inputs, Mapping) else ()
         if (not isinstance(saved_identity, Mapping)
                 or not isinstance(saved_jobs, list) or not saved_jobs
                 or saved_jobs != current_jobs[:len(saved_jobs)]
                 or len(saved_jobs) > len(current_jobs)
                 or saved_identity.get('batch_size') != identity['batch_size']
                 or not isinstance(saved_identity.get('schedule'), Mapping)
-                or saved_identity['schedule'].get('max_episodes') < len(saved_jobs)
+                or type(saved_identity['schedule'].get('max_episodes')) is not int
+                or not len(saved_jobs) <= saved_identity['schedule']['max_episodes'] <= identity['schedule']['max_episodes']
                 or not isinstance(saved_identity.get('runtime'), Mapping)
-                or any(saved_identity['runtime'].get(key) != identity['runtime'][key] for key in runtime)):
+                or any(saved_identity['runtime'].get(key) != identity['runtime'][key] for key in runtime)
+                or not isinstance(old_configuration, Mapping)
+                or _training_configuration(old_configuration) != identity['model_configuration']
+                or not isinstance(old_inputs, Mapping)
+                or any(old_inputs.get(key) != identity['inputs'].get(key) for key in input_keys
+                       if key != 'config/project_config.json')
+                or not isinstance(old_code, Mapping)
+                or any(old_code.get(key) != identity['code'].get(key) for key in source_keys
+                       if key not in cleanup_sources)):
             raise ValueError('Training checkpoint identity mismatch: '
                              + _identity_differences(saved_identity, identity))
     saved_progress = payload['progress']
-    legacy_selection = 'selection_count' in saved_progress
     progress = TrainingProgress(**{key: saved_progress[key] for key in vars(TrainingProgress())})
     size, count = identity['batch_size'], len(identity['jobs'])
     completed = progress.completed_episodes
@@ -209,10 +232,9 @@ def restore_training_checkpoint(path, identity, trainer):
             or type(progress.ppo_updates) is not int or not 0 <= progress.ppo_updates <= (completed + size - 1) // size):
         raise ValueError('Invalid completed batch progress in training checkpoint')
     expected_stage = 'completed' if completed == count else 'between_batches'
-    old_complete_prefix = (legacy_selection and progress.stage == 'completed'
+    old_complete_prefix = (progress.stage == 'completed'
                            and len(saved_identity['jobs']) == completed < count)
-    if (progress.stage != expected_stage and not old_complete_prefix
-            and not (legacy_selection and progress.stage == 'early_stopped')):
+    if progress.stage != expected_stage and not old_complete_prefix:
         raise ValueError('Training checkpoint stage does not match settled progress')
     progress.stage = expected_stage
     if set(payload['actor_optimizers']) != set(trainer.actor_optimizers):

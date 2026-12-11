@@ -404,8 +404,7 @@
           }
         ],
         "train": null,
-        "evaluate": null,
-        "selection": null
+        "evaluate": null
       },
       "output_directory": "results/model2/A1_10h",
       "episode_plan_path": "results/model2/A1_10h/mappo/episode_plan.json"

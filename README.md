@@ -8,16 +8,16 @@
 
 ### 从头训练
 
-正式训练前应确认 `validate --for-mode train` 显示 `ready=true`。预检核对冻结数据集、轨迹和划分身份；A1 的 `development_candidate` 来源说明随运行保留。当前 RSU/UAV 总上行带宽为 10/8 MHz，缓存采用已发布的命中率 EMA 水平触发。 [正式校准清单](results/model2/A1_10h/calibration/calibration_manifest.json) · [v4 校准来源](results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v4.json)
+正式训练前应确认 `validate --for-mode train` 显示 `ready=true`。预检核对冻结数据集、轨迹和划分身份；A1 的 `development_candidate` 来源说明随运行保留。当前有 6 个 RSU、2 架 UAV，RSU 覆盖半径为 300 m，上行带宽分别为 10/8 MHz。缓存采用节点—服务级剩余需求缺口 EMA 触发。[当前 v8 校准清单](results/model2/A1_10h/calibration/published_v8_node_service_unmet_demand_300m/calibration_manifest.json)。
 
 ```powershell
 conda activate adaptive_cache_mec
 python -B -u -X utf8 simulation_runner.py train --config config/project_config.json --rollout-workers 2
 ```
 
-以上命令从冻结计划的第一回合初始化。冻结计划包含 496 个 TRAIN 回合、20 个 DEV 选模回合和 20 个独立评价回合。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
+以上命令从冻结计划的第一回合初始化。正式训练执行 496 个 TRAIN 回合，每 8 回合完成一个批次，调用一次现有 PPO 更新并保存完整的 `batches/batch-XXXXXX/training_checkpoint.pt`，共 62 个批次。批次无有效缓存经验时仍保存完整恢复检查点。训练期不执行 DEV 评价。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
 
-训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新、DEV 选模和批次边界。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。默认关闭自动绘图；可显式加 `--auto-plot`，也可在训练结束后独立运行 `plot-training-results`。
+训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。完成全部训练后保存 `mappo_formal/cache_policy_final.pt`。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。默认关闭自动绘图；可显式加 `--auto-plot`，也可在训练结束后独立运行 `plot-training-results`。
 
 ### 开发回放与独立评价
 
@@ -25,20 +25,19 @@ python -B -u -X utf8 simulation_runner.py train --config config/project_config.j
 
 ```powershell
 python -B -X utf8 simulation_runner.py validate --for-mode run
-python -B -X utf8 simulation_runner.py validate --for-mode evaluate
+python -B -X utf8 simulation_runner.py validate --for-mode evaluate --policy-checkpoint results/model2/A1_10h/<run_id>/mappo_formal/cache_policy_final.pt
 ```
 
-两种模式均从 `runtime.policy.checkpoint_path` 读取已发布的正式策略。当前配置为空。新训练正常结算或达到早停条件，并选出训练后的策略时，在该运行目录发布 `mappo_formal/cache_policy_best.pt` 和同目录的 `metadata.json`。登记时核对发布运行的配置、冻结回合计划与 DEV 选模来源，并保留配对的元数据。
+独立评价需明确指定最终策略。当前 `runtime.policy.checkpoint_path` 为空；`evaluate` 可用 `--policy-checkpoint` 指向已完成训练运行的 `mappo_formal/cache_policy_final.pt`。最终策略配有同目录的 `metadata.json`。开发回放 `run` 使用正式配置中的策略路径。
 
 正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
 
-`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的前 60 秒（22201–22260 s），任务和 Torch 种子均登记为 20261203。冻结回合计划保留 20 个 DEV 选模回合和 20 个独立评价回合。首个 DEV 回合的轨迹历史与诊断模式下的合成预热从 22261 s 开始，避免使用 `run` 的观测区间。独立最终评价使用 `evaluate`。两种回放默认保留任务分配、通信与计算时延、CPU 分配和命中率，均可用 `--diagnostics` 完整记录。
+`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的前 60 秒（22201–22260 s），任务和 Torch 种子均登记为 20261203。冻结计划中的历史 selection 记录保留在数据文件中，正式训练不读取。独立最终评价使用 `evaluate` 的 20 个回合。两种回放默认保留任务分配、通信与计算时延、CPU 分配和命中率，均可用 `--diagnostics` 完整记录。
 
 对应预检显示 `ready=true` 后，使用以下命令。
 
 ```powershell
-python -B -u -X utf8 simulation_runner.py run
-python -B -u -X utf8 simulation_runner.py evaluate
+python -B -u -X utf8 simulation_runner.py evaluate --policy-checkpoint results/model2/A1_10h/<run_id>/mappo_formal/cache_policy_final.pt
 ```
 
 ### 源码目录
@@ -46,7 +45,7 @@ python -B -u -X utf8 simulation_runner.py evaluate
 | 目录 | 职责 |
 | --- | --- |
 | `core/` | 项目配置解析、正式预检、拓扑及任务参考参数初始化 |
-| `experiments/` | 正式系统构造、完整回合执行、模式与 TRAIN/DEV 编排、日志和运行制品 |
+| `experiments/` | 正式系统构造、完整回合执行、TRAIN 批次编排、日志和运行制品 |
 | `training/` | Actor/Critic、PPO 更新、Worker、批次状态与检查点 |
 | `simulation/` | 真实环境、联合时隙调度、轨迹回放、任务生成与请求历史 |
 | `network/` | 拓扑、上行链路、城市传播和协同特征 |
@@ -54,15 +53,15 @@ python -B -u -X utf8 simulation_runner.py evaluate
 | `uav/` | 移动控制、候选筛选、目标优化、贪心前瞻与代理评分 |
 | `informer/` | 模型推理、训练、样本制备及选样诊断 |
 | `preparation/` | 训练制品准备、冻结到达构建和 A1 轨迹校验 |
-| `tools/` | 训练与开发集绘图 |
+| `tools/` | 训练曲线绘图 |
 
-参考项目以 `ChannelManager.run_simulation()` 组织帧循环，单独安排资源策略训练和结果输出。本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN、DEV、RUN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `experiments/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和策略发布由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
+参考项目以 `ChannelManager.run_simulation()` 组织帧循环，单独安排资源策略训练和结果输出。本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN、RUN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `experiments/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和最终策略保存由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
 
 ## 统一命令入口
 
 | 类别 | 入口 |
 | --- | --- |
-| 正式实验 | `train` 负责 TRAIN 与 DEV 选模，`run` 负责开发回放，`evaluate` 负责独立评价 |
+| 正式实验 | `train` 负责固定 TRAIN 批次，`run` 负责开发回放，`evaluate` 负责独立评价 |
 | 预检与诊断 | `validate` 只读检查，`ga-snapshot` 用于静态初始缓存基准，`joint-trial` 用于完整诊断且无 PPO 更新 |
 | 离线制备 | `prepare-run-inputs`、`prepare-task-arrivals`、`verify-a1`、`prepare-informer-data`、`train-informer`、`generate-network`、`generate-a1-demand`、`generate-a1-10h` |
 | 离线结果分析 | `plot-training-results` |
@@ -89,7 +88,7 @@ python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 
 当前前瞻求解模式为 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 
-新运行把已结算日志和训练检查点发布到 `batches/batch-<累计训练回合数>/`。该目录的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线只读取这些批次，历史运行仍按原边界文件统计。续训可把新运行目录或具体批次内的 `training_checkpoint.pt` 传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，相应 DEV 策略独立保存在 `evaluation_strategies/`。这两类文件均不作为续训入口。
+新运行把已结算日志和训练检查点发布到 `batches/batch-<累计训练回合数>/`。该目录的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线只读取这些批次，历史运行按完整训练回合统计。续训可把新运行目录或具体批次内的 `training_checkpoint.pt` 传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，不作为续训入口。
 
 `reports/archive/checkpoint_compat/` 中的文件记录历史实验的一次性迁移，仅供追溯。当前续训要求检查点身份与本次训练身份一致。
 
@@ -138,7 +137,7 @@ try {
 | 冻结划分、回合计划、校准任务与缓存统计 | 回合计划位于 `results/model2/A1_10h/mappo/episode_plan.json`。冻结校准任务、历史阈值来源及 10/8 MHz 候选统一位于 `results/model2/A1_10h/calibration/`。候选参考时延、阈值与训练统计须经审核并正式发布。 |
 | Informer XY 统计和权重 | MAPPO 推理需要 `data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json` 与 `results/model2/A1_10h/informer/informer_best.pt`，权重须和 `informer_best.pt.sha256.json` 匹配。正式权重优先从冻结制品包获取。独立实验的重训入口见 `simulation_runner.py train-informer --help`。 |
 | Informer NPZ | `train.npz` 和 `development.npz` 供 Informer 重训与离线样本检查。MAPPO 使用清单的样本摘要和已训练权重。独立实验的样本准备入口见 `simulation_runner.py prepare-informer-data --help`。 |
-| 冻结任务 JSONL | `data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/` 中的 `task_records.jsonl` 与 `dataset_manifest.json` 用于登记的 GA 快照复验和开发回放。正式 MAPPO 训练和开发选模按回合计划使用轨迹与冻结随机种子生成当槽任务。参考时延重校准使用另行登记的校准任务批次。 |
+| 冻结任务 JSONL | `data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/` 中的 `task_records.jsonl` 与 `dataset_manifest.json` 用于登记的 GA 快照复验和开发回放。正式 MAPPO 训练按回合计划使用轨迹与冻结随机种子生成当槽任务。参考时延重校准使用另行登记的校准任务批次。 |
 
 恢复制品后，在项目根目录和 `adaptive_cache_mec` 环境运行只读预检。根据用途选对应命令。
 

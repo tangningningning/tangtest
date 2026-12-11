@@ -11,7 +11,7 @@ ATOMIC_BATCH_LAYOUT = 'atomic_batch_v1'
 CHECKPOINT_NAME = 'training_checkpoint.pt'
 COMMIT_NAME = 'commit.json'
 _BATCH = re.compile(r'batch-[0-9]{6}')
-_EPISODE = re.compile(r'(batch|selection)-(\d+)-episode-(\d+)')
+_EPISODE = re.compile(r'batch-(\d+)-episode-(\d+)')
 
 
 def result_jsonl(path):
@@ -111,34 +111,26 @@ def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint,
 
 
 def training_result_records(run, name, end):
-    """新运行只读已发布批次，历史运行按已提交回合和已结算选模过滤。"""
+    """新运行只读已发布批次，历史运行按完整训练回合过滤。"""
     run = Path(run)
     snapshot = run_snapshot(run)
     if snapshot.get('training_result_layout') != ATOMIC_BATCH_LAYOUT:
         size = snapshot['configurations']['cache']['complete_episodes_per_batch']
-        evaluations = {row['training_episodes'] for row in result_jsonl(run / 'model_selection.jsonl')
-                       if 0 < row['training_episodes'] <= end}
-
         def eligible(episode_id):
             match = _EPISODE.fullmatch(episode_id or '')
             if match is None:
                 return False
-            kind, number, episode = match.groups()
-            if kind == 'selection':
-                return int(number) in evaluations
+            number, episode = match.groups()
             return 0 < int(number) * size <= end and 1 <= int(episode) <= size
 
-        if name == 'model_selection.jsonl':
-            yield from (row for row in result_jsonl(run / name) if row['training_episodes'] in evaluations)
+        complete = {row['episode_id'] for row in result_jsonl(run / 'episodes.jsonl')
+                    if row.get('status') == 'completed' and eligible(row.get('episode_id'))}
+        if name == 'training.jsonl':
+            yield from (row for row in result_jsonl(run / name)
+                        if row.get('episode_ids') and all(episode in complete for episode in row['episode_ids']))
         else:
-            complete = {row['episode_id'] for row in result_jsonl(run / 'episodes.jsonl')
-                        if row.get('status') == 'completed' and eligible(row.get('episode_id'))}
-            if name == 'training.jsonl':
-                yield from (row for row in result_jsonl(run / name)
-                            if row.get('episode_ids') and all(episode in complete for episode in row['episode_ids']))
-            else:
-                yield from (row for row in result_jsonl(run / name) if row.get('episode_id') in complete
-                            and (name != 'episodes.jsonl' or row.get('status') == 'completed'))
+            yield from (row for row in result_jsonl(run / name) if row.get('episode_id') in complete
+                        and (name != 'episodes.jsonl' or row.get('status') == 'completed'))
         return
     for directory, record in committed_batches(run):
         if record['completed_episodes'] > end:

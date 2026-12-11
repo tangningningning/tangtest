@@ -92,7 +92,7 @@ def original_plan(split_bytes, cache):
     planned = budget // batch * batch
     phases = dict(
         train=episode_jobs(master, 'train', splits['train_6h'], planned),
-        selection=episode_jobs(master, 'selection', splits['development_1h'], schedule['evaluation_episodes']),
+        selection=episode_jobs(master, 'selection', splits['development_1h'], 20),
         evaluate=episode_jobs(master, 'evaluate', splits['evaluate_2h'], 20),
     )
     first_selection = phases['selection'][0]

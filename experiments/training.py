@@ -12,7 +12,7 @@ from core.run_diagnostics import failure_details, write_failure
 from core.system_configuration import ConfigurationError, load_policy
 from experiments.artifacts import ExperimentLog
 from experiments.episode import EpisodeOutcome, run_complete_episode
-from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, batch_directory, publish_batch
+from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, batch_directory, publish_batch
 from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import FrozenCollectionBatch
 from training.mappo_checkpoint import (

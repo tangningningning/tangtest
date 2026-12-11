@@ -1,2 +1,0 @@
-{"completed_episodes": 0, "ppo_updates": 0, "stage": "between_batches", "resumed_from": null, "policy_fingerprint": "e4fd26c71d2b869418509f87e4872d0a5cff21376566a035abb4bdb09e565d9e"}
-{"completed_episodes": 8, "ppo_updates": 1, "stage": "completed", "selection_count": 1, "policy_fingerprint": "4b7ec883bef61e68b5be7d162688091d46326788b22d55bbcda1700cef5439cd", "commit_manifest": "batches/batch-000008/commit.json"}

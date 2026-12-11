@@ -157,7 +157,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description='Model 2 integrated system', formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            'Online experiments: train (TRAIN and DEV selection), run (development replay),\n'
+            'Online experiments: train (fixed TRAIN batches), run (development replay),\n'
             '  evaluate (independent final evaluation).\n'
             'Read-only admission: validate. Experiment diagnostics: ga-snapshot, joint-trial (no PPO).\n'
             'Offline preparation: prepare-run-inputs, prepare-task-arrivals, verify-a1,\n'
