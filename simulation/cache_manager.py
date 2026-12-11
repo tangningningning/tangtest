@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import math
 from types import MappingProxyType
 from typing import Mapping, Sequence, TYPE_CHECKING
 
@@ -48,7 +47,7 @@ class CacheSnapshot:
     applies_to_slot: int
     status: str
     missing_parameters: tuple[str, ...]
-    # 首次配置为版本 0，之后用最近全局缓存事件的实际时隙标识版本。
+    # 首次配置为版本 0，之后记录本节点最后一次实际变化的时隙。
     version_slot: int = 0
 
 
@@ -82,6 +81,7 @@ class CacheManager:
 
         self._nodes = {node.node_id: node for node in edge_nodes}
         self._last_action_slot = 1
+        self._version_slots = dict.fromkeys(self._nodes, 0)
         self._initial: dict[
             str, tuple[dict[int, int] | None, int | None, bool | None, str, tuple[str, ...]]
         ] = {}
@@ -130,16 +130,11 @@ class CacheManager:
                 status = "valid"
             self._initial[node_id] = (vector, used, feasible, status, tuple(missing))
 
-    def apply_event(self, slot: int, configurations: Mapping[str, Mapping[int, int]]) -> Mapping[str, int]:
-        """应用一次完整全局缓存事件，返回每节点新增下载bit数。
-
-        首槽仅初始化c(0)；修改前验证全部节点，删除或保留不计下载量。
-        下载速率及成本参考值由算法层负责，不属于本存储管理器。
-        """
+    def _prepare_event(self, slot, configurations):
         if isinstance(slot, bool) or not isinstance(slot, int) or slot <= self._last_action_slot:
             raise EnvironmentConfigurationError('Cache events require a new slot >= 2')
         if set(configurations) != set(self._nodes):
-            raise EnvironmentConfigurationError('Global cache action must cover every edge node')
+            raise EnvironmentConfigurationError('Joint cache action must cover every edge node')
         if any(vector[0] is None for vector in self._initial.values()):
             raise EnvironmentConfigurationError('Cannot update unknown initial cache state')
         candidate = CacheManager(tuple(self._nodes.values()), initial_cache_by_node=configurations,
@@ -148,9 +143,25 @@ class CacheManager:
             raise EnvironmentConfigurationError('Event cache capacity must be fully verified')
         added = {node: sum(self._service_sizes[f] * max(candidate._initial[node][0][f] - self._initial[node][0][f], 0)
                            for f in TASK_TYPES) for node in self._nodes}
+        candidate._last_action_slot = slot
+        candidate._version_slots = {
+            node: slot if candidate._initial[node][0] != self._initial[node][0] else self._version_slots[node]
+            for node in self._nodes
+        }
+        return candidate, MappingProxyType(added)
+
+    def preview_event(self, slot, configurations):
+        """核验容量后产生只读候选，保持环境当前缓存和版本。"""
+        candidate, added = self._prepare_event(slot, configurations)
+        return candidate.snapshot(slot), added
+
+    def apply_event(self, slot: int, configurations: Mapping[str, Mapping[int, int]]) -> Mapping[str, int]:
+        """原子提交全部节点的已验证动作，只有新增实例计下载量。"""
+        candidate, added = self._prepare_event(slot, configurations)
         self._initial = candidate._initial
+        self._version_slots = candidate._version_slots
         self._last_action_slot = slot
-        return MappingProxyType(added)
+        return added
 
     def snapshot(self, slot: int) -> Mapping[str, CacheSnapshot]:
         if self._last_action_slot > 1 and slot < self._last_action_slot:
@@ -170,9 +181,37 @@ class CacheManager:
                 applies_to_slot=slot,
                 status=status,
                 missing_parameters=missing,
-                version_slot=self._last_action_slot if self._last_action_slot > 1 else 0,
+                version_slot=self._version_slots[node_id],
             )
         return MappingProxyType(snapshots)
+
+
+def observe_local_unmet_demand(
+    slot, potential_rates, previous_ema, ema_delta, *, baseline_ema=None, reset_satisfied=False
+):
+    """统计节点潜在服务区域的请求及其剩余边缘供给缺口，并更新缺口 EMA。"""
+    counts = {}
+    for task in slot.tasks:
+        service = task.service_type
+        reachable = [node for node in slot.cache_state
+                     if (task.vehicle_id, node) in potential_rates]
+        unmet = not any(
+            slot.cache_state[node].service_instances is not None
+            and slot.cache_state[node].service_instances[service]
+            for node in reachable
+        )
+        for node in reachable:
+            key = node, service
+            requests, unmet_requests = counts.get(key, (0, 0))
+            counts[key] = requests + 1, unmet_requests + int(unmet)
+    baseline = previous_ema if baseline_ema is None else baseline_ema
+    for key, (requests, unmet_requests) in counts.items():
+        observed = unmet_requests / requests
+        if reset_satisfied and unmet_requests == 0:
+            previous_ema[key] = 0.0
+            continue
+        previous_ema[key] = ema_delta * baseline.get(key, observed) + (1 - ema_delta) * observed
+    return counts
 
 
 def service_supply_gap(slot, potential_rates):
@@ -193,8 +232,3 @@ def service_supply_gap(slot, potential_rates):
         seconds[task.service_type] += difference
         degraded += difference > 0
     return seconds, dict(no_radio=no_radio, unavailable=unavailable, degraded=degraded)
-
-
-def supply_gap_value(slot, potential_rates, references):
-    seconds,_ = service_supply_gap(slot,potential_rates)
-    return math.fsum(value/references[f] for f,value in seconds.items())/len(slot.tasks)

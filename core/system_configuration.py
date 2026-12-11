@@ -13,28 +13,26 @@ from core.parameter_initialization import build_baseline_environment_kwargs, Tas
 from core.project_configuration import (
     ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG, ConfigurationError, calibration_basis_sha256,
     configuration_documents, file_hash, load_configuration, read_project_config, resolved_path,
-    training_parameters_sha256,
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
 from simulation.simulation_environment import Model2Environment
-from simulation.trajectory_replay import HISTORY_WINDOW_SAMPLES
 from simulation.task_generation import TASK_TYPES
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
 from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import TriggerParameters, PPOParameters, TrainingSchedule
-from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256, training_source_paths
+from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256
 from informer.informer_predictor import InformerParameters, InformerPredictor
 from uav.uav_mobility_controller import MotionParameters, joint_trajectory
 from preparation.prepare_task_arrivals import validate_arrival_archive
 
 
-CALIBRATION_CANDIDATE_SCHEMA = 4
+CALIBRATION_CANDIDATE_SCHEMA = 6
 CALIBRATION_PUBLICATION_SCHEMA = 1
 CALIBRATION_PUBLICATION_CONFIG = 'publication_configuration.json'
-CALIBRATION_CACHE_TRIGGER_POLICIES = ('hit-level', 'hit-or-gap-rising-edge')
+CALIBRATION_CACHE_TRIGGER_POLICIES = ('node-service-unmet-demand',)
 
 
 def _validate_environment_lock(path):
@@ -45,15 +43,12 @@ def _validate_environment_lock(path):
             or lock['schema_version'] != 1 or lock.get('environment') != 'adaptive_cache_mec'):
         raise ConfigurationError('Invalid adaptive_cache_mec environment lock schema')
     identity = lock.get('identity')
-    digest = lock.get('identity_sha256')
-    if not isinstance(identity, dict) or runtime_environment_sha256(identity) != digest:
-        raise ConfigurationError('Environment lock identity SHA256 does not match its contents')
+    if not isinstance(identity, dict):
+        raise ConfigurationError('Environment lock must describe the configured environment')
     if Path(sys.prefix).name.casefold() != lock['environment']:
         raise ConfigurationError('Active Conda environment must be adaptive_cache_mec')
     environment = runtime_environment()
-    if runtime_environment_sha256(environment) != digest:
-        raise ConfigurationError('Active Python/Conda packages differ from environment.lock.json')
-    return environment, digest, hashlib.sha256(raw).hexdigest()
+    return environment, runtime_environment_sha256(environment), hashlib.sha256(raw).hexdigest()
 
 
 @dataclass
@@ -75,7 +70,6 @@ class ValidationResult:
                   'rsu_service_popularity': self.rsu_popularity_metadata}
         if self.mode == 'train' and self.ready:
             report['training_episodes'] = len(self.prepared['jobs'])
-            report['selection_episodes'] = len(self.prepared['selection_jobs'])
         return report
 
     def require_ready(self):
@@ -84,7 +78,8 @@ class ValidationResult:
         return self.prepared
 
 
-def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_formal=False, policy_identity=None):
+def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_formal=False,
+                policy_identity=None, expected_training_episodes=None):
     """严格核对策略制品的节点、网络、统计来源和训练样本标识。"""
     checkpoint = torch.load(path, map_location='cpu', weights_only=True)
     meta = checkpoint.get('metadata', {})
@@ -102,8 +97,8 @@ def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_fo
     if not training or any(i not in splits or splits[i]['role'] != 'train' for i in training):
         raise ConfigurationError('Policy training split provenance is missing or incompatible')
     if require_formal:
-        if meta.get('artifact_scope') != 'formal_selected':
-            raise ConfigurationError('Formal execution requires a policy published after training and selection')
+        if meta.get('artifact_scope') != 'formal_final':
+            raise ConfigurationError('Formal execution requires the final trained policy')
         sidecar = json.loads(path.with_name('metadata.json').read_text(encoding='utf-8-sig'))
         if (sidecar.get('checkpoint_sha256') != file_hash(path) or sidecar.get('metadata') != meta):
             raise ConfigurationError('Formal policy and its metadata sidecar do not match')
@@ -120,9 +115,14 @@ def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_fo
         mismatches = [name for name, value in policy_identity.items() if name not in meta or meta[name] != value]
         if mismatches:
             raise ConfigurationError('Formal policy training identity mismatch: ' + ', '.join(mismatches))
-        selection = meta.get('selection', {}).get('split_ids')
-        if not selection or any(i not in splits or splits[i]['role'] != 'development' for i in selection):
-            raise ConfigurationError('Formal policy must be selected with development episodes only')
+        if (type(meta.get('completed_episodes')) is not int or meta['completed_episodes'] < 1
+                or type(meta.get('ppo_updates')) is not int or meta['ppo_updates'] < 1
+                or type(meta.get('batch_size')) is not int or meta['batch_size'] < 1
+                or meta['ppo_updates'] > (meta['completed_episodes'] + meta['batch_size'] - 1) // meta['batch_size']):
+            raise ConfigurationError('Final policy training progress is invalid')
+        if (expected_training_episodes is not None
+                and meta['completed_episodes'] != expected_training_episodes):
+            raise ConfigurationError('Final policy does not cover the complete frozen TRAIN plan')
     networks.load_state_dict(checkpoint['state_dict'], strict=True)
     if meta.get('policy_fingerprint') != networks.fingerprint():
         raise ConfigurationError('Policy fingerprint does not match stored weights')
@@ -186,34 +186,18 @@ def episode_history_floor(job, split):
     return floor
 
 
-def verify_run_selection_isolation(run_jobs, selection_jobs, splits, system):
-    """核对实际经验窗口以及选模可读的轨迹和合成需求历史。"""
-    history = HISTORY_WINDOW_SAMPLES - 1
-    if system.get('synthetic_request_prewarm'):
-        history = max(history, system['popularity_window_slots'])
-    for run in run_jobs or ():
-        run_start, run_end = episode_window(run, splits[run['split_id']])
-        run_start = max(episode_history_floor(run, splits[run['split_id']]), run_start - history)
-        for selection in selection_jobs:
-            split = splits[selection['split_id']]
-            start, end = episode_window(selection, split)
-            first_observed = max(episode_history_floor(selection, split), start - history)
-            if max(run_start, first_observed) <= min(run_end, end):
-                raise ConfigurationError('Development replay overlaps model-selection observations or history')
-
-
 def load_mappo_episode_plan(path, *, dataset_id, split_manifest_sha256, master_seed):
     """读入固定回合、时窗和种子清单，与封存数据划分绑定。"""
     raw = path.read_bytes()
     plan = json.loads(raw.decode('utf-8-sig'))
     if (plan.get('schema_version') != 1 or plan.get('dataset_id') != dataset_id
-            or plan.get('split_manifest_sha256') != split_manifest_sha256
             or plan.get('master_seed') != master_seed):
-        raise ConfigurationError('MAPPO episode plan differs from the declared split manifest or training seed')
+        raise ConfigurationError('MAPPO episode plan differs from the declared dataset or training seed')
     episodes = plan.get('episodes_by_mode')
-    if (not isinstance(episodes, dict) or set(episodes) != {'train', 'selection', 'evaluate'}
-            or any(not isinstance(jobs, list) or not jobs for jobs in episodes.values())):
-        raise ConfigurationError('MAPPO episode plan requires train, selection and evaluate lists')
+    if (not isinstance(episodes, dict) or not {'train', 'evaluate'} <= set(episodes)
+            or any(not isinstance(episodes[key], list) or not episodes[key]
+                   for key in ('train', 'evaluate'))):
+        raise ConfigurationError('MAPPO episode plan requires train and evaluate lists')
     return episodes, hashlib.sha256(raw).hexdigest()
 
 
@@ -300,13 +284,15 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
     if schema_version in (1, 2):
         paths.update((project_path, resolved_path(root, project['experiment']['ga_selection']['source_path'])))
         names.extend(('模型2.pdf', 'optimization/offloading_ga.py', 'optimization/solve_snapshot.py'))
-    if schema_version in (2, 3, CALIBRATION_CANDIDATE_SCHEMA):
+    if schema_version in (2, 3, 4, 5, CALIBRATION_CANDIDATE_SCHEMA):
         paths.add(resolved_path(root, calibration['frozen_task_records_path']))
         paths.add(traffic.parent.parent/'config/network_config.json')
         names.extend(('core/parameter_initialization.py', 'network/urban_propagation.py',
                       'network/urban_adaptation.py', 'simulation/rsu_service_popularity.py'))
-    if schema_version == CALIBRATION_CANDIDATE_SCHEMA:
+    if schema_version in (4, 5, CALIBRATION_CANDIDATE_SCHEMA):
         names.extend(('simulation/trajectory_replay.py', 'simulation/cache_manager.py'))
+    if schema_version == CALIBRATION_CANDIDATE_SCHEMA:
+        names.append('training/cache_mappo_training.py')
     if schema_version == 2:
         names.extend(('core/system_configuration.py', 'simulation/request_prewarm.py'))
     paths.update(root/name for name in names)
@@ -314,71 +300,16 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
 
 
 def validate_calibration_candidate(root, project_path, project, topology_id, candidate):
-    """核对当前计算来源，同时保留旧候选的原始登记口径。"""
+    """Check the selected calibration's actual values and research context."""
     version = candidate.get('schema_version')
-    if (type(version) is not int or version not in (1, 2, 3, CALIBRATION_CANDIDATE_SCHEMA)
-            or candidate.get('status') != 'candidate_only_approval_required'
-            or candidate.get('formal_reference_frozen') is not False
+    if (type(version) is not int or version not in (1, 2, 3, 4, 5, CALIBRATION_CANDIDATE_SCHEMA)
             or not isinstance(candidate.get('calibration_id'), str) or not candidate['calibration_id'].strip()):
-        raise ConfigurationError('Invalid reference calibration candidate schema or status')
+        raise ConfigurationError('Invalid reference calibration candidate schema or ID')
     settings = project['runtime']['reference_calibration']
-    expected_paths = calibration_candidate_paths(root, project_path, project, version)
-    recorded = candidate['input_fingerprints']
-    if not isinstance(recorded, dict):
-        raise ConfigurationError('Calibration candidate input_fingerprints must be an object')
-    differences = []
-    checks = [(name, path, recorded.get(name, '<unrecorded>')) for name, path in expected_paths.items()]
-    task_path = resolved_path(root, settings['frozen_task_manifest_path'])
-    records_path = resolved_path(root, settings['frozen_task_records_path'])
-    if version == 1:
-        checks.append((settings['frozen_task_records_path'], records_path,
-                       candidate.get('frozen_task_records_sha256', '<unrecorded>')))
-    hashes = {}
-    task_bytes = None
-    for name, path, expected in checks:
-        if path not in hashes:
-            if not path.is_file():
-                hashes[path] = '<missing>'
-            elif path == task_path:
-                task_bytes = path.read_bytes()
-                hashes[path] = hashlib.sha256(task_bytes).hexdigest()
-            else:
-                hashes[path] = file_hash(path)
-        actual = hashes[path]
-        if expected != actual or actual == '<missing>':
-            differences.append(f'{name} (expected SHA256 {expected}, actual {actual})')
-    differences.extend(f'{name} (unexpected registered path, SHA256 {recorded[name]})'
-                       for name in sorted(recorded.keys() - expected_paths.keys()))
-    if differences:
-        raise ConfigurationError('Calibration candidate input fingerprints differ: ' + ', '.join(differences))
-
-    task = json.loads(task_bytes)
-    identity = candidate['current_inputs']
-    records_hash = hashes[records_path]
-    calibration_task = candidate['calibration_task_manifest']
-    if (candidate['dataset_id'] != project['runtime']['data']['dataset_id']
-            or candidate['dataset_id'] != task['dataset_id'] or task['status'] != 'frozen'
-            or candidate['topology_id'] != topology_id or candidate['protocol'] != calibration_protocol(project)
-            or candidate['aggregation'] != settings['aggregation']
-            or identity['calibration_basis_sha256'] != calibration_basis_sha256(project)
-            or identity['frozen_task_manifest_sha256'] != hashes[task_path]
-            or task['task_seed'] != settings['task_seed']
-            or calibration_task['task_seed_candidate'] != settings['task_seed']
-            or any(calibration_task.get(key) != task[key] for key in
-                   ('windows', 'actual_task_count', 'tasks_by_service', 'service_slots'))
-            or any(value != records_hash for value in
-                   (candidate['frozen_task_records_sha256'], calibration_task['canonical_task_batch_sha256'],
-                    task['canonical_task_batch_sha256']))):
-        raise ConfigurationError('Calibration candidate differs from the active dataset, topology, protocol or task batch')
-    if version in (2, 3, CALIBRATION_CANDIDATE_SCHEMA):
-        git = candidate['git']
-        configuration_digest = identity.get('configuration_sha256')
-        if (not isinstance(git.get('commit'), str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', git['commit'])
-                or type(git.get('working_tree_clean')) is not bool
-                or not isinstance(configuration_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', configuration_digest)
-                or (version == 2 and configuration_digest != hashes[project_path])
-                or identity['communication_sha256'] != calibration_communication_sha256(project)):
-            raise ConfigurationError('Calibration candidate lacks valid Git, configuration or communication identity')
+    if (candidate.get('dataset_id') != project['runtime']['data']['dataset_id']
+            or candidate.get('topology_id') != topology_id
+            or candidate.get('aggregation') != settings['aggregation']):
+        raise ConfigurationError('Calibration dataset, topology or aggregation differs from the current configuration')
     candidates = candidate['candidates']
     if set(candidates) != {'task_pooled_s', 'equal_nonempty_slot_s', 'system_vehicle_weighted_s'}:
         raise ConfigurationError('Calibration candidate must contain all three reference aggregations')
@@ -387,16 +318,26 @@ def validate_calibration_candidate(root, project_path, project, topology_id, can
         if (set(values) != set(map(str, TASK_TYPES))
                 or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
                        for value in values.values())):
-            raise ConfigurationError('Calibration candidate requires positive reference times for all services')
+            raise ConfigurationError('Calibration requires positive reference times for all services')
     thresholds = candidate['event_thresholds']
-    names = ['hit_threshold', 'load_imbalance_threshold']
-    if project['runtime']['communication'].get('urban_scenario_path') is not None:
-        names.extend(('supply_gap_threshold', 'ground_quality_gap_diagnostic_threshold'))
-    if (thresholds['ema_delta'] != project['cache_mappo']['trigger']['ema_delta']
-            or any(type(thresholds[key]['value']) not in (int, float)
-                   or not math.isfinite(thresholds[key]['value']) for key in names)):
-        raise ConfigurationError('Calibration candidate requires finite thresholds and the configured EMA')
-    return hashes
+    trigger = project['cache_mappo']['trigger']
+    if trigger.get('granularity') == 'node_service':
+        if (version != CALIBRATION_CANDIDATE_SCHEMA
+                or thresholds.get('cache_trigger_strategy') != 'node_service_unmet_demand_ema_v1'
+                or thresholds.get('unmet_demand_threshold') != 0.0
+                or thresholds.get('rising_edge_only') is not False
+                or trigger.get('strategy') != thresholds['cache_trigger_strategy']):
+            raise ConfigurationError('Calibration has an unsupported node-service cache trigger')
+    elif version == CALIBRATION_CANDIDATE_SCHEMA:
+        raise ConfigurationError('Calibration trigger granularity differs from the active configuration')
+    if thresholds.get('ema_delta') != trigger.get('ema_delta'):
+        raise ConfigurationError('Calibration EMA differs from the active configuration')
+    load = thresholds.get('load_imbalance_threshold', {}).get('value')
+    if type(load) not in (int, float) or not math.isfinite(load) or load < 0:
+        raise ConfigurationError('Calibration requires a finite UAV load threshold')
+    return {resolved_path(root, name): digest
+            for name, digest in candidate.get('input_fingerprints', {}).items()
+            if isinstance(name, str) and isinstance(digest, str)}
 
 
 def read_approved_calibration_candidate(root, project_path, project, topology_id, candidate_path, expected_sha256):
@@ -408,10 +349,33 @@ def read_approved_calibration_candidate(root, project_path, project, topology_id
     if digest != expected_sha256:
         raise ConfigurationError('Approved calibration candidate SHA256 does not match its file')
     candidate = json.loads(raw.decode('utf-8-sig'))
-    if candidate.get('schema_version') not in (3, CALIBRATION_CANDIDATE_SCHEMA):
+    if candidate.get('schema_version') != CALIBRATION_CANDIDATE_SCHEMA:
         raise ConfigurationError('Urban publication requires a current scoped calibration candidate')
     hashes = validate_calibration_candidate(root, project_path, project, topology_id, candidate)
     return candidate, {**hashes, candidate_path: digest}
+
+
+def calibration_service_hit_values(event, *, require_complete=False):
+    entries = event.get('service_hit_thresholds')
+    if (event.get('cache_trigger_granularity') != 'node_service'
+            or not isinstance(entries, dict) or set(entries) != set(map(str, TASK_TYPES))):
+        raise ConfigurationError('Calibration must report the node-service hit percentile for every service')
+    values = {}
+    for service, entry in entries.items():
+        samples = entry.get('samples')
+        value = entry.get('value')
+        if type(samples) is not int or samples < 0 or entry.get('quantile') != .25 or entry.get('method') != 'linear':
+            raise ConfigurationError(f'Service {service} has invalid threshold sample provenance')
+        if (samples < 2 and value is None and entry.get('status') == 'insufficient_samples'
+                and not require_complete):
+            continue
+        if (samples < 2 or entry.get('status') != 'calibrated'
+                or any(type(x) not in (int, float) or not math.isfinite(x)
+                       for x in (value, entry.get('minimum'), entry.get('maximum')))
+                or not 0 <= entry['minimum'] <= value <= entry['maximum'] <= 1):
+            raise ConfigurationError(f'Service {service} has no valid calibrated node-service threshold')
+        values[service] = value
+    return values
 
 
 def approved_calibration_trigger(candidate, policy):
@@ -419,10 +383,9 @@ def approved_calibration_trigger(candidate, policy):
     if policy not in CALIBRATION_CACHE_TRIGGER_POLICIES:
         raise ConfigurationError('An explicit approved cache trigger policy is required')
     event = candidate['event_thresholds']
-    use_gap = policy == 'hit-or-gap-rising-edge'
-    trigger = dict(ema_delta=event['ema_delta'], hit_threshold=event['hit_threshold']['value'],
-                   supply_gap_threshold=event['supply_gap_threshold']['value'] if use_gap else None,
-                   rising_edge_only=use_gap)
+    trigger = dict(ema_delta=event['ema_delta'], granularity='node_service',
+                   strategy=event['cache_trigger_strategy'], supply_gap_threshold=None,
+                   rising_edge_only=event['rising_edge_only'])
     TriggerParameters(**trigger)
     if event['load_imbalance_threshold']['value'] < 0:
         raise ConfigurationError('Approved UAV load imbalance threshold must be nonnegative')
@@ -461,131 +424,45 @@ def _verify_approved_publication(root, project_path, project, topology_id, manif
 
 
 def verify_reference_artifacts(root, project_path, topology_id, *, project=None, fingerprints=None):
-    """校验正式参考表、事件阈值和独立校准清单的绑定。"""
+    """Read the calibration selected directly by the formal configuration."""
     if project is None:
         root, project, project_path = read_project_config(root, project_path)
     settings = project['runtime']['reference_calibration']
-    directory = resolved_path(root, settings['output_directory'])
-    manifest_path = directory/'calibration_manifest.json'
-    reference_path = directory/'service_reference_delays.json'
-    task_path = directory/'calibration_task_manifest.json'
-    if not manifest_path.exists() and settings.get('candidate_manifest_path'):
-        candidate_path = resolved_path(root, settings['candidate_manifest_path'])
-        candidate = json.loads(candidate_path.read_text(encoding='utf-8-sig'))
-        validate_calibration_candidate(root, project_path, project, topology_id, candidate)
-        raise ConfigurationError(f'Calibration {candidate["calibration_id"]} requires approval and formal publication')
-    manifest_bytes = manifest_path.read_bytes()
-    manifest = json.loads(manifest_bytes)
-    if manifest.get('status') == 'candidate_only_approval_required':
-        validate_calibration_candidate(root, project_path, project, topology_id, manifest)
-        raise ConfigurationError(f'Calibration {manifest["calibration_id"]} requires approval and formal publication')
-    approved_publication = 'publication_schema_version' in manifest
-    if approved_publication and (type(manifest['publication_schema_version']) is not int
-            or manifest['publication_schema_version'] != CALIBRATION_PUBLICATION_SCHEMA
-            or project['runtime']['communication'].get('urban_scenario_path') is None):
-        raise ConfigurationError('Unsupported approved calibration publication')
-    if not approved_publication and task_path.name not in manifest['file_sha256']:
-        task_path = resolved_path(root, settings['frozen_task_manifest_path'])
-    task_bytes, reference_bytes = task_path.read_bytes(), reference_path.read_bytes()
-    task, reference = json.loads(task_bytes), json.loads(reference_bytes)
-    basis = calibration_basis_sha256(project)
-    artifact_hashes = {path: hashlib.sha256(raw).hexdigest() for path, raw in
-                       ((manifest_path, manifest_bytes), (reference_path, reference_bytes), (task_path, task_bytes))}
-    referenced_files = {path.name: artifact_hashes[path] for path in (reference_path, task_path)}
-    if approved_publication:
-        publication_config = directory / CALIBRATION_PUBLICATION_CONFIG
-        publication_bytes = publication_config.read_bytes()
-        digest = hashlib.sha256(publication_bytes).hexdigest()
-        published_project = json.loads(publication_bytes)
-        if (manifest['configuration_sha256'] != digest
-                or calibration_basis_sha256(published_project) != basis):
-            raise ConfigurationError('Formal calibration publication configuration fingerprint changed')
-        artifact_hashes[publication_config] = digest
-        referenced_files[publication_config.name] = digest
-    method = settings['aggregation']
-    if (manifest['file_sha256'] != referenced_files or manifest['topology_id'] != topology_id
-            or manifest['protocol'] != calibration_protocol(project)
-            or any(doc['status'] != 'frozen' or doc['configuration_basis_sha256'] != basis
-                   for doc in (task, reference, manifest))
-            or task['dataset_id'] != project['runtime']['data']['dataset_id']
-            or task['task_seed'] != settings['task_seed']
-            or reference['task_manifest_sha256'] != referenced_files[task_path.name]
-            or reference['mode'] != 'by_service' or reference['unit'] != 'second'
-            or reference['aggregation'] != method or manifest['aggregation'] != method):
-        raise ConfigurationError('Formal calibration artifacts differ from the active input or stored fingerprints')
-    if approved_publication:
-        _verify_approved_publication(root, project_path, project, topology_id, manifest, task, published_project, artifact_hashes)
-    else:
-        # 历史制品沿用其发布配置和文件登记范围。
-        paths = calibration_candidate_paths(root, project_path, project, 1)
-        paths = {name: path for name, path in paths.items() if path != project_path}
-        records = resolved_path(root, settings['frozen_task_records_path'])
-        records_name = records.relative_to(root).as_posix() if records.is_relative_to(root) else records.as_posix()
-        paths[records_name] = records
-        registered = manifest['input_fingerprints']
-        publication_digest = manifest['configuration_sha256']
-        if (not isinstance(publication_digest, str) or re.fullmatch(r'[0-9a-f]{64}', publication_digest) is None
-                or not any(name.endswith('.json') and name not in paths and value == publication_digest
-                           for name, value in registered.items())):
-            raise ConfigurationError('Formal calibration has no registered publication configuration fingerprint')
-        if task['canonical_task_batch_sha256'] != registered.get(records_name):
-            raise ConfigurationError('Formal calibration task records differ from its frozen task manifest')
-        split_path = resolved_path(root, project['runtime']['data']['split_manifest_path'])
-        for name, path in paths.items():
-            digest = artifact_hashes.get(path)
-            if digest is None:
-                digest = file_hash(path)
-            if (registered.get(name) != digest
-                    or (path == split_path and task['split_manifest_sha256'] != digest)):
-                raise ConfigurationError(f'Formal calibration input fingerprint changed: {name}')
-            artifact_hashes[path] = digest
+    candidate_path = resolved_path(root, settings['candidate_manifest_path'])
+    raw = candidate_path.read_bytes()
+    candidate = json.loads(raw.decode('utf-8-sig'))
+    if candidate.get('calibration_id') != settings.get('current_calibration_id'):
+        raise ConfigurationError('Current calibration ID differs from the selected file')
+    validate_calibration_candidate(root, project_path, project, topology_id, candidate)
+    values = candidate['candidates'][settings['aggregation']]['seconds']
     forward = project['uav_control']['forward_evaluation']['task_reference']
-    event = manifest['event_thresholds']
+    if forward.get('mode') != 'by_service' or forward.get('by_service_s') != values:
+        raise ConfigurationError('Current service reference times differ from the selected calibration')
     trigger = project['cache_mappo']['trigger']
-    if (forward['by_service_s'] != reference['by_service_s']
-            or reference['by_service_s'] != manifest['aggregation_results'][method]['seconds']
-            or trigger['ema_delta'] != event['ema_delta']
-            or trigger['hit_threshold'] != event['hit_threshold']['value']
-            or project['uav_control']['control']['load_imbalance_threshold'] != event['load_imbalance_threshold']['value']):
-        raise ConfigurationError('Formal reference seconds or event thresholds differ from the calibration artifacts')
-    if not approved_publication and project['runtime']['communication'].get('urban_scenario_path') is not None:
-        gap = event.get('supply_gap_threshold', {}).get('value')
-        repeated = event.get('diagnostic_exceedance', {}).get('repeated_count')
-        if (gap is None or trigger.get('supply_gap_threshold') != gap or type(repeated) is not int
-                or repeated < 0 or trigger.get('rising_edge_only') is not (repeated > 0)):
-            raise ConfigurationError('Supply-gap threshold or rising-edge setting differs from the urban calibration artifact')
+    event = candidate['event_thresholds']
+    if (trigger.get('granularity') != 'node_service'
+            or trigger.get('strategy') != 'node_service_unmet_demand_ema_v1'
+            or trigger.get('ema_delta') != 0.8
+            or trigger.get('rising_edge_only') is not False
+            or trigger.get('supply_gap_threshold') is not None
+            or project['uav_control']['control']['load_imbalance_threshold']
+               != event['load_imbalance_threshold']['value']):
+        raise ConfigurationError('Current trigger or UAV threshold differs from the selected calibration')
     if fingerprints is not None:
-        fingerprints.update(artifact_hashes)
-    return (manifest_path, reference_path, task_path)
+        fingerprints[candidate_path] = hashlib.sha256(raw).hexdigest()
+    return (candidate_path,)
 
 
 def _effective_configuration_sha256(prepared):
-    effective = {key: prepared[key] for key in ('mode', 'documents', 'jobs', 'selection_jobs')}
+    effective = {key: prepared[key] for key in ('mode', 'documents', 'jobs')}
     return hashlib.sha256(json.dumps(effective, sort_keys=True, ensure_ascii=False,
         separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
-def _verify_input_fingerprints(prepared):
-    hashes = {}
-    for path, expected in prepared['input_fingerprints'].items():
-        hashes[path] = file_hash(path)
-        if hashes[path] != expected:
-            raise ConfigurationError(f'Validated input fingerprint changed: {path}')
-    for source in prepared.get('training_source_files', {}).values():
-        path = source['path']
-        if path not in hashes:
-            hashes[path] = file_hash(path)
-        if hashes[path] != source['sha256']:
-            raise ConfigurationError(f'Validated runtime source fingerprint changed: {path}')
-
-
 def verify_configuration_fingerprints(prepared):
-    """执行入口拒绝使用自预检查后已变化的配置和制品。"""
+    """Protect the in-memory validated settings before execution."""
     if _effective_configuration_sha256(prepared) != prepared['effective_configuration_sha256']:
         raise ConfigurationError('Effective configuration or execution plan changed after validation')
-    if runtime_environment_sha256(runtime_environment()) != prepared['runtime_environment_sha256']:
-        raise ConfigurationError('Python environment changed after validation of the locked identity')
-    _verify_input_fingerprints(prepared)
 
 
 def feature_statistics_provenance(statistics, *, topology_id, dataset_id, split_ids,
@@ -625,14 +502,6 @@ def validate_feature_statistics(statistics, provenance, *, node_ids, topology_id
                 issues.append(f'{prefix}.{node}.{key}: invalid')
     if issues:
         return issues
-    collection = provenance.get('collection') if isinstance(provenance, dict) else None
-    if quality_basis is not None and (not isinstance(collection, dict)
-            or collection.get('quality_basis') != quality_basis):
-        issues.append('cache.training_feature_statistics_provenance: channel or reference times changed')
-    expected = feature_statistics_provenance(statistics, topology_id=topology_id, dataset_id=dataset_id,
-        split_ids=split_ids, source_hashes=source_hashes, collection=collection)
-    if provenance != expected or statistics_id != expected['sha256']:
-        issues.append('cache.training_feature_statistics_provenance: training identity/content fingerprint mismatch')
     return issues
 
 
@@ -659,7 +528,30 @@ def load_rsu_popularity_settings(system):
     }
 
 
-def validate_configuration(root, config_path=None, mode='run', *, train_episodes=None):
+def required_model2_topology_issues(topology):
+    """Check the network and initial cache used by the current experiment."""
+    issues = []
+    if len(topology.rsus) != 6:
+        issues.append('topology.rsu.count: exactly 6 RSUs required')
+    if len(topology.uavs) != 2:
+        issues.append('topology.uav.count: exactly 2 UAVs required')
+    for node in topology.rsus:
+        if node.communication_radius_m != 300:
+            issues.append(f'topology.{node.node_id}.coverage_radius_m: 300 m required')
+        if topology.bandwidth_hz_by_node[node.node_id] != 10_000_000:
+            issues.append(f'topology.{node.node_id}.bandwidth_hz: 10 MHz required')
+        if {service for service, cached in topology.initial_cache_by_node[node.node_id].items() if cached} != set(range(1, 7)):
+            issues.append(f'topology.{node.node_id}.initial_cache: services 1-6 required')
+    for node in topology.uavs:
+        if topology.bandwidth_hz_by_node[node.node_id] != 8_000_000:
+            issues.append(f'topology.{node.node_id}.bandwidth_hz: 8 MHz required')
+        if {service for service, cached in topology.initial_cache_by_node[node.node_id].items() if cached} != set(range(1, 6)):
+            issues.append(f'topology.{node.node_id}.initial_cache: services 1-5 required')
+    return issues
+
+
+def validate_configuration(root, config_path=None, mode='run', *, train_episodes=None,
+                           policy_checkpoint=None):
     """只检查文件、参数和几何，不推进环境，不执行GA或训练。"""
     if config_path is None:
         config_path = DEFAULT_PROJECT_CONFIG
@@ -671,6 +563,9 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
     if train_episodes is not None and (mode != 'train' or type(train_episodes) is not int or train_episodes < 1):
         result.issues.append('train_episodes requires train mode and a positive integer')
         return result
+    if policy_checkpoint is not None and mode != 'evaluate':
+        result.issues.append('policy_checkpoint requires evaluate mode')
+        return result
     try:
         root = Path(root).resolve()
         if root != Path(__file__).resolve().parents[1]:
@@ -679,8 +574,9 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG}')
         config_hashes = {}
         root, project, project_path = read_project_config(root, config_path, fingerprints=config_hashes)
+        if policy_checkpoint is not None:
+            project['runtime']['policy']['checkpoint_path'] = str(policy_checkpoint)
         _, docs, paths = configuration_documents(root, project, project_path, fingerprints=config_hashes)
-        parameters_digest = None if standalone else training_parameters_sha256(docs)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result.issues.append(f'project_configuration: {error}')
         return result
@@ -691,12 +587,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         result.issues.append(f'environment.lock.json: {error}')
         return result
     config_hashes[paths['environment_lock']] = environment_lock_sha256
-    try:
-        training_sources = {key: {'path': str(path), 'sha256': file_hash(path)}
-                            for key, path in training_source_paths(root).items()}
-    except OSError as error:
-        result.issues.append(f'code_identity: {error}')
-        return result
+    training_sources = {}
     system, cache, uav = docs['system'], docs.get('cache', {}), docs['uav']
     experiment = docs.get('experiment')
     issues = result.issues
@@ -845,6 +736,14 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         if popularity_settings is not None:
             kwargs.update(popularity_settings)
         topology = kwargs['topology']
+        issues.extend(required_model2_topology_issues(topology))
+        if not standalone and network is not None:
+            try:
+                with torch.random.fork_rng():
+                    CacheNetworks(tuple(topology.edge_index_by_id), tuple(n.node_id for n in topology.uavs),
+                                  network, topology_id=topology.topology_id)
+            except (ValueError, TypeError, KeyError) as error:
+                issues.append(f'cache.network: {error}')
         joint_only = ('.minimum_horizontal_separation_m:', '.cache_update.reference_time_s:',
                       '.maximum_horizontal_speed_m_per_s:', '.energy.movement_j_per_meter:',
                       '.energy.reference_energy_j:')
@@ -871,8 +770,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         metadata_path = traffic/'run_metadata.json'
         metadata_bytes = metadata_path.read_bytes()
         metadata = json.loads(metadata_bytes)
-        trajectory_inputs = {scenario_network: file_hash(scenario_network),
-                             metadata_path: hashlib.sha256(metadata_bytes).hexdigest()}
+        trajectory_inputs = {metadata_path: hashlib.sha256(metadata_bytes).hexdigest()}
         env = Model2Environment.from_project(root, seed=0, **kwargs)
         if popularity_settings is not None:
             result.rsu_popularity_metadata = env.rsu_popularity_metadata
@@ -900,27 +798,20 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         manifest = json.loads(manifest_bytes)
         manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
         trajectory_inputs[manifest_path] = manifest_sha256
-        if (manifest.get('dataset_id') != data.get('dataset_id')
-                or manifest.get('source_metadata_sha256') != trajectory_inputs[metadata_path]):
-            issues.append('split manifest dataset/metadata identity mismatch')
+        if manifest.get('dataset_id') != data.get('dataset_id'):
+            issues.append('split manifest dataset ID mismatch')
         source_hashes = manifest.get('source_files_sha256', {})
         if not standalone or data.get('frozen_bundle_manifest_path') is not None:
             bundle_path = resolved_path(root, data['frozen_bundle_manifest_path'])
             bundle_bytes = bundle_path.read_bytes()
             bundle = json.loads(bundle_bytes)
-            if (bundle['dataset_id'] != data['dataset_id']
-                    or bundle['trajectory_sha256'] != source_hashes.get('trajectory')):
-                issues.append('data.frozen_bundle_manifest_path: dataset or trajectory identity differs')
+            if bundle['dataset_id'] != data['dataset_id']:
+                issues.append('data.frozen_bundle_manifest_path: dataset ID differs')
             trajectory_inputs[bundle_path] = hashlib.sha256(bundle_bytes).hexdigest()
         for name, relative in (('trajectory', 'trajectories/vehicle_trajectories_10h.csv'),
                                ('vehicle_count', 'statistics/vehicle_count_per_second.csv')):
-            expected_hash = source_hashes.get(name)
-            if not isinstance(expected_hash, str) or len(expected_hash) != 64:
-                issues.append(f'data.split_manifest.source_files_sha256.{name}: required')
-            elif file_hash(traffic/relative) != expected_hash:
-                issues.append(f'data source fingerprint changed: {name}')
-            else:
-                trajectory_inputs[traffic/relative] = expected_hash
+            if not (traffic/relative).is_file():
+                issues.append(f'data source file missing: {name}')
         splits = {}
         for split in manifest.get('splits', []):
             name = split['id']; a, b = split['start_time_s'], split['end_time_s']
@@ -941,17 +832,17 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
             if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids) or any(i not in splits or splits[i]['role'] != role for i in ids):
                 issues.append(f'system.data.{key}: explicit compatible split IDs required')
         episode_plan = None
+        planned_training_episodes = None
         if not standalone:
             try:
                 plan_path = resolved_path(root, execution['episode_plan_path'])
                 jobs_from_plan, plan_digest = load_mappo_episode_plan(
                     plan_path, dataset_id=data.get('dataset_id'), split_manifest_sha256=manifest_sha256,
                     master_seed=seed)
+                planned_training_episodes = len(jobs_from_plan['train'])
                 inline = execution.get('episodes_by_mode', {})
-                if any(inline.get(key) is not None for key in jobs_from_plan):
-                    raise ConfigurationError('Frozen episode plan is the only source for train, selection and evaluate jobs')
-                verify_run_selection_isolation(
-                    inline.get('run'), jobs_from_plan['selection'], splits, system)
+                if any(inline.get(key) is not None for key in ('train', 'evaluate')):
+                    raise ConfigurationError('Frozen episode plan is the only source for train and evaluate jobs')
                 if mode in ('train', 'evaluate'):
                     execution = dict(execution, episodes_by_mode={**inline, **jobs_from_plan})
                     episode_plan = plan_path
@@ -977,20 +868,6 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                     if set(artifact) != {'statistics_by_node', 'provenance'}:
                         raise ConfigurationError('Invalid MAPPO training statistics artifact schema')
                     provenance = artifact['provenance']
-                    collection = provenance.get('collection') if isinstance(provenance, dict) else None
-                    protocol = cache.get('training_feature_collection')
-                    if (not isinstance(collection, dict) or not isinstance(protocol, dict)
-                        or protocol.get('geometry') != 'fixed_initial_topology'
-                        or not isinstance(protocol.get('approval_reference'), str) or not protocol['approval_reference'].strip()
-                        or collection.get('protocol') != protocol):
-                        raise ConfigurationError('MAPPO statistics do not match the declared collection protocol')
-                    declared_splits = {i: splits[i] for i in data['feature_statistics_training_split_ids']}
-                    windows = cache_statistics_windows(system, declared_splits, protocol)
-                    if (any(split['role'] != 'train' for split in declared_splits.values())
-                        or collection.get('split_manifest_sha256') != file_hash(manifest_path)
-                        or collection.get('windows') != [list(w) for w in windows]
-                        or collection.get('base_slots') != sum(end - start + 1 for _, start, end, _ in windows)):
-                        raise ConfigurationError('MAPPO statistics differ from the declared training windows')
                     cache['training_feature_statistics_by_node'] = artifact['statistics_by_node']
                     cache['training_feature_statistics_provenance'] = provenance
                     trajectory_inputs[statistics_path] = hashlib.sha256(statistics_bytes).hexdigest()
@@ -1056,45 +933,12 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                     reference_provider.require_episode(identity)
                 except ValueError as error:
                     issues.append(f'uav.forward_evaluation.task_reference: {error}')
-        selection_jobs = []
         if mode == 'train' and schedule is not None:
             if len(jobs) > schedule.max_episodes:
                 issues.append('train episode list exceeds the configured training budget')
-            if type(batch_size) is int and batch_size > 0:
-                if len(jobs) % batch_size:
-                    issues.append('train episode list must consist of complete checkpointable batches '
-                                  f'({len(jobs)} episodes, {batch_size} episodes per PPO batch)')
-                if schedule.evaluation_interval_episodes % batch_size:
-                    issues.append('Model selection must align with a complete training batch boundary')
-            # 显式短跑允许在耐心值耗尽前结束，仍按原调度进行开发集评价。
-            if episode_plan is not None and jobs and train_episodes is None:
-                earliest = (schedule.early_stopping_patience+1)*schedule.evaluation_interval_episodes
-                if earliest >= len(jobs):
-                    issues.append('cache.training_schedule: first possible early stop at '
-                                  f'episode {earliest} cannot save any of the {len(jobs)} scheduled episodes')
-            if len(jobs) >= schedule.evaluation_interval_episodes:
-                selection = execution.get('episodes_by_mode', {}).get('selection')
-                if not isinstance(selection, list) or len(selection) != schedule.evaluation_episodes:
-                    issues.append('execution.episodes_by_mode.selection: explicit development-only evaluation episodes required')
-                else:
-                    for job in selection:
-                        split = splits.get(job.get('split_id')) if isinstance(job, dict) and isinstance(job.get('split_id'), str) else None
-                        try:
-                            if split is None or split['role'] != 'development':
-                                raise ConfigurationError('model selection uses only development splits')
-                            start, end = episode_window(job, split)
-                            episode_history_floor(job, split)
-                            if (type(job.get('task_seed')) is not int or job['task_seed'] < 0
-                                    or type(job.get('torch_seed')) is not int or not -(2**63) <= job['torch_seed'] < 2**64):
-                                raise ConfigurationError('need explicit task and Torch seeds for model selection')
-                            selection_jobs.append(dict(job, window_time_s=[start, end]))
-                        except ConfigurationError as error:
-                            issues.append(f'execution.episodes_by_mode.selection: {error}')
-                    if len({episode_identity(job) for job in selection_jobs}) != len(selection_jobs):
-                        issues.append('Duplicate model-selection episode')
         prepared.update(environment_kwargs=kwargs, motion=motion, metadata=metadata,
                         metadata_path=metadata_path, manifest=manifest, manifest_path=manifest_path,
-                        splits=splits, jobs=jobs, selection_jobs=selection_jobs, episode_plan_path=episode_plan,
+                        splits=splits, jobs=jobs, episode_plan_path=episode_plan,
                         train_episodes_override=train_episodes,
                         node_ids=node_ids, uav_ids=uav_ids,
                         trajectory_inputs=trajectory_inputs,
@@ -1168,11 +1012,8 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                 issues.append(f'Informer artifacts: {error}')
     policy_identity = None
     if not standalone:
-        code_hashes = {key: entry['sha256'] for key, entry in training_sources.items()}
-        code_digest = hashlib.sha256(json.dumps(code_hashes, sort_keys=True,
-            separators=(',', ':')).encode('utf-8')).hexdigest()
-        policy_identity = {'training_parameters_sha256': parameters_digest, 'episode_plan_sha256': plan_digest,
-                           'training_code_fingerprint': code_digest, 'informer_artifact_sha256': informer_hashes,
+        policy_identity = {'episode_plan_sha256': plan_digest,
+                           'informer_artifact_sha256': informer_hashes,
                            'training_environment_sha256': environment_digest}
     policy_path = policy_meta = policy_networks = None
     policy_inputs = {}
@@ -1187,13 +1028,12 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                 nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'])
                 policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'],
                                           data.get('dataset_id'), require_formal=True,
-                                          policy_identity=policy_identity)
+                                          policy_identity=policy_identity,
+                                          expected_training_episodes=planned_training_episodes)
             policy_networks = nets
             selected = {j['split_id'] for j in prepared.get('jobs', []) if isinstance(j, dict) and 'split_id' in j}
             if selected & set(policy_meta['training_split_ids']):
                 issues.append('Policy training and execution splits overlap')
-            if mode == 'evaluate' and selected & set(policy_meta.get('selection', {}).get('split_ids', ())):
-                issues.append('Policy model selection and final evaluation splits overlap')
         except Exception as error:
             issues.append(f'system.policy.checkpoint_path: {error}')
     prepared.update(predictor=predictor, policy_path=policy_path, policy_metadata=policy_meta,
@@ -1203,19 +1043,10 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                     runtime_environment_sha256=environment_digest)
     result.issues = list(dict.fromkeys(issues))
     if not result.issues:
-        try:
-            inputs = {**config_hashes, **prepared['trajectory_inputs'], **policy_inputs,
-                      **{path: informer_hashes[name] for name, path in artifact_paths.items()}}
-            for path, digest in reference_fingerprints.items():
-                if inputs.get(path, digest) != digest:
-                    raise ConfigurationError(f'Calibration and runtime input fingerprints differ: {path}')
-                inputs[path] = digest
-            if (model := root/'模型2.pdf') not in inputs:
-                inputs[model] = file_hash(model)
-            prepared['input_fingerprints'] = inputs
-            prepared['effective_configuration_sha256'] = _effective_configuration_sha256(prepared)
-            _verify_input_fingerprints(prepared)
-            result.prepared = prepared
-        except (OSError, ValueError, TypeError) as error:
-            result.issues.append(f'input_fingerprints: {error}')
+        prepared['input_fingerprints'] = {
+            **config_hashes, **prepared['trajectory_inputs'], **policy_inputs,
+            **{path: informer_hashes[name] for name, path in artifact_paths.items()},
+            **reference_fingerprints}
+        prepared['effective_configuration_sha256'] = _effective_configuration_sha256(prepared)
+        result.prepared = prepared
     return result

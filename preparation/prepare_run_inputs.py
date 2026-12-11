@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from training.cache_lstm_mappo import hit_rates, node_demand_loads, service_report_totals, service_upload_costs, slot_local_reports
+from training.cache_lstm_mappo import node_demand_loads, service_report_totals, service_upload_costs, slot_local_reports
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import build_legal_node_sets
 from core.parameter_initialization import build_baseline_environment_kwargs
@@ -424,11 +424,10 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
     numerators = np.zeros((len(methods),size,size),dtype=np.float64)
     denominators = np.zeros((len(methods),size),dtype=np.float64)
     observed_windows = []
-    hit_observations, imbalance_observations, gap_terms, ground_terms = [], [], [], []
+    imbalance_observations, gap_terms, ground_terms = [], [], []
     for split in splits:
         window = (split['start_time_s'],split['end_time_s'])
         seen = empty_slots = 0
-        ema = None
         source = FrozenCalibrationTaskSource(records, split['id'])
         try:
             with Model2Environment.from_project(inputs['root'], observation_window_time_s=window,
@@ -444,10 +443,7 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
                     if sum(counts) != vehicles:
                         raise ConfigurationError(f'Calibration task/vehicle mismatch at slot {slot.slot}')
                     if ema_delta is not None:
-                        potential = model.potential_solo_rates(slot,gains) if urban else None
-                        _, actual_hit = hit_rates(slot,potential_rates=potential)
-                        ema = actual_hit if ema is None else ema_delta*ema + (1-ema_delta)*actual_hit
-                        hit_observations.append(ema)
+                        potential = model.potential_solo_rates(slot,gains)
                         loads = node_demand_loads(slot, assignments, env.step_length_s)
                         imbalance_observations.append(load_imbalance(loads, loads))
                         if urban:
@@ -486,7 +482,10 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
     if ema_delta is not None:
         thresholds = dict(
             ema_delta=ema_delta,
-            hit_threshold=calibration_quantile(hit_observations, 0.25),
+            cache_trigger_granularity='node_service',
+            cache_trigger_strategy='node_service_unmet_demand_ema_v1',
+            unmet_demand_threshold=0.0,
+            rising_edge_only=False,
             load_imbalance_threshold=calibration_quantile(imbalance_observations, 0.75))
         if urban:
             from network.urban_adaptation import centered_ema
@@ -500,16 +499,9 @@ def calibration_candidates(inputs, task_seed, *, ema_delta=None):
             thresholds['ground_quality_gap_diagnostic_threshold'] = calibration_quantile(ground,.75)
             eligible = np.ones(len(gap),dtype=bool)
             eligible[boundaries[1:]-1] = False
-            hit = (np.asarray(hit_observations) < thresholds['hit_threshold']['value'])[eligible]
             supply = (gap > thresholds['supply_gap_threshold']['value'])[eligible]
-            either = hit|supply
-            active_starts = np.isin(np.flatnonzero(eligible),boundaries[:-1])
-            rising = either & (np.r_[True,~either[:-1]]|active_starts)
-            thresholds['diagnostic_exceedance'] = dict(hit=float(hit.mean()),gap=float(supply.mean()),
-                both=float((hit&supply).mean()),either=float(either.mean()),
-                eligible_slots=int(eligible.sum()),hit_count=int(hit.sum()),gap_count=int(supply.sum()),
-                both_count=int((hit&supply).sum()),either_count=int(either.sum()),rising_count=int(rising.sum()),
-                repeated_count=int((either&~rising).sum()))
+            thresholds['diagnostic_exceedance'] = dict(gap=float(supply.mean()),
+                eligible_slots=int(eligible.sum()),gap_count=int(supply.sum()))
     verify_sources(inputs)
     return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
         topology_id=topology.topology_id,protocol=('nearest_legal_static_urban_orthogonal_kkt_self_consistent_abc_v1'
@@ -588,6 +580,8 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False, a
     control = project['uav_control']['control']
     reference = project['uav_control']['forward_evaluation']['task_reference']
     urban = project['runtime']['communication'].get('urban_scenario_path') is not None
+    if trigger.get('granularity') == 'node_service' and not urban:
+        raise ConfigurationError('Node-service thresholds require explicit approval of the urban candidate')
     if urban != publish_urban or (urban and path != root/DEFAULT_PROJECT_CONFIG):
         raise ConfigurationError('Urban calibration publication requires --publish-urban and the formal configuration')
     if urban:

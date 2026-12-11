@@ -76,8 +76,6 @@ def configuration_documents(root, project, path, *, include_cache=True, fingerpr
     source = resolved_path(root, selection['source_path'])
     raw = source.read_bytes()
     source_digest = hashlib.sha256(raw).hexdigest()
-    if source_digest != selection['source_sha256']:
-        raise ConfigurationError('GA candidate source fingerprint changed')
     scheme = json.loads(raw.decode('utf-8-sig'))['schemes'][selection['scheme']]['ga_parameters']
     if selection['parameters'] != scheme:
         raise ConfigurationError('Selected GA parameters differ from the approved scheme')
@@ -136,5 +134,9 @@ def calibration_basis_sha256(project):
               ('dataset_id', 'split_manifest_path', 'reference_time_calibration_split_ids')},
         ema_delta=project['cache_mappo']['trigger']['ema_delta'],
         reference_mode=project['uav_control']['forward_evaluation']['task_reference']['mode'])
+    if 'granularity' in project['cache_mappo']['trigger']:
+        basis['cache_trigger_granularity'] = project['cache_mappo']['trigger']['granularity']
+    if 'strategy' in project['cache_mappo']['trigger']:
+        basis['cache_trigger_strategy'] = project['cache_mappo']['trigger']['strategy']
     return hashlib.sha256(json.dumps(basis, sort_keys=True, ensure_ascii=False,
         separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()

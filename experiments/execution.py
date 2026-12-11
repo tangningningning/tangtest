@@ -1,6 +1,7 @@
 """Dispatch admitted runs and manage their workers, outputs and finalization."""
 
 from datetime import datetime, timezone
+import math
 import os
 import random
 import sys
@@ -88,7 +89,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                                              workers=workers)
             summary.update(mode=system.mode, output_directory=str(log.directory))
         else:
-            batch = FrozenCollectionBatch(system.networks)
+            batch = FrozenCollectionBatch(system.networks, deterministic=system.mode == 'evaluate')
             for index, job in enumerate(jobs):
                 torch.manual_seed(job['torch_seed'])
                 episode_id = 'joint-trial-episode-1' if joint_trial else f'episode-{index+1}'
@@ -106,6 +107,28 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                     return {'status': 'interrupted', 'output_directory': str(log.directory)}
             summary = {'status': 'completed', 'mode': system.mode, 'episode_count': len(outcomes),
                        'output_directory': str(log.directory)}
+            if system.mode == 'evaluate':
+                records = [outcome.summary for outcome in outcomes]
+                slots = sum(row['slots'] for row in records)
+                tasks = sum(row['tasks_evaluated'] for row in records)
+                cloud_tasks = sum(row['cloud_tasks'] for row in records)
+                summary['performance'] = {
+                    'slots': slots, 'tasks': tasks,
+                    'mean_normalized_task_delay': math.fsum(row['mean_normalized_delay'] * row['slots']
+                                                            for row in records) / slots,
+                    'mean_task_completion_delay_s': math.fsum(row['mean_task_weighted_completion_delay_s']
+                                                               * row['tasks_evaluated'] for row in records) / tasks,
+                    'actual_cache_hit_rate': math.fsum(row['mean_actual_hit_rate'] * row['slots']
+                                                       for row in records) / slots,
+                    'expected_cache_hit_rate': math.fsum(row['mean_expected_hit_rate'] * row['slots']
+                                                         for row in records) / slots,
+                    'system_utility': math.fsum(row['cumulative_utility'] for row in records),
+                    'cache_configuration_changes': sum(row['cache_configuration_changes'] for row in records),
+                    'uav_control_events': sum(row['uav_events'] for row in records),
+                    'uav_motion_intervals': sum(row['nonzero_motion_intervals'] for row in records),
+                    'uav_total_distance_m': math.fsum(row['uav_total_distance_m'] for row in records),
+                    'cloud_tasks': cloud_tasks, 'cloud_task_ratio': cloud_tasks / tasks,
+                }
             if joint_trial:
                 summary.update(ppo_updates=0, training_batches=0, episode=outcomes[0].summary)
         log.write('run', summary)
@@ -160,10 +183,7 @@ def _write_run_manifest(log, status):
     files = []
     formal = log.directory / 'mappo_formal'
     if formal.is_dir():
-        files.extend(formal / name for name in ('cache_policy_best.pt', 'metadata.json'))
-    strategies = log.directory / 'evaluation_strategies'
-    if strategies.is_dir():
-        files.extend(strategies.glob('selection-*.pt'))
+        files.extend(formal / name for name in ('cache_policy_final.pt', 'metadata.json'))
     batches = committed_batches(log.directory)
     files.extend(directory / COMMIT_NAME for directory, _ in batches)
     tasks = [(directory.name, entry['snapshot_count'], entry['task_count'], entry['task_sha256'])

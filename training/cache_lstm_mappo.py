@@ -4,6 +4,7 @@
 """
 from dataclasses import dataclass
 import hashlib
+from itertools import product
 import math
 
 import torch
@@ -34,6 +35,17 @@ class NetworkParameters:
                 raise ValueError(f'{name} must be an explicitly configured positive integer')
 
 
+def feasible_cache_actions(sizes, capacity, current, triggered_services):
+    """可保留原向量；发生替换的节点必须新增至少一个触发服务。"""
+    if not triggered_services:
+        return (current,)
+    added_indices = tuple(i for i, service in enumerate(TASK_TYPES) if service in triggered_services)
+    choices = [(0, 1) if bit or i in added_indices else (0,) for i, bit in enumerate(current)]
+    return tuple(vector for vector in product(*choices)
+                 if (vector == current or any(vector[i] for i in added_indices))
+                 and sum(sizes[service] * bit for service, bit in zip(TASK_TYPES, vector, strict=True)) <= capacity)
+
+
 class NodeCacheActor(nn.Module):
     def __init__(self, hidden_size):
         super().__init__()
@@ -52,47 +64,51 @@ class NodeCacheActor(nn.Module):
             raise ValueError('Actor requires a finite own-node feature vector of shape (45,)')
         return self.lstm(x, state)
 
-    def configuration(self, hidden, sizes, capacity, action=None):
+    def configuration(self, hidden, candidates, action=None):
         """按服务顺序进行条件二元采样，或对同一已记录动作重算概率。"""
-        remaining, prefix, masks, terms = int(capacity), [], [], []
-        if action is not None and (len(action) != len(TASK_TYPES) or any(v not in (0, 1) for v in action)):
-            raise ValueError('Recorded action must be a complete binary configuration')
-        for index, service in enumerate(TASK_TYPES):
-            mask = (True, remaining >= sizes[service])
-            logits = self.service_heads[index](torch.cat((hidden, hidden.new_tensor(prefix))))
+        prefix, masks, terms = [], [], []
+        if action is not None and action not in candidates:
+            raise ValueError('Recorded cache action violates its joint replacement constraints')
+        if len(candidates) == 1:
+            return candidates[0], hidden.new_zeros(()), tuple((bit == 0, bit == 1) for bit in candidates[0])
+        for index, head in enumerate(self.service_heads):
+            choices = {vector[index] for vector in candidates}
+            mask = (0 in choices, 1 in choices)
+            logits = head(torch.cat((hidden, hidden.new_tensor(prefix))))
             if not torch.isfinite(logits).all():
                 raise ValueError('Actor logits must be finite')
             logits = logits.masked_fill(~torch.tensor(mask, device=hidden.device), -torch.inf)
             distribution = Categorical(logits=logits)
             choice = int(distribution.sample().item()) if action is None else int(action[index])
-            if not mask[choice]:
-                raise ValueError('Recorded cache action violates prefix capacity mask')
             terms.append(distribution.log_prob(torch.tensor(choice, device=hidden.device)))
             prefix.append(choice)
             masks.append(mask)
-            remaining -= sizes[service] * choice
+            candidates = tuple(vector for vector in candidates if vector[index] == choice)
         return tuple(prefix), torch.stack(terms).sum(), tuple(masks)
 
 
 @torch.no_grad()
-def cache_action_distribution(actor, hidden, sizes, capacity):
-    """枚举容量掩码允许的动作联合分布，供监控和离线确定性评价。"""
-    prefixes = hidden.new_empty((1, 0))
-    remaining = torch.full((1,), capacity, dtype=torch.long, device=hidden.device)
-    scores = hidden.new_zeros(1)
-    choices = torch.tensor([0, 1], device=hidden.device)
-    for service, head in zip(TASK_TYPES, actor.service_heads, strict=True):
-        inputs = torch.cat((hidden.expand(len(prefixes), -1), prefixes), dim=1)
-        mask = remaining[:, None] >= sizes[service] * choices
+def cache_action_distribution(actor, hidden, candidates):
+    """使用与采样相同的可行向量构造条件概率及联合熵。"""
+    vectors = torch.tensor(candidates, dtype=torch.long, device=hidden.device)
+    scores = hidden.new_zeros(len(candidates))
+    if len(candidates) == 1:
+        return vectors, scores
+    for index, head in enumerate(actor.service_heads):
+        if index:
+            prefixes, inverse = torch.unique(vectors[:, :index], dim=0, return_inverse=True)
+        else:
+            prefixes = vectors[:1, :0]
+            inverse = vectors.new_zeros(len(vectors))
+        bits = vectors[:, index]
+        mask = torch.zeros((len(prefixes), 2), dtype=torch.bool, device=hidden.device)
+        mask[inverse, bits] = True
+        inputs = torch.cat((hidden.expand(len(prefixes), -1), prefixes.to(hidden.dtype)), dim=1)
         logits = head(inputs)
         if not torch.isfinite(logits).all():
             raise ValueError('Actor输出包含非有限值')
-        child_scores = scores[:, None] + logits.masked_fill(~mask, -torch.inf).log_softmax(-1)
-        parent, bit = mask.nonzero(as_tuple=True)
-        prefixes = torch.cat((prefixes[parent], bit[:, None].to(hidden.dtype)), dim=1)
-        scores = child_scores[parent, bit]
-        remaining = remaining[parent] - sizes[service] * bit
-    return prefixes, scores
+        scores += logits.masked_fill(~mask, -torch.inf).log_softmax(-1)[inverse, bits]
+    return vectors, scores
 
 
 class CentralCritic(nn.Module):
@@ -109,7 +125,7 @@ class CentralCritic(nn.Module):
         return self.network(state).squeeze(-1)
 
 
-CACHE_TRAINING_SEMANTICS = 'event_gae_no_discount_v1'
+CACHE_TRAINING_SEMANTICS = 'node_service_unmet_demand_event_gae_v1'
 
 
 def policy_state_fingerprint(state, topology_id):

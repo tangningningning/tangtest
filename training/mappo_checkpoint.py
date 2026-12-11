@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from importlib.metadata import distributions
 import json
-import math
 import os
 from pathlib import Path
 import random
@@ -17,7 +16,6 @@ import numpy as np
 import torch
 
 from training.batch_results import ATOMIC_BATCH_LAYOUT, checkpoint_commit, result_jsonl, run_snapshot, selected_checkpoint
-from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS, policy_state_fingerprint
 
 
 def training_source_paths(root):
@@ -79,10 +77,6 @@ def runtime_environment_sha256(environment):
 class TrainingProgress:
     completed_episodes: int = 0
     ppo_updates: int = 0
-    selection_count: int = 0
-    best_score: float | None = None
-    stale_evaluations: int = 0
-    best_candidate: dict | None = None
     trained: bool = False
     training_split_ids: list = field(default_factory=list)
     stage: str = 'between_batches'
@@ -95,7 +89,6 @@ def training_identity(settings, source_files, rollout_workers):
                    for path, digest in settings['input_fingerprints'].items()},
         'code': {key: item['sha256'] for key, item in source_files.items() if key.startswith('code:')},
         'jobs': settings['jobs'],
-        'selection_jobs': settings['selection_jobs'],
         'batch_size': settings['documents']['cache']['complete_episodes_per_batch'],
         'schedule': vars(settings['training_schedule']),
         'runtime': {'numpy': np.__version__, 'torch': str(torch.__version__),
@@ -142,27 +135,6 @@ def _atomic_save(path, payload, verify=None):
             pending.unlink(missing_ok=True)
 
 
-def save_evaluation_policy(path, networks, *, selection_id, ppo_updates, source, jobs, configuration_sha256, code,
-                           inputs):
-    path.parent.mkdir(exist_ok=True)
-    if path.exists():
-        raise FileExistsError(path)
-    fingerprint = networks.fingerprint()
-    metadata = {'selection_id': selection_id, 'policy_fingerprint': fingerprint,
-                'training_semantics': CACHE_TRAINING_SEMANTICS, 'topology_id': networks.topology_id,
-                'network': vars(networks.parameters_config), 'node_ids': list(networks.node_ids),
-                'uav_ids': list(networks.uav_ids), 'ppo_updates': ppo_updates, 'checkpoint_source': source,
-                'evaluation_jobs': [dict(job) for job in jobs], 'configuration_sha256': configuration_sha256,
-                'code_sha256': dict(code), 'input_sha256': dict(inputs)}
-    def verify(payload):
-        if (payload['metadata'] != metadata
-                or policy_state_fingerprint(payload['state_dict'], networks.topology_id) != fingerprint):
-            raise ValueError('Saved evaluation policy differs from the frozen development policy')
-    _atomic_save(path, {'kind': 'model2_mappo_evaluation_policy', 'schema_version': 1,
-                        'metadata': metadata, 'state_dict': networks.state_dict()}, verify)
-    return fingerprint
-
-
 def _identity_differences(saved, current):
     if not isinstance(saved, Mapping):
         return 'missing or invalid checkpoint identity'
@@ -198,7 +170,9 @@ def restore_training_checkpoint(path, identity, trainer):
                 or commit['batch_id'] != boundary.get('batch_id')
                 or commit['policy_fingerprint'] != payload['policy_fingerprint']
                 or any(commit[key] != payload['progress'][key]
-                       for key in ('completed_episodes', 'ppo_updates', 'selection_count', 'stage'))):
+                       for key in ('completed_episodes', 'ppo_updates', 'stage'))
+                or ('selection_count' in payload['progress']
+                    and commit.get('selection_count') != payload['progress']['selection_count'])):
             raise ValueError('Training checkpoint does not match its committed batch')
     elif run_snapshot(path.parent).get('mode') == 'train' and payload['progress']['completed_episodes']:
         end = list(result_jsonl(path.parent / 'training_boundaries.jsonl'))
@@ -207,33 +181,40 @@ def restore_training_checkpoint(path, identity, trainer):
             raise ValueError('Legacy training checkpoint is ahead of its recorded complete boundary')
     if payload.get('schema_version') != 2:
         raise ValueError('Unsupported training checkpoint schema version')
-    if payload.get('identity') != identity:
-        raise ValueError('Training checkpoint identity mismatch: ' + _identity_differences(payload.get('identity'), identity))
-    progress = TrainingProgress(**payload['progress'])
+    saved_identity = payload.get('identity')
+    if saved_identity != identity:
+        # Historical boundaries include DEV jobs, DEV cadence and source fingerprints.
+        # These do not change the frozen TRAIN jobs or the optimizer state being resumed.
+        saved_jobs = saved_identity.get('jobs') if isinstance(saved_identity, Mapping) else None
+        current_jobs = identity['jobs']
+        runtime = ('numpy', 'torch', 'environment_sha256', 'torch_cpu_threads',
+                   'rollout_workers', 'ppo_epochs')
+        if (not isinstance(saved_identity, Mapping)
+                or not isinstance(saved_jobs, list) or not saved_jobs
+                or saved_jobs != current_jobs[:len(saved_jobs)]
+                or len(saved_jobs) > len(current_jobs)
+                or saved_identity.get('batch_size') != identity['batch_size']
+                or not isinstance(saved_identity.get('schedule'), Mapping)
+                or saved_identity['schedule'].get('max_episodes') < len(saved_jobs)
+                or not isinstance(saved_identity.get('runtime'), Mapping)
+                or any(saved_identity['runtime'].get(key) != identity['runtime'][key] for key in runtime)):
+            raise ValueError('Training checkpoint identity mismatch: '
+                             + _identity_differences(saved_identity, identity))
+    saved_progress = payload['progress']
+    legacy_selection = 'selection_count' in saved_progress
+    progress = TrainingProgress(**{key: saved_progress[key] for key in vars(TrainingProgress())})
     size, count = identity['batch_size'], len(identity['jobs'])
-    interval = identity['schedule']['evaluation_interval_episodes']
-    patience = identity['schedule']['early_stopping_patience']
     completed = progress.completed_episodes
     if (type(completed) is not int or not 0 <= completed <= count or completed % size
-            or type(progress.ppo_updates) is not int or not 0 <= progress.ppo_updates <= completed // size
-            or progress.selection_count != completed // interval
-            or not 0 <= progress.stale_evaluations <= max(0, progress.selection_count-1)
-            or (progress.best_score is None) != (progress.selection_count == 0)
-            or (progress.best_score is not None and not math.isfinite(progress.best_score))):
-        raise ValueError('Invalid completed batch or model selection in training checkpoint')
-    expected_stage = ('early_stopped' if progress.stale_evaluations >= patience else
-                      'completed' if completed == count else 'between_batches')
-    if progress.stage != expected_stage:
+            or type(progress.ppo_updates) is not int or not 0 <= progress.ppo_updates <= (completed + size - 1) // size):
+        raise ValueError('Invalid completed batch progress in training checkpoint')
+    expected_stage = 'completed' if completed == count else 'between_batches'
+    old_complete_prefix = (legacy_selection and progress.stage == 'completed'
+                           and len(saved_identity['jobs']) == completed < count)
+    if (progress.stage != expected_stage and not old_complete_prefix
+            and not (legacy_selection and progress.stage == 'early_stopped')):
         raise ValueError('Training checkpoint stage does not match settled progress')
-    candidate = progress.best_candidate
-    if candidate is not None:
-        metadata = candidate['policy']['metadata']
-        selection = metadata['selection']
-        scored_at = selection['training_episodes']
-        if (metadata.get('trained') is not True or not progress.trained or not 0 < scored_at <= completed
-                or scored_at % interval or not math.isfinite(selection['mean_utility_per_slot'])
-                or selection['mean_utility_per_slot'] > progress.best_score):
-            raise ValueError('Invalid best policy provenance in training checkpoint')
+    progress.stage = expected_stage
     if set(payload['actor_optimizers']) != set(trainer.actor_optimizers):
         raise ValueError('Training checkpoint actor optimizers do not match network nodes')
     trainer.networks.load_state_dict(payload['networks'], strict=True)

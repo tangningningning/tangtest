@@ -173,7 +173,9 @@ def main(argv=None):
     parser.add_argument('--static-initial-cache', action='store_true')
     parser.add_argument('--max-train-batches', type=int)
     parser.add_argument('--train-episodes', type=int, default=None, metavar='N',
-                        help='Use the first N TRAIN episodes as the target, in complete PPO batches')
+                        help='Use the first N frozen TRAIN episodes as the target')
+    parser.add_argument('--policy-checkpoint', type=Path,
+                        help='Final trained policy for independent evaluate or validate --for-mode evaluate')
     parser.add_argument('--resume-train-checkpoint', type=Path)
     parser.add_argument('--auto-plot', action=argparse.BooleanOptionalAction,
                         help='Generate MAPPO training figures during train (off by default)')
@@ -206,8 +208,11 @@ def main(argv=None):
     if args.mode != 'ga-snapshot' and (args.snapshot_slot is not None or args.static_initial_cache):
         parser.error('Snapshot options require ga-snapshot mode')
     target_mode = {'validate': args.for_mode or 'run', 'ga-snapshot': 'ga', 'joint-trial': 'train'}.get(args.mode, args.mode)
+    if args.policy_checkpoint is not None and target_mode != 'evaluate':
+        parser.error('--policy-checkpoint requires evaluate or validate --for-mode evaluate')
     validation = validate_configuration(args.project_root, args.config,
-                                        target_mode, train_episodes=args.train_episodes)
+                                        target_mode, train_episodes=args.train_episodes,
+                                        policy_checkpoint=args.policy_checkpoint)
     if args.mode == 'validate' or not validation.ready:
         print(json.dumps(validation.as_dict(), ensure_ascii=False, indent=2))
         return 0 if validation.ready else 2

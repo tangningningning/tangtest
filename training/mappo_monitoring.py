@@ -2,10 +2,10 @@
 
 from collections import Counter
 import math
-from statistics import mean, median, pstdev
+from statistics import mean, median
 from threading import Lock
 
-from training.cache_lstm_mappo import cache_action_distribution
+from training.cache_lstm_mappo import cache_action_distribution, feasible_cache_actions
 from simulation.task_generation import TASK_TYPES
 
 
@@ -42,8 +42,9 @@ def episode_monitoring(rows, collector, record, motion):
     for event in record.events:
         index = event.slot-1
         for node, actor in collector.networks.actors.items():
-            vectors, scores = cache_action_distribution(actor, record.hidden_states[node][index][0],
-                                                         collector.sizes, collector.capacities[node])
+            candidates = feasible_cache_actions(collector.sizes, collector.capacities[node],
+                                                event.previous_cache[node], event.triggered_services[node])
+            vectors, scores = cache_action_distribution(actor, record.hidden_states[node][index][0], candidates)
             marginal = (scores.softmax(0)[:, None]*vectors).sum(0).tolist()
             demand = record.local_inputs[node][index][service_count:2*service_count]
             for probability, fraction in zip(marginal, demand, strict=True):
@@ -102,33 +103,19 @@ def _number(value, spec='.3f'):
     return format(value, spec) if value is not None else 'n/a'
 
 
-def _performance(return_text, evaluated_tasks, delay, normalized_delay, actual_hit, expected_hit):
-    return (f'Return {return_text} | Evaluated Tasks {evaluated_tasks}'
-            f' | Static Delay {delay:.3f}s | NormDelay {normalized_delay:.3f} | Hit {actual_hit:.2%}/{expected_hit:.2%}')
-
-
 def print_episode(number, total, summary):
-    heading = f'[TRAIN {number:03d}/{total:03d}]'
+    heading = f'Episode {number:04d}/{total:04d}'
     if summary['status'] != 'completed':
         reason = ' '.join(str(summary.get('reason', 'see diagnostics.jsonl')).splitlines())
         print_progress(f'{heading} | {summary["status"]} | {reason}')
         return
-    detail = _performance(f'{summary["cumulative_utility"]:.3f}', summary['tasks_evaluated'],
-                          summary['mean_completion_delay_s'], summary['mean_normalized_delay'],
-                          summary['mean_actual_hit_rate'], summary['mean_expected_hit_rate'])
-    print_progress(f'{heading} {detail}')
-
-
-def development_summary(outcomes):
-    summaries = [outcome.summary for outcome in outcomes]
-    returns = [s['cumulative_utility'] for s in summaries]
-    average_return = mean(returns)
-    detail = _performance(f'{average_return:.3f}±{pstdev(returns):.3f}', sum(s['tasks_evaluated'] for s in summaries),
-                          mean(s['mean_completion_delay_s'] for s in summaries),
-                          mean(s['mean_normalized_delay'] for s in summaries),
-                          mean(s['mean_actual_hit_rate'] for s in summaries),
-                          mean(s['mean_expected_hit_rate'] for s in summaries))
-    return average_return, detail
+    print_progress(f'{heading} | Reward: {summary["cumulative_utility"]:.3f}'
+                   f' | Delay: {summary["mean_completion_delay_s"]:.3f}s'
+                   f' | NormDelay: {summary["mean_normalized_delay"]:.3f}'
+                   f' | Hit: {summary["mean_actual_hit_rate"]:.2%}'
+                   f' | Cache: {summary["cache_configuration_changes"]}'
+                   f' | UAV: {summary["uav_events"]}'
+                   f' | Time: {summary["episode_wall_seconds"]:.2f}s')
 
 
 def system_summary(outcomes):
@@ -161,18 +148,20 @@ def system_summary(outcomes):
 
 
 def print_ppo(number, total, metrics):
-    heading = f'[PPO {number:03d}/{total:03d}]'
+    heading = f'PPO Update {number:03d}/{total:03d}'
     if metrics['skipped']:
         reason = metrics.get('reason') or f'{metrics.get("event_count", 0)} cache events'
-        print_progress(f'{heading} Skipped ({reason}) | Updates {metrics["ppo_update_count"]}')
+        print_progress(f'{heading} | Skipped: {reason} | Applied Updates: {metrics["ppo_update_count"]}')
         return
     last = metrics['epochs'][-1]
     policy_loss = mean(last['actor_losses'].values())
     actor_norms = [norm for norm in last['actor_gradient_norms'].values() if norm is not None]
-    print_progress(f'{heading} PolicyLoss {policy_loss:.4f} | ValueLoss {last["critic_loss"]:.4f}'
-                   f' | Entropy {last["entropy"]:.4f} | ApproxKL {last["approximate_kl"]:.6f}'
-                   f' | ClipFraction {last["clip_fraction"]:.2%}'
-                   f' | GradNorm Actor/Critic {_number(mean(actor_norms) if actor_norms else None, ".4f")}'
+    print_progress(f'{heading} | Actor Loss: {policy_loss:.4f}'
+                   f' | Critic Loss: {last["critic_loss"]:.4f}'
+                   f' | Entropy: {last["entropy"]:.4f}'
+                   f' | ApproxKL: {last["approximate_kl"]:.6f}'
+                   f' | ClipFraction: {last["clip_fraction"]:.2%}'
+                   f' | GradNorm Actor/Critic: {_number(mean(actor_norms) if actor_norms else None, ".4f")}'
                    f'/{_number(last["critic_gradient_norm"], ".4f")}'
-                   f' | LR Actor/Critic {mean(last["actor_learning_rates"].values()):.3g}'
-                   f'/{last["critic_learning_rate"]:.3g} | Updates {metrics["ppo_update_count"]}')
+                   f' | LR Actor/Critic: {mean(last["actor_learning_rates"].values()):.3g}'
+                   f'/{last["critic_learning_rate"]:.3g} | Applied Updates: {metrics["ppo_update_count"]}')

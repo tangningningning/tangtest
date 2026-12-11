@@ -10,7 +10,7 @@ from optimization.offloading_inputs import (
 )
 from optimization.cpu_kkt import reference_context
 from optimization.solve_snapshot import build_solve_snapshot
-from training.cache_lstm_mappo import node_demand_loads
+from training.cache_lstm_mappo import node_demand_loads, system_utility
 from uav.uav_target_optimizer import EvaluationUnavailable
 
 
@@ -54,7 +54,38 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     started=perf_counter()
     validate_current_tasks(raw)
     previous_velocity={u.node_id:controller.previous_velocities.get(u.node_id,(0.,0.)) for u in raw.uavs}
-    effective,cache_triggered,cache_cost=cache_runner.begin_slot(raw,previous_velocity)
+    identity = ga_snapshot_identity(raw, ga_identity_context) if ga_identity_context is not None else None
+
+    def current_snapshot(slot, changed, cost, motion):
+        snapshot = build_solve_snapshot(
+            slot, communication_model, mode='dynamic_joint', reference_policy=reference_policy,
+            reference_provider=reference_provider, provenance=snapshot_provenance, identity=identity,
+            previous_by_vehicle=previous_labels, cache_before=raw.cache_state,
+            cache_event_triggered=changed, cache_update_cost=cost, ga_parameters=ga_parameters,
+            ga_randomness=ga_randomness, uav_motion=motion)
+        if not snapshot.ready_for_solve:
+            emit('snapshot_diagnostic', snapshot=snapshot)
+            raise EvaluationUnavailable(snapshot.readiness_issues)
+        return snapshot
+
+    def normalized_delay(snapshot, result):
+        if result.snapshot_content_hash != snapshot.snapshot_content_hash:
+            raise EvaluationUnavailable(('GA result does not match the supplied snapshot',))
+        try:
+            return normalized_fitness_for_system(result)
+        except OffloadingEvaluationUnavailable as error:
+            raise EvaluationUnavailable(error.issues) from error
+
+    def score_cache(slot, cost, observation_rates):
+        # 当前 UAV 坐标已确定；上一个运动区间成本是两方案相同的常数。
+        snapshot = current_snapshot(slot, slot is not raw, cost,
+                                    {'previous_velocities_m_per_s': previous_velocity})
+        delay = normalized_delay(snapshot, solve_task_offloading_ga(snapshot))
+        utility, _ = system_utility(slot, delay, cost, 0., cache_runner.weights,
+                                    potential_rates=observation_rates)
+        return utility
+
+    effective,cache_triggered,cache_cost=cache_runner.begin_slot(raw,previous_velocity,score_cache)
     timings['cache']=perf_counter()-started
     emit('cache', snapshot=effective, triggered=cache_triggered, cost=cache_cost,
          previous_velocities=previous_velocity, previous_loads=dict(cache_runner.loads),
@@ -68,22 +99,13 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     if decision.slot != effective.slot or decision.current_positions != current_positions:
         raise MotionUnavailable('UAV control decision does not match the current actual position')
     started=perf_counter()
-    identity = ga_snapshot_identity(effective, ga_identity_context) if ga_identity_context is not None else None
-    snapshot = build_solve_snapshot(
-        effective, communication_model, mode='dynamic_joint', reference_policy=reference_policy,
-        reference_provider=reference_provider, provenance=snapshot_provenance, identity=identity,
-        previous_by_vehicle=previous_labels, cache_before=raw.cache_state,
-        cache_event_triggered=cache_triggered, cache_update_cost=cache_cost, ga_parameters=ga_parameters,
-        ga_randomness=ga_randomness, uav_motion={
+    snapshot = current_snapshot(effective, effective is not raw, cache_cost, {
             'velocities_m_per_s': decision.velocities,
             'next_positions_xy_m': decision.next_positions if decision.velocities is not None else None,
             'previous_velocities_m_per_s': previous_velocity,
             'previous_movement_cost': decision.previous_interval_cost,
             'targets_xy_m': decision.targets, 'control_status': decision.status, 'triggered': decision.triggered,
         })
-    if not snapshot.ready_for_solve:
-        emit('snapshot_diagnostic', snapshot=snapshot)
-        raise EvaluationUnavailable(snapshot.readiness_issues)
     timings['actual_snapshot']=perf_counter()-started
     emit('input_ready', snapshot=snapshot)
     binding = {'slot': snapshot.environment.slot, 'snapshot_content_hash': snapshot.snapshot_content_hash}
@@ -91,12 +113,7 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     started=perf_counter()
     actual = solve_task_offloading_ga(snapshot)
     timings['actual_ga_kkt']=perf_counter()-started
-    if actual.snapshot_content_hash != snapshot.snapshot_content_hash:
-        raise EvaluationUnavailable(('GA result does not match the supplied snapshot',))
-    try:
-        normalized_actual_delay=normalized_fitness_for_system(actual)
-    except OffloadingEvaluationUnavailable as error:
-        raise EvaluationUnavailable(error.issues) from error
+    normalized_actual_delay=normalized_delay(snapshot,actual)
     loads=node_demand_loads(effective,actual.best_assignments,environment.step_length_s)
     emit('ga_completed', result=actual, loads=loads, **binding)
     utility=cache_runner.finish_slot(normalized_actual_delay,decision.previous_interval_cost,loads)

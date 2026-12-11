@@ -99,7 +99,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 260
+              "coverage_radius_m": 300
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -126,7 +126,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 260
+              "coverage_radius_m": 300
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -153,7 +153,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 260
+              "coverage_radius_m": 300
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -180,7 +180,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 260
+              "coverage_radius_m": 300
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -207,7 +207,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 260
+              "coverage_radius_m": 300
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -234,7 +234,7 @@
               "uplink_bandwidth_hz": 10000000,
               "uplink_noise_power_w": 5e-14,
               "node_transmit_power_w": null,
-              "coverage_radius_m": 260
+              "coverage_radius_m": 300
             },
             "initial_cache": {
               "strategy": "zipf_knapsack"
@@ -413,8 +413,9 @@
     "reference_calibration": {
       "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
-      "output_directory": "results/model2/A1_10h/calibration/published_v6",
-      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v6.json",
+      "output_directory": "results/model2/A1_10h/calibration/published_v8_node_service_unmet_demand_300m",
+      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v8_node_service_unmet_demand_300m.json",
+      "current_calibration_id": "A1_10h_development_candidate_82002f2542ad_reference_candidate_c5f1f14144318fd1",
       "frozen_task_manifest_path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
       "frozen_task_records_path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
       "event_threshold_manifest_path": "results/model2/A1_10h/calibration/legacy_event_threshold_source.json"
@@ -430,7 +431,8 @@
     },
     "trigger": {
       "ema_delta": 0.8,
-      "hit_threshold": 0.7788194728644293,
+      "granularity": "node_service",
+      "strategy": "node_service_unmet_demand_ema_v1",
       "supply_gap_threshold": null,
       "rising_edge_only": false
     },
@@ -467,12 +469,9 @@
     },
     "torch_random_seed": 20261204,
     "complete_episodes_per_batch": 8,
-    "training_semantics": "event_gae_no_discount_v1",
+    "training_semantics": "node_service_unmet_demand_event_gae_v1",
     "training_schedule": {
-      "max_episodes": 500,
-      "evaluation_interval_episodes": 8,
-      "evaluation_episodes": 20,
-      "early_stopping_patience": 50
+      "max_episodes": 500
     },
     "state_feature_mode": "communication_quality_45"
   },

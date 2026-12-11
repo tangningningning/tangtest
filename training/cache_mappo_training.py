@@ -10,37 +10,28 @@ import math
 
 import torch
 
-from training.cache_lstm_mappo import (cache_action_distribution, slot_local_inputs, global_features, cache_update_cost,
-                              system_utility, positive)
+from training.cache_lstm_mappo import (cache_action_distribution, feasible_cache_actions, slot_local_inputs,
+                              global_features, cache_update_cost, system_utility, positive)
 from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
-from simulation.cache_manager import supply_gap_value
+from simulation.cache_manager import observe_local_unmet_demand
 from simulation.task_generation import TASK_TYPES
 
 
 @dataclass(frozen=True)
 class TriggerParameters:
     ema_delta: float
-    hit_threshold: float
+    granularity: str
+    strategy: str
     supply_gap_threshold: float | None = None
     rising_edge_only: bool = False
 
     def __post_init__(self):
-        if (any(not isinstance(v, (int, float)) or isinstance(v, bool)
-                for v in (self.ema_delta, self.hit_threshold))
-            or not math.isfinite(self.ema_delta) or not math.isfinite(self.hit_threshold)
-            or not 0 <= self.ema_delta < 1 or not 0 <= self.hit_threshold <= 1):
-            raise ValueError('Need delta in [0,1) and H_th in [0,1]')
-        gap = self.supply_gap_threshold
-        if gap is not None and (isinstance(gap,bool) or not isinstance(gap,(int,float)) or not math.isfinite(gap) or gap < 0):
-            raise ValueError('Supply gap threshold must be finite and nonnegative')
-        if type(self.rising_edge_only) is not bool:
-            raise ValueError('缓存事件边沿开关必须为布尔值')
-
-    def conditions(self, hit_ema, gap_ema):
-        hit = hit_ema is not None and hit_ema < self.hit_threshold
-        gap = (self.supply_gap_threshold is not None and gap_ema is not None
-               and gap_ema > self.supply_gap_threshold)
-        return hit, gap
+        if type(self.ema_delta) not in (int, float) or not 0 <= self.ema_delta < 1:
+            raise ValueError('EMA retention must be in [0,1)')
+        if (self.granularity != 'node_service' or self.strategy != 'node_service_unmet_demand_ema_v1'
+                or self.supply_gap_threshold is not None
+                or self.rising_edge_only is not False):
+            raise ValueError('Cache updates require the node-service unmet-demand EMA trigger')
 
 
 @dataclass
@@ -51,6 +42,9 @@ class CacheEvent:
     old_log_probabilities: dict
     masks: dict
     old_value: float
+    previous_cache: dict
+    triggered_services: dict
+    committed: bool
     interval_end_exclusive: int | None = None
     interval_reward: float | None = None
     done: bool | None = None
@@ -68,11 +62,26 @@ class CacheEpisode:
     training_semantics: str = CACHE_TRAINING_SEMANTICS
 
 
+def eligible_unmet_demand_services(slot, counts, unmet_ema, sizes, capacities):
+    """返回当前缺口可由该节点新增服务改善且容量可行的服务集合。"""
+    eligible = {node: [] for node in slot.cache_state}
+    if slot.slot < 2:
+        return {node: () for node in eligible}
+    for (node, service), (requests, unmet_requests) in counts.items():
+        cache = slot.cache_state[node]
+        if (requests > 0 and unmet_requests > 0 and unmet_ema.get((node, service), 0.0) > 0
+                and cache.service_instances is not None and not cache.service_instances[service]
+                and service in sizes and sizes[service] <= capacities.get(node, -1)):
+            eligible[node].append(service)
+    return {node: tuple(sorted(services)) for node, services in eligible.items()}
+
+
 class FrozenCollectionBatch:
     """每个同策略采集批次只创建一次，所有独立回合共享此快照。"""
-    def __init__(self, networks):
+    def __init__(self, networks, *, deterministic=False):
         self.networks = deepcopy(networks).eval()
         self.fingerprint = networks.fingerprint()
+        self.deterministic = deterministic
         for parameter in self.networks.parameters():
             parameter.requires_grad_(False)
 
@@ -108,22 +117,20 @@ class CacheEpisodeRunner:
         self.states = {n: actor.zero_state() for n, actor in self.networks.actors.items()}
         self.loads = {n: 0. for n in self.networks.node_ids}
         self.ema = None
-        self.gap_ema = None
-        self.cache_condition = False
+        self.local_unmet_ema = {}
         self.cache_signal = None
         self.communication = communication
         self.service_references = service_references
-        self.channel_observation = (trigger.supply_gap_threshold is not None
-            or any('upload_mean' in stat for stat in self.statistics.values())
-            or (communication is not None and communication.quality_gate))
-        if self.channel_observation and (communication is None or service_references is None):
+        self.channel_observation = (any('upload_mean' in stat for stat in self.statistics.values())
+                                    or (communication is not None and communication.quality_gate))
+        if communication is None or (self.channel_observation and service_references is None):
             raise ValueError('Communication-aware observation requires the active channel and per-service references')
         self.pending = None
         self._settled_hit_rates = None
         self.record = CacheEpisode(batch.fingerprint,
             {n: [] for n in self.networks.node_ids}, {n: [] for n in self.networks.node_ids})
 
-    def begin_slot(self, slot, previous_uav_velocities):
+    def begin_slot(self, slot, previous_uav_velocities, score_cache):
         """触发判定和动作前编码当前描述，返回有效快照。
         
         两类事件同时发生时，调用方先用更新后的缓存处理UAV目标控制，再评价当前卸载与效用。
@@ -134,40 +141,72 @@ class CacheEpisodeRunner:
         if slot.slot != self.environment.current_slot:
             raise ValueError('Need the current actual environment snapshot')
         self._settled_hit_rates = None
-        potential = self.communication.potential_solo_rates(slot) if self.channel_observation else None
+        potential = self.communication.potential_solo_rates(slot)
+        ema_before_observation = dict(self.local_unmet_ema)
+        counts = observe_local_unmet_demand(slot, potential, self.local_unmet_ema,
+                                            self.trigger.ema_delta)
+        observation_rates = potential if self.channel_observation else None
         inputs = slot_local_inputs(slot, self.loads, self.statistics,
-                                   potential_rates=potential,references=self.service_references)
+                                   potential_rates=observation_rates,references=self.service_references)
         with torch.no_grad():
             for node, actor in self.networks.actors.items():
                 self.states[node] = actor.encode(inputs[node], self.states[node])
                 self.record.local_inputs[node].append(inputs[node])
                 self.record.hidden_states[node].append(tuple(t.detach().cpu().clone() for t in self.states[node]))
-        hit_low, gap_high = self.trigger.conditions(self.ema, self.gap_ema)
-        condition = slot.slot >= 2 and (hit_low or gap_high)
-        triggered = condition and (not self.trigger.rising_edge_only or not self.cache_condition)
-        self.cache_condition = condition
-        if self.trigger.supply_gap_threshold is not None:
-            self.cache_signal = dict(previous_hit_ema=self.ema, previous_supply_gap_ema=self.gap_ema,
-                                     hit_low=hit_low, gap_high=gap_high, condition=condition)
+        triggered_services = eligible_unmet_demand_services(
+            slot, counts, self.local_unmet_ema, self.sizes, self.capacities)
+        triggered = any(triggered_services.values())
+        self.cache_signal = None
         cost = 0.
         if triggered:
             global_state = global_features(slot, self.networks, self.loads, self.ema, previous_uav_velocities)
             actions, logps, masks = {}, {}, {}
+            previous_cache = {node: tuple(slot.cache_state[node].service_instances[f] for f in TASK_TYPES)
+                              for node in self.networks.node_ids}
             with torch.no_grad():
                 old_value = float(self.networks.critic(global_state).item())
                 for node, actor in self.networks.actors.items():
-                    action, logp, mask = actor.configuration(self.states[node][0], self.sizes, self.capacities[node])
+                    candidates = feasible_cache_actions(self.sizes, self.capacities[node], previous_cache[node],
+                                                        triggered_services[node])
+                    if self.batch.deterministic:
+                        vectors, scores = cache_action_distribution(actor, self.states[node][0], candidates)
+                        chosen = tuple(vectors[int(scores.argmax())].tolist())
+                        action, logp, mask = actor.configuration(self.states[node][0], candidates, action=chosen)
+                    else:
+                        action, logp, mask = actor.configuration(self.states[node][0], candidates)
                     actions[node], logps[node], masks[node] = action, float(logp.item()), mask
-            vectors = {node: dict(zip(TASK_TYPES, action)) for node, action in actions.items()}
-            added = {node: sum(self.sizes[f] * max(vectors[node][f] - slot.cache_state[node].service_instances[f], 0)
-                               for f in TASK_TYPES) for node in actions}
-            # 修改CacheManager前检查所需成本参数。
-            cost = cache_update_cost(added, self.rate, self.cost_references)
-            slot, actual_added = self.environment.apply_cache_event(slot, vectors)
-            if dict(actual_added) != added:
-                raise ValueError('Collector service sizes differ from CacheManager sizes')
-            self.record.events.append(CacheEvent(slot.slot, global_state, actions, logps, masks, old_value))
-        self.pending = (slot, cost, potential)
+            observations = {
+                node: {f: dict(requests=counts[node, f][0], unmet_requests=counts[node, f][1],
+                               unmet_ratio=counts[node, f][1] / counts[node, f][0],
+                               unmet_ema=self.local_unmet_ema[node, f])
+                       for f in services}
+                for node, services in triggered_services.items() if services
+            }
+            self.cache_signal = dict(eligible=observations, applied=False, outcome='policy_kept_cache')
+            if actions != previous_cache:
+                vectors = {node: dict(zip(TASK_TYPES, action, strict=True)) for node, action in actions.items()}
+                preview, added = self.environment.preview_cache_event(slot, vectors)
+                proposed_cost = cache_update_cost(added, self.rate, self.cost_references)
+                baseline_value = score_cache(slot, 0., observation_rates)
+                proposed_value = score_cache(preview, proposed_cost, observation_rates)
+                if not all(math.isfinite(v) for v in (baseline_value, proposed_value)):
+                    raise ValueError('Cache comparison requires finite system utilities')
+                accepted = proposed_value > baseline_value and not math.isclose(
+                    proposed_value, baseline_value, rel_tol=1e-12, abs_tol=1e-12)
+                self.cache_signal.update(outcome='rejected_utility', baseline_utility=baseline_value,
+                                         proposed_utility=proposed_value, proposed_added_bits=dict(added))
+                if accepted:
+                    slot, actual_added = self.environment.apply_cache_event(slot, vectors)
+                    if actual_added != added or slot.cache_state != preview.cache_state:
+                        raise ValueError('Committed cache differs from the evaluated proposal')
+                    observe_local_unmet_demand(
+                        slot, potential, self.local_unmet_ema, self.trigger.ema_delta,
+                        baseline_ema=ema_before_observation, reset_satisfied=True)
+                    cost = proposed_cost
+                    self.cache_signal.update(outcome='committed', applied=True)
+            self.record.events.append(CacheEvent(slot.slot, global_state, actions, logps, masks, old_value,
+                                                previous_cache, triggered_services, self.cache_signal['applied']))
+        self.pending = (slot, cost, observation_rates)
         return slot, triggered, cost
 
     def finish_slot(self, normalized_mean_delay, normalized_previous_movement_cost, node_loads):
@@ -182,9 +221,6 @@ class CacheEpisodeRunner:
             self.weights, potential_rates=potential, return_hit_rates=True)
         self.record.rewards.append(float(utility))
         self.ema = actual_hit if self.ema is None else self.trigger.ema_delta * self.ema + (1-self.trigger.ema_delta)*actual_hit
-        if self.trigger.supply_gap_threshold is not None:
-            gap = supply_gap_value(slot,potential,self.service_references)
-            self.gap_ema = gap if self.gap_ema is None else self.trigger.ema_delta*self.gap_ema + (1-self.trigger.ema_delta)*gap
         self.loads = dict(node_loads)
         self.pending = None
         self._settled_hit_rates = (slot.slot, expected_hit, actual_hit)
@@ -276,13 +312,15 @@ def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False
                     raise ValueError('Stored hidden/memory state differs from old-policy replay')
             if index in events:
                 event = events[index]
-                _, logp, masks = actor.configuration(state[0], sizes, capacities[node], event.actions[node])
+                candidates = feasible_cache_actions(sizes, capacities[node], event.previous_cache[node],
+                                                    event.triggered_services[node])
+                _, logp, masks = actor.configuration(state[0], candidates, event.actions[node])
                 if masks != event.masks[node]:
                     raise ValueError('Recorded action-prefix masks cannot be restored')
                 result[node].append(logp)
                 if entropy_by_node is not None:
                     with torch.no_grad():
-                        _, scores = cache_action_distribution(actor, state[0], sizes, capacities[node])
+                        _, scores = cache_action_distribution(actor, state[0], candidates)
                         log_probabilities = scores.log_softmax(dim=0)
                         entropy_by_node[node].append(float(-(log_probabilities.exp()*log_probabilities).sum()))
     return result
@@ -311,9 +349,6 @@ class PPOParameters:
 @dataclass(frozen=True)
 class TrainingSchedule:
     max_episodes: int
-    evaluation_interval_episodes: int
-    evaluation_episodes: int
-    early_stopping_patience: int
 
     def __post_init__(self):
         if any(type(value) is not int or value < 1 for value in vars(self).values()):
@@ -358,6 +393,8 @@ class CachePPOTrainer:
         targets = tuple(event_gae_targets(e,self.parameters.lambda_gae) for e in episodes)
         old_logs = tuple({n:tuple(event.old_log_probabilities[n] for event in e.events)
                           for n in self.networks.node_ids} for e in episodes)
+        active_nodes = {node for episode in episodes for event in episode.events
+                        for node, services in event.triggered_services.items() if services}
         self.last_targets = targets
         summaries = []
         for _ in range(self.parameters.epochs):
@@ -371,6 +408,11 @@ class CachePPOTrainer:
             approximate_kl_by_node = {}
             clip_fraction_by_node = {}
             for node in self.networks.node_ids:
+                if node not in active_nodes:
+                    actor_gradient_norms[node] = None
+                    approximate_kl_by_node[node] = 0.
+                    clip_fraction_by_node[node] = 0.
+                    continue
                 terms = []
                 log_ratios = []
                 for logs, episode_targets, old in zip(replayed, targets, old_logs):

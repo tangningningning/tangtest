@@ -524,12 +524,20 @@ class Model2Environment:
             self._frozen_task_source.close()
         self._closed = True
 
-    def apply_cache_event(self, snapshot: EnvironmentSlot, configurations):
-        """返回当前同槽的新有效缓存快照及新增bit数。"""
+    def _require_current_cache(self, snapshot):
         if self._closed or snapshot.slot != self.current_slot:
             raise EnvironmentConfigurationError('Cache action must use the current open environment slot')
         if dict(snapshot.cache_state) != dict(self._cache_manager.snapshot(snapshot.slot)):
             raise EnvironmentConfigurationError('Stale pre-action cache snapshot')
+
+    def preview_cache_event(self, snapshot: EnvironmentSlot, configurations):
+        self._require_current_cache(snapshot)
+        candidate, added = self._cache_manager.preview_event(snapshot.slot, configurations)
+        return replace(snapshot, cache_state=candidate), added
+
+    def apply_cache_event(self, snapshot: EnvironmentSlot, configurations):
+        """返回当前同槽的新有效缓存快照及新增bit数。"""
+        self._require_current_cache(snapshot)
         added = self._cache_manager.apply_event(snapshot.slot, configurations)
         return replace(snapshot, cache_state=self._cache_manager.snapshot(snapshot.slot)), added
 

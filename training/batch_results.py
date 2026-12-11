@@ -67,7 +67,7 @@ def committed_batches(run):
     return batches
 
 
-def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint, selection, episode_ids,
+def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint, episode_ids,
                   snapshot_count, task_count, task_sha256):
     """关闭日志和权重文件后发布同卷目录。批次目录名与其中的提交记录共同界定可见性。"""
     checkpoint = stage / CHECKPOINT_NAME
@@ -92,21 +92,17 @@ def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint,
         files[path.name] = {'size_bytes': path.stat().st_size, 'sha256': digest, 'records': count}
     episodes = list(result_jsonl(stage / 'episodes.jsonl'))
     update = list(result_jsonl(stage / 'training.jsonl'))
-    development = list(result_jsonl(stage / 'model_selection.jsonl'))
     if ([entry['episode_id'] for entry in episodes] != episode_ids
             or any(entry['status'] != 'completed' for entry in episodes)
             or len(update) != 1 or update[0]['batch_id'] != batch_id
-            or update[0]['updated_policy_fingerprint'] != fingerprint
-            or development != ([selection] if selection is not None else [])
-            or selection is not None and selection['policy_fingerprint'] != fingerprint):
+            or update[0]['updated_policy_fingerprint'] != fingerprint):
         raise ValueError(f'Incomplete or inconsistent training records: {stage}')
     with (stage / COMMIT_NAME).open('x', encoding='utf-8') as stream:
         json.dump({'layout': ATOMIC_BATCH_LAYOUT, 'run_id': destination.parent.parent.name,
                    'batch_id': batch_id, 'start_episode': start,
                    'completed_episodes': progress.completed_episodes,
-                   'ppo_updates': progress.ppo_updates, 'selection_count': progress.selection_count,
+                   'ppo_updates': progress.ppo_updates,
                    'stage': progress.stage, 'policy_fingerprint': fingerprint,
-                   'selection_id': None if selection is None else selection['selection_id'],
                    'snapshot_count': snapshot_count, 'task_count': task_count, 'task_sha256': task_sha256,
                    'file_count': len(files), 'files': files}, stream, ensure_ascii=False, allow_nan=False)
         stream.flush()

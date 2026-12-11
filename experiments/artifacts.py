@@ -165,7 +165,7 @@ def experiment_version(prepared):
         'python_sha256': {Path(item['path']).relative_to(root).as_posix(): item['sha256']
                           for item in prepared['training_source_files'].values()},
         'configuration_sha256': inputs[prepared['paths']['project']],
-        'model2_pdf_sha256': inputs[root/'模型2.pdf'],
+        'model2_pdf_sha256': inputs.get(root/'模型2.pdf'),
         'frozen_task_manifest_sha256': inputs.get(frozen),
         'informer_weights_sha256': inputs.get(weights),
         'conda': {'environment':Path(sys.prefix).name, 'python_version':sys.version.split()[0],
@@ -184,7 +184,7 @@ def configuration_snapshot(system):
     if p['policy_path'] is not None:
         paths['cache_policy'] = p['policy_path']
         paths['cache_policy_metadata'] = p['policy_path'].with_name('metadata.json')
-    source_files = {key: {'path': str(path), 'sha256': p['input_fingerprints'][path]} for key, path in paths.items()}
+    source_files = {key: {'path': str(path), 'sha256': p['input_fingerprints'].get(path)} for key, path in paths.items()}
     source_files.update(p['training_source_files'])
     archive = p.get('task_arrival_archive')
     return {'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
@@ -195,7 +195,7 @@ def configuration_snapshot(system):
             'configurations': p['documents'], 'data_manifest': p['manifest'],
             'rsu_service_popularity': p['rsu_popularity_metadata'],
             'registered_task_arrivals': archive['manifest']['dataset_id'] if archive else None,
-            'execution_episodes': p['jobs'], 'model_selection_episodes': p['selection_jobs'],
+            'execution_episodes': p['jobs'],
             'source_metadata': p['metadata'], 'validated_input_sha256': {
                 str(path): digest for path, digest in p['input_fingerprints'].items()}, 'source_files': source_files,
             'initial_policy_fingerprint': system.networks.fingerprint(),

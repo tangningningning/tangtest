@@ -13,19 +13,22 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import torch
 
 from core.parameter_initialization import TaskReferenceProvider
 from network.communication_model import CommunicationModel, CommunicationParameters, LinkCalculationError
 from optimization.offloading_ga import SolverWork, solve_task_offloading_ga
-from optimization.offloading_inputs import GAParameters, GARandomness, ga_snapshot_identity
+from optimization.offloading_inputs import GAParameters, GARandomness, build_legal_node_sets, ga_snapshot_identity
 from optimization.solve_snapshot import build_solve_snapshot
 from experiments.joint_slot import run_joint_slot
 from simulation.simulation_environment import (
-    CacheSnapshot, CloudState, EnvironmentConfigurationError, EnvironmentSlot, Model2Environment, RSUState, UAVState,
+    CacheSnapshot, CloudState, EnvironmentConfigurationError, EnvironmentSlot, Model2Environment, RSUState,
+    UAVState, VehicleReachability, VehicleState,
 )
+from simulation.cache_manager import observe_local_unmet_demand
 from simulation.task_generation import TASK_TYPES, Task
-from training.cache_lstm_mappo import UtilityWeights, system_utility
-from training.cache_mappo_training import CacheEpisodeRunner
+from training.cache_lstm_mappo import UtilityWeights, feasible_cache_actions, system_utility
+from training.cache_mappo_training import CacheEpisodeRunner, TriggerParameters, eligible_unmet_demand_services
 from uav import uav_candidate_screening as screening
 from uav.uav_mobility_controller import MotionParameters, MotionUnavailable, joint_trajectory, movement_cost
 from uav.uav_predictive_greedy import GreedyForwardEvaluator, GreedyWork
@@ -239,6 +242,170 @@ class SolverRegression(unittest.TestCase):
         self.assertEqual({u.node_id: u.position_xy_m for u in env.uavs}, target)
 
 
+class CacheTriggerRegression(unittest.TestCase):
+    @staticmethod
+    def slot_with_tasks(tasks, coverage_by_vehicle, deployed=None):
+        slot, _, _, _ = fixture()
+        nodes = tuple(n.node_id for n in (*slot.rsus, *slot.uavs))
+        caches = {}
+        deployed = deployed or {}
+        for node, cache in slot.cache_state.items():
+            services = dict(cache.service_instances)
+            for service in deployed.get(node, ()):
+                services[service] = 1
+            caches[node] = replace(cache, service_instances=services, applies_to_slot=2)
+        vehicles = {vehicle: VehicleState(vehicle, 2, 2., 1., 1., 0., None)
+                    for vehicle in coverage_by_vehicle}
+        reachability = {}
+        for vehicle, reachable in coverage_by_vehicle.items():
+            reachable = tuple(reachable)
+            reachability[vehicle] = VehicleReachability(
+                vehicle, reachable, (),
+                {node: (1. if node in reachable else None) for node in nodes},
+                {node: (node in reachable) for node in nodes})
+        return replace(slot, slot=2, source_time_s=2., active_vehicle_ids=tuple(vehicles),
+                       vehicles=vehicles, tasks=tuple(tasks), cache_state=caches,
+                       reachability_by_vehicle=reachability)
+
+    def test_unmet_demand_triggers_for_missing_supply_and_full_cache_can_replace(self):
+        node = 'RSU:R0'
+        slot = self.slot_with_tasks((Task('t1', 'v1', 7, 100, 100, 2),), {'v1': (node,)})
+        potential = {('v1', node): 1.}
+        ema = {}
+        counts = observe_local_unmet_demand(slot, potential, ema, .8)
+        eligible = eligible_unmet_demand_services(
+            slot, counts, ema, dict.fromkeys(TASK_TYPES, 1), dict.fromkeys(slot.cache_state, 1))
+        self.assertEqual(counts[node, 7], (1, 1))
+        self.assertEqual(ema[node, 7], 1.)
+        self.assertEqual(eligible[node], (7,))
+
+        current = tuple(slot.cache_state[node].service_instances[f] for f in TASK_TYPES)
+        actions = feasible_cache_actions(dict.fromkeys(TASK_TYPES, 1), 1, current, eligible[node])
+        self.assertIn(tuple(int(f == 7) for f in TASK_TYPES), actions)
+
+    def test_partial_network_coverage_keeps_other_local_gap_triggerable(self):
+        r0, r1 = 'RSU:R0', 'RSU:R1'
+        tasks = (Task('covered', 'v1', 7, 100, 100, 2), Task('unmet', 'v2', 7, 100, 100, 2))
+        coverage = {'v1': (r0, r1), 'v2': (r1,)}
+        slot_before = self.slot_with_tasks(tasks, coverage)
+        potential = {('v1', r0): 1., ('v1', r1): 1., ('v2', r1): 1.}
+        ema = {}
+        observe_local_unmet_demand(slot_before, potential, ema, .8)
+        baseline = dict(ema)
+        slot = self.slot_with_tasks(tasks, coverage, {r0: (7,)})
+        counts = observe_local_unmet_demand(
+            slot, potential, ema, .8, baseline_ema=baseline, reset_satisfied=True)
+        eligible = eligible_unmet_demand_services(
+            slot, counts, ema, dict.fromkeys(TASK_TYPES, 1), dict.fromkeys(slot.cache_state, 1))
+        self.assertEqual(counts[r0, 7], (1, 0))
+        self.assertEqual(counts[r1, 7], (2, 1))
+        self.assertEqual(ema[r0, 7], 0.)
+        self.assertEqual(ema[r1, 7], .9)
+        self.assertNotIn(7, eligible[r0])
+        self.assertIn(7, eligible[r1])
+
+    def test_fully_served_requests_do_not_trigger_and_clear_reconciled_gap(self):
+        r0, r1 = 'RSU:R0', 'RSU:R1'
+        task = Task('covered', 'v1', 7, 100, 100, 2)
+        slot = self.slot_with_tasks((task,), {'v1': (r0, r1)}, {r0: (7,)})
+        potential = {('v1', r0): 1., ('v1', r1): 1.}
+        ema = {(r0, 7): .8, (r1, 7): .8}
+        baseline = dict(ema)
+        counts = observe_local_unmet_demand(
+            slot, potential, ema, .8, baseline_ema=baseline, reset_satisfied=True)
+        eligible = eligible_unmet_demand_services(
+            slot, counts, ema, dict.fromkeys(TASK_TYPES, 1), dict.fromkeys(slot.cache_state, 1))
+        self.assertEqual(counts[r0, 7], (1, 0))
+        self.assertEqual(counts[r1, 7], (1, 0))
+        self.assertEqual((ema[r0, 7], ema[r1, 7]), (0., 0.))
+        self.assertFalse(any(eligible.values()))
+
+        no_request_state = {(r0, 7): .37}
+        observe_local_unmet_demand(replace(slot, tasks=()), potential, no_request_state, .8)
+        self.assertEqual(no_request_state[r0, 7], .37)
+
+    def test_uneconomic_cache_proposal_preserves_cache_and_legal_offload_sets(self):
+        node = 'RSU:R0'
+        task = Task('unmet', 'v1', 7, 100, 100, 2)
+        slot = self.slot_with_tasks((task,), {'v1': (node,)})
+        potential = {('v1', node): 1.}
+        sizes = dict.fromkeys(TASK_TYPES, 1)
+
+        class PreviewEnvironment:
+            current_slot = 2
+
+            def __init__(self):
+                self.preview_calls = 0
+                self.apply_calls = 0
+
+            def preview_cache_event(self, current, configurations):
+                self.preview_calls += 1
+                caches, added = {}, {}
+                for edge, vector in configurations.items():
+                    before = current.cache_state[edge].service_instances
+                    caches[edge] = replace(current.cache_state[edge], service_instances=dict(vector))
+                    added[edge] = sum(sizes[f] * max(vector[f] - before[f], 0) for f in TASK_TYPES)
+                return replace(current, cache_state=caches), added
+
+            def apply_cache_event(self, current, configurations):
+                self.apply_calls += 1
+                raise AssertionError('An uneconomic proposal must not be committed')
+
+        class Actor:
+            def __init__(self, edge):
+                self.edge = edge
+
+            def encode(self, inputs, state):
+                return torch.zeros(2), torch.zeros(2)
+
+            def configuration(self, hidden, candidates):
+                action = next((c for c in candidates if c[6]), candidates[0]) if self.edge == node else candidates[0]
+                return action, torch.zeros(()), ()
+
+        nodes = tuple(slot.cache_state)
+        actors = {edge: Actor(edge) for edge in nodes}
+        networks = SimpleNamespace(node_ids=nodes, actors=actors, critic=lambda _state: torch.zeros(()))
+        environment = PreviewEnvironment()
+        runner = object.__new__(CacheEpisodeRunner)
+        runner.batch = SimpleNamespace(fingerprint='fixture')
+        runner.environment = environment
+        runner.networks = networks
+        runner.sizes = sizes
+        runner.capacities = dict.fromkeys(nodes, 1)
+        runner.states = {edge: (torch.zeros(2), torch.zeros(2)) for edge in nodes}
+        runner.loads = dict.fromkeys(nodes, 0.)
+        runner.statistics = {edge: {} for edge in nodes}
+        runner.trigger = TriggerParameters(.8, 'node_service', 'node_service_unmet_demand_ema_v1')
+        runner.weights = UtilityWeights(.5, .5, .005, .1)
+        runner.rate = 1e9
+        runner.cost_references = {node: 1.}
+        runner.local_unmet_ema = {}
+        runner.cache_signal = None
+        runner.communication = SimpleNamespace(potential_solo_rates=lambda _slot: potential)
+        runner.service_references = None
+        runner.channel_observation = False
+        runner.pending = None
+        runner.ema = None
+        runner._settled_hit_rates = None
+        runner.record = SimpleNamespace(
+            terminal=False, rewards=[0.], events=[],
+            local_inputs={edge: [] for edge in nodes}, hidden_states={edge: [] for edge in nodes})
+
+        before_legal = build_legal_node_sets(slot).nodes_by_task
+        with (patch('training.cache_mappo_training.slot_local_inputs',
+                    return_value={edge: (0.,) * 45 for edge in nodes}),
+              patch('training.cache_mappo_training.global_features', return_value=(0.,))):
+            effective, triggered, _ = runner.begin_slot(
+                slot, {}, lambda candidate, _cost, _rates: 1. if candidate is slot else 0.)
+
+        self.assertTrue(triggered)
+        self.assertEqual(runner.cache_signal['outcome'], 'rejected_utility')
+        self.assertEqual(environment.preview_calls, 1)
+        self.assertEqual(environment.apply_calls, 0)
+        self.assertEqual(effective.cache_state, slot.cache_state)
+        self.assertEqual(build_legal_node_sets(effective).nodes_by_task, before_legal)
+
+
 class TrainingArtifactRegression(unittest.TestCase):
     def test_committed_log_reader_rejects_same_length_modified_record(self):
         from training.batch_results import (
@@ -391,9 +558,12 @@ class CalibrationFingerprintRegression(unittest.TestCase):
             'candidates': {method: {'seconds': dict.fromkeys(map(str, TASK_TYPES), 1.)}
                            for method in ('task_pooled_s', 'equal_nonempty_slot_s', 'system_vehicle_weighted_s')},
             'event_thresholds': dict(
-                {name: {'value': .5} for name in ('hit_threshold', 'load_imbalance_threshold',
+                {name: {'value': .5} for name in ('load_imbalance_threshold',
                  'supply_gap_threshold', 'ground_quality_gap_diagnostic_threshold')},
-                ema_delta=project['cache_mappo']['trigger']['ema_delta'], diagnostic_exceedance={'repeated_count': 0}),
+                ema_delta=project['cache_mappo']['trigger']['ema_delta'],
+                cache_trigger_granularity='node_service',
+                cache_trigger_strategy='node_service_unmet_demand_ema_v1',
+                unmet_demand_threshold=0.0, rising_edge_only=False),
         }
         original_config_digest = file_hash(project_path)
         inputs = {'root': root, 'manifest': {'dataset_id': frozen['dataset_id']},
@@ -467,58 +637,63 @@ class CalibrationFingerprintRegression(unittest.TestCase):
         )
         from preparation.prepare_run_inputs import publish_reference_calibration
 
-        for policy, rising_edge in (('hit-level', False), ('hit-or-gap-rising-edge', True)):
-            with self.subTest(policy=policy):
-                root, project_path, project, inputs, candidate = self.candidate_fixture()
-                settings = project['runtime']['reference_calibration']
-                directory = root / settings['output_directory']
-                candidate_path = root / settings['candidate_manifest_path']
-                candidate_path.write_text(json.dumps(candidate), encoding='utf-8')
-                digest = file_hash(candidate_path)
-                original = project_path.read_bytes()
-                task_source = root / settings['frozen_task_manifest_path']
-                original_tasks = task_source.read_bytes()
-                parameters = dict(publish_urban=True, approved_candidate_sha256=digest, cache_trigger_policy=policy)
+        policy = "node-service-unmet-demand"
+        root, project_path, project, inputs, candidate = self.candidate_fixture()
+        settings = project['runtime']['reference_calibration']
+        directory = root / settings['output_directory']
+        candidate_path = root / settings['candidate_manifest_path']
+        candidate_path.write_text(json.dumps(candidate), encoding='utf-8')
+        digest = file_hash(candidate_path)
+        original = project_path.read_bytes()
+        task_source = root / settings['frozen_task_manifest_path']
+        original_tasks = task_source.read_bytes()
+        parameters = dict(publish_urban=True, approved_candidate_sha256=digest, cache_trigger_policy=policy)
 
-                with patch('preparation.prepare_run_inputs.calibration_candidates', side_effect=AssertionError):
-                    with self.assertRaisesRegex(ConfigurationError, 'approved candidate SHA256 and cache trigger policy'):
-                        publish_reference_calibration(inputs, project_path, publish_urban=True)
-                    with self.assertRaisesRegex(ConfigurationError, 'candidate SHA256 does not match'):
-                        publish_reference_calibration(inputs, project_path, **dict(parameters, approved_candidate_sha256='0'*64))
-                    self.assertEqual(project_path.read_bytes(), original)
-                    self.assertFalse((directory / 'calibration_manifest.json').exists())
+        with patch('preparation.prepare_run_inputs.calibration_candidates', side_effect=AssertionError):
+            with self.assertRaisesRegex(ConfigurationError, 'approved candidate SHA256 and cache trigger policy'):
+                publish_reference_calibration(inputs, project_path, publish_urban=True)
+            with self.assertRaisesRegex(ConfigurationError, 'approved candidate SHA256 and cache trigger policy'):
+                publish_reference_calibration(inputs, project_path,
+                    **dict(parameters, cache_trigger_policy='hit-or-gap-rising-edge'))
+            with self.assertRaisesRegex(ConfigurationError, 'candidate SHA256 does not match'):
+                publish_reference_calibration(inputs, project_path, **dict(parameters, approved_candidate_sha256='0'*64))
+            self.assertEqual(project_path.read_bytes(), original)
+            self.assertFalse((directory / 'calibration_manifest.json').exists())
 
-                    with patch.object(Path, 'replace', side_effect=PermissionError('fixture interrupted registration')):
-                        with self.assertRaisesRegex(PermissionError, 'interrupted registration'):
-                            publish_reference_calibration(inputs, project_path, **parameters)
-                    self.assertEqual(project_path.read_bytes(), original)
-                    self.assertFalse(project_path.with_suffix('.json.pending').exists())
-                    with self.assertRaisesRegex(ConfigurationError, 'differs from the approved policy'):
-                        verify_reference_artifacts(root, project_path, candidate['topology_id'])
-                    publication = publish_reference_calibration(inputs, project_path, **parameters)
-                    self.assertEqual(publication['configuration_sha256'], file_hash(project_path))
+            with patch.object(Path, 'replace', side_effect=PermissionError('fixture interrupted registration')):
+                with self.assertRaisesRegex(PermissionError, 'interrupted registration'):
+                    publish_reference_calibration(inputs, project_path, **parameters)
+            self.assertEqual(project_path.read_bytes(), original)
+            self.assertFalse(project_path.with_suffix('.json.pending').exists())
+            with self.assertRaisesRegex(ConfigurationError, '(approved policy|calibration artifacts)'):
+                verify_reference_artifacts(root, project_path, candidate['topology_id'])
+            publication = publish_reference_calibration(inputs, project_path, **parameters)
+            self.assertEqual(publication['configuration_sha256'], file_hash(project_path))
 
-                updated = json.loads(project_path.read_bytes())
-                trigger = updated['cache_mappo']['trigger']
-                self.assertIs(trigger['rising_edge_only'], rising_edge)
-                self.assertEqual(trigger['supply_gap_threshold'], .5 if rising_edge else None)
-                self.assertEqual(task_source.read_bytes(), original_tasks)
-                self.assertEqual(file_hash(candidate_path), digest)
-                self.assertEqual((directory / CALIBRATION_PUBLICATION_CONFIG).read_bytes(), project_path.read_bytes())
-                fingerprints = {}
-                verify_reference_artifacts(root, project_path, candidate['topology_id'], fingerprints=fingerprints)
-                self.assertEqual(fingerprints[candidate_path], digest)
-                self.assertIn(directory / CALIBRATION_PUBLICATION_CONFIG, fingerprints)
-                self.assertNotIn(project_path, fingerprints)
+        updated = json.loads(project_path.read_bytes())
+        trigger = updated['cache_mappo']['trigger']
+        self.assertIs(trigger['rising_edge_only'], False)
+        self.assertIsNone(trigger['supply_gap_threshold'])
+        self.assertEqual(trigger['granularity'], 'node_service')
+        self.assertEqual(trigger['strategy'], 'node_service_unmet_demand_ema_v1')
+        self.assertNotIn('service_hit_thresholds', trigger)
+        self.assertEqual(task_source.read_bytes(), original_tasks)
+        self.assertEqual(file_hash(candidate_path), digest)
+        self.assertEqual((directory / CALIBRATION_PUBLICATION_CONFIG).read_bytes(), project_path.read_bytes())
+        fingerprints = {}
+        verify_reference_artifacts(root, project_path, candidate['topology_id'], fingerprints=fingerprints)
+        self.assertEqual(fingerprints[candidate_path], digest)
+        self.assertIn(directory / CALIBRATION_PUBLICATION_CONFIG, fingerprints)
+        self.assertNotIn(project_path, fingerprints)
 
-                updated['runtime']['policy']['checkpoint_path'] = 'results/fixture.pt'
-                verify_reference_artifacts(root, project_path, candidate['topology_id'], project=updated)
-                updated['cache_mappo']['trigger']['rising_edge_only'] = not rising_edge
-                with self.assertRaisesRegex(ConfigurationError, 'differs from the approved policy'):
-                    verify_reference_artifacts(root, project_path, candidate['topology_id'], project=updated)
-                candidate_path.write_bytes(candidate_path.read_bytes() + b' ')
-                with self.assertRaisesRegex(ConfigurationError, 'candidate SHA256 does not match'):
-                    verify_reference_artifacts(root, project_path, candidate['topology_id'])
+        updated['runtime']['policy']['checkpoint_path'] = 'results/fixture.pt'
+        verify_reference_artifacts(root, project_path, candidate['topology_id'], project=updated)
+        updated['cache_mappo']['trigger']['rising_edge_only'] = True
+        with self.assertRaisesRegex(ConfigurationError, 'differs from the approved policy'):
+            verify_reference_artifacts(root, project_path, candidate['topology_id'], project=updated)
+        candidate_path.write_bytes(candidate_path.read_bytes() + b' ')
+        with self.assertRaisesRegex(ConfigurationError, 'candidate SHA256 does not match'):
+            verify_reference_artifacts(root, project_path, candidate['topology_id'])
 
 
 class ReadOnlyA1Regression(unittest.TestCase):
