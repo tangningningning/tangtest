@@ -17,7 +17,7 @@ python -B -u -X utf8 simulation_runner.py train --config config/project_config.j
 
 以上命令从冻结计划的第一回合初始化。正式训练执行 496 个 TRAIN 回合，每 8 回合完成一个批次，调用一次现有 PPO 更新并保存完整的 `batches/batch-XXXXXX/training_checkpoint.pt`，共 62 个批次。批次无有效缓存经验时仍保存完整恢复检查点。训练期不执行 DEV 评价。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
 
-训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。完成全部训练后保存 `mappo_formal/cache_policy_final.pt`。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。默认关闭自动绘图；可显式加 `--auto-plot`，也可在训练结束后独立运行 `plot-training-results`。
+训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。完成全部训练后保存 `mappo_formal/cache_policy_final.pt`，并自动生成训练曲线；绘图失败不会影响已保存的模型和检查点。`--auto-plot` 可额外在每个已提交批次后刷新曲线。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。也可独立运行 `plot-training-results --run-dir results/model2/A1_10h/<run_id>`。图保存于运行目录的 `figures/`，原始值、尾随算术平均及窗口说明保存于 `plot_data/`；默认窗口为 20 个 Episode 和 5 次实际 PPO 更新。
 
 ### 开发回放与独立评价
 

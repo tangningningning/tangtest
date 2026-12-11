@@ -69,52 +69,45 @@ def _complete_slots(rows, count):
             and {r.get('slot') for r in rows} == set(range(1, count + 1)))
 
 
-def episode_metrics(episode, summary, slot_rows, snapshot):
-    """把完整回合和可用的逐时隙记录转成同一口径，缺失项保留空值。"""
+def episode_metrics(episode, summary, slot_rows):
+    """优先读取已结算回合汇总；缺失时只从完整逐时隙记录补足。"""
     if not _complete(summary):
         raise ValueError('Training curve requires a completed, fully settled episode')
-    slots = summary['slots']
-    complete_rows = slot_rows if _complete_slots(slot_rows, slots) else ()
-    total = _finite(summary.get('cumulative_utility'))
-    utility = total / slots if total is not None else _mean(_finite(r.get('system_utility')) for r in complete_rows)
-
-    def statistic(field, slot_field):
-        value = _finite(summary.get(field))
-        if value is None:
-            value = _mean(_finite(r.get(slot_field)) for r in complete_rows)
-        return value
-
-    task_weighted = _finite(summary.get('mean_task_weighted_completion_delay_s'))
-    if task_weighted is None and complete_rows and all(
+    complete_rows = slot_rows if _complete_slots(slot_rows, summary['slots']) else ()
+    reward = _finite(summary.get('cumulative_utility'))
+    if reward is None and complete_rows:
+        values = [_finite(row.get('system_utility')) for row in complete_rows]
+        reward = math.fsum(values) if all(value is not None for value in values) else None
+    delay = _finite(summary.get('mean_task_weighted_completion_delay_s'))
+    if delay is None and complete_rows and all(
             isinstance(row.get('task_results'), dict) and len(row['task_results']) == row.get('task_count')
             for row in complete_rows):
-        task_weighted = _mean(_finite(task['completion_delay_s']) if 'completion_delay_s' in task else None
-                              for row in complete_rows for task in row['task_results'].values())
-    cache_cost = statistic('mean_cache_update_cost', 'cache_update_cost')
-    movement_cost = statistic('mean_uav_movement_cost', 'previous_actual_movement_cost')
-    if any(v is not None and v < 0 for v in (cache_cost, movement_cost)):
-        raise ValueError(f'Negative raw adjustment cost in episode {episode}')
-
-    def event_count(field, slot_field):
-        value = _finite(summary.get(field))
-        if value is None and complete_rows and all(type(row.get(slot_field)) is bool for row in complete_rows):
-            value = sum(row[slot_field] for row in complete_rows)
-        return value
-
-    return {
-        'episode': episode, 'completed_slots': slots, 'mean_system_utility': utility,
-        'mean_completion_delay_s': statistic('mean_completion_delay_s', 'mean_completion_delay_s'),
-        'mean_task_weighted_completion_delay_s': task_weighted,
-        'mean_normalized_delay': statistic('mean_normalized_delay', 'normalized_mean_delay'),
-        'mean_expected_hit_rate': statistic('mean_expected_hit_rate', 'expected_hit_rate'),
-        'mean_actual_hit_rate': statistic('mean_actual_hit_rate', 'actual_hit_rate'),
-        'mean_cache_update_cost': cache_cost, 'mean_uav_movement_cost': movement_cost,
-        'mean_weighted_cache_cost': _product(cache_cost, _weight(snapshot, 'beta_cache')),
-        'mean_weighted_movement_cost': _product(movement_cost, _weight(snapshot, 'beta_movement')),
-        'cache_update_count': event_count('cache_events', 'cache_event'),
-        'uav_control_count': event_count('uav_events', 'uav_event'),
-        'episode_runtime_s': _finite(summary.get('episode_wall_seconds')),
-    }
+        delay = _mean(_finite(task.get('completion_delay_s'))
+                      for row in complete_rows for task in row['task_results'].values())
+    normalized = _finite(summary.get('mean_normalized_delay'))
+    hit = _finite(summary.get('mean_actual_hit_rate'))
+    if complete_rows:
+        if normalized is None:
+            normalized = _mean(_finite(row.get('normalized_mean_delay')) for row in complete_rows)
+        if hit is None:
+            hit = _mean(_finite(row.get('actual_hit_rate')) for row in complete_rows)
+    changes = _finite(summary.get('cache_configuration_changes'))
+    if changes is None and complete_rows and all(isinstance(row.get('cache_changed_nodes'), list) for row in complete_rows):
+        changes = sum(bool(row['cache_changed_nodes']) for row in complete_rows)
+    distance = _finite(summary.get('uav_total_distance_m'))
+    if distance is None and complete_rows and all(isinstance(row.get('interval_displacements'), dict) for row in complete_rows):
+        distance = math.fsum(math.hypot(*vector) for row in complete_rows
+                             for vector in row['interval_displacements'].values())
+    cloud, tasks = summary.get('cloud_tasks'), summary.get('tasks_evaluated')
+    ratio = cloud / tasks if type(cloud) is int and type(tasks) is int and tasks > 0 and 0 <= cloud <= tasks else None
+    if ratio is None and complete_rows and all(isinstance(row.get('task_assignments'), dict) for row in complete_rows):
+        assigned = [node for row in complete_rows for node in row['task_assignments'].values()]
+        if assigned:
+            ratio = sum(node == 'Cloud' or str(node).startswith('Cloud:') for node in assigned) / len(assigned)
+    return {'episode': episode, 'reward': reward, 'mean_task_delay_s': delay,
+            'mean_normalized_delay': normalized, 'actual_cache_hit_rate': hit,
+            'cache_configuration_changes': changes, 'uav_distance_m': distance,
+            'cloud_offload_ratio': ratio}
 
 
 def _resume_directory(run_dir, checkpoint):
@@ -181,20 +174,42 @@ def _indexed(entries, field):
     return {key: row for key, row in found.items() if key not in duplicates}
 
 
+def ppo_metrics(metrics, completed_episodes):
+    """一次实际 PPO 更新取各 epoch 和各节点损失的算术平均。"""
+    number, epochs = metrics.get('ppo_update_count'), metrics.get('epochs')
+    if type(number) is not int or number < 1 or not isinstance(epochs, list) or not epochs:
+        return None
+    actor, critic = [], []
+    for epoch in epochs:
+        losses = epoch.get('actor_losses') if isinstance(epoch, dict) else None
+        if not isinstance(losses, dict) or not losses:
+            return None
+        values = [_finite(value) for value in losses.values()]
+        value = _finite(epoch.get('critic_loss'))
+        if value is None or any(item is None for item in values):
+            return None
+        actor.append(math.fsum(values) / len(values))
+        critic.append(value)
+    return {'ppo_update': number, 'completed_episodes': completed_episodes,
+            'actor_loss': math.fsum(actor) / len(actor),
+            'critic_loss': math.fsum(critic) / len(critic)}
+
+
 def read_training_curves(run_dir, notice=print):
-    """只从正式训练边界和完整训练回合提取曲线。"""
+    """只从已提交批次提取完整回合和实际 PPO 更新。"""
     run_dir = Path(run_dir).resolve()
     mode = _snapshot(run_dir).get('mode')
     if mode != 'train':
         notice(f'No formal MAPPO training data in {run_dir} (mode: {mode or "unknown"}).')
-        return []
-    train = []
-    future_slot_fields = ('mean_completion_delay_s', 'mean_task_weighted_completion_delay_s',
-                          'mean_normalized_delay', 'mean_expected_hit_rate', 'mean_actual_hit_rate',
-                          'mean_cache_update_cost', 'mean_uav_movement_cost', 'cache_events', 'uav_events',
-                          'cumulative_utility')
+        return [], []
+    train, ppo = [], []
+    seen_updates = set()
+    summary_fields = ('cumulative_utility', 'mean_task_weighted_completion_delay_s',
+                      'mean_normalized_delay', 'mean_actual_hit_rate',
+                      'cache_configuration_changes', 'uav_total_distance_m',
+                      'cloud_tasks', 'tasks_evaluated')
 
-    for directory, snapshot, start, end, size in _lineage(run_dir):
+    for directory, _, start, end, size in _lineage(run_dir):
         summaries = _indexed(training_result_records(directory, 'episodes.jsonl', end), 'episode_id')
         updates = _indexed(training_result_records(directory, 'training.jsonl', end), 'batch_id')
         selected_summaries = []
@@ -208,27 +223,32 @@ def read_training_curves(run_dir, notice=print):
                 notice(f'Skipping {directory.name}/{batch}: incomplete or inconsistent committed batch logs.')
                 continue
             selected_summaries.extend((completed-size+i+1, summaries[identifier]) for i, identifier in enumerate(ids))
-        if selected_summaries and any(_weight(snapshot, field) is None for field in ('beta_cache', 'beta_movement')):
-            notice(f'Missing adjustment weights in {directory.name}; unavailable weighted costs remain blank.')
+            if not metrics['skipped']:
+                row = ppo_metrics(metrics, completed)
+                if row is None or row['ppo_update'] in seen_updates:
+                    notice(f'Skipping {directory.name}/{batch} PPO loss: missing or duplicate update data.')
+                else:
+                    ppo.append(row)
+                    seen_updates.add(row['ppo_update'])
         need = {s['episode_id']: [] for _, s in selected_summaries
-                if any(_finite(s.get(f)) is None for f in future_slot_fields)}
+                if any(_finite(s.get(f)) is None for f in summary_fields)}
         if need:
             for row in training_result_records(directory, 'slots.jsonl', end):
                 if row.get('episode_id') in need:
                     need[row['episode_id']].append(row)
         for number, summary in selected_summaries:
-            train.append(episode_metrics(number, summary, need.get(summary['episode_id'], ()), snapshot))
-    return train
+            train.append(episode_metrics(number, summary, need.get(summary['episode_id'], ())))
+    return train, ppo
 
 
-def with_moving_averages(rows, window):
+def with_moving_averages(rows, fields, window):
     if type(window) is not int or window < 1:
         raise ValueError('The smoothing window must be a positive integer')
     result = []
     for i, row in enumerate(rows):
         recent = rows[max(0, i-window+1):i+1]
         values = {f'{field}_ma{window}': (_mean(r[field] for r in recent if r[field] is not None)
-                                         if row[field] is not None else None) for field in TRAIN_FIELDS[1:]}
+                                         if row[field] is not None else None) for field in fields}
         result.append({**row, **values})
     return result
 
@@ -260,34 +280,38 @@ def _save_figure(figure, directory, name):
                         lambda pending: figure.savefig(pending, format=extension, dpi=300, facecolor='white'))
 
 
-def _draw_training(axes, rows, series, window, percent):
-    colors = ('#245b83', '#ac4b23')
-    lines = ('-', '--')
-    episodes = [r['episode'] for r in rows]
+def _draw_series(axes, rows, x_field, field, window, percent):
+    x = [row[x_field] for row in rows]
     scale = 100. if percent else 1.
-    for index, (field, label) in enumerate(series):
-        for raw, value_key in ((True, field), (False, f'{field}_ma{window}')):
-            values = [math.nan if r[value_key] is None else r[value_key] * scale for r in rows]
-            if any(math.isfinite(v) for v in values):
-                axes.plot(episodes, values, color=colors[index], linestyle=lines[index],
-                          linewidth=0.9 if raw else 1.9, alpha=0.42 if raw else 1.,
-                          marker='o' if sum(math.isfinite(v) for v in values) == 1 else None, markersize=4,
-                          label=f'{label} (raw)' if raw else f'{label} ({window}-episode average)')
+    for key, color, width, alpha, label in (
+            (field, '#416b91', 1.0, 0.5, 'Raw'),
+            (f'{field}_ma{window}', '#b24b35', 2.0, 1.0,
+             f'{window}-point moving average')):
+        y = [math.nan if row[key] is None else row[key] * scale for row in rows]
+        if any(math.isfinite(value) for value in y):
+            axes.plot(x, y, color=color, linewidth=width, alpha=alpha,
+                      marker='o' if len(rows) == 1 else None, markersize=4, label=label)
 
 
-def write_results(run_dir, train, window=20, notice=print):
-    """只在有指标数据时输出对应图，报告缺失项并保留 CSV 空值。"""
-    train = with_moving_averages(train, window)
+def write_results(run_dir, train, ppo, episode_window=20, ppo_window=5, notice=print):
+    """由已提交日志输出原始值、尾随算术平均和九类论文图。"""
+    train = with_moving_averages(train, EPISODE_FIELDS[1:], episode_window)
+    ppo = with_moving_averages(ppo, PPO_FIELDS[2:], ppo_window)
     data = Path(run_dir) / 'plot_data'
     data.mkdir(parents=True, exist_ok=True)
-    _csv(data / 'training_curves.csv', (*TRAIN_FIELDS, *(f'{f}_ma{window}' for f in TRAIN_FIELDS[1:])), train)
+    _csv(data / 'training_curves.csv', (*EPISODE_FIELDS,
+        *(f'{field}_ma{episode_window}' for field in EPISODE_FIELDS[1:])), train)
+    _csv(data / 'ppo_curves.csv', (*PPO_FIELDS,
+        *(f'{field}_ma{ppo_window}' for field in PPO_FIELDS[2:])), ppo)
+    def write_metadata(pending):
+        with pending.open('w', encoding='utf-8') as stream:
+            json.dump({'method': 'trailing arithmetic mean of available completed observations',
+                       'episode_window': episode_window, 'ppo_update_window': ppo_window,
+                       'completed_episodes': len(train), 'plotted_ppo_updates': len(ppo)},
+                      stream, indent=2, allow_nan=False)
+    _replace_output(data / 'plot_metadata.json', write_metadata)
     if not train:
         notice('No completed, committed training episodes. Training figures skipped.')
-    else:
-        missing = [f for f in TRAIN_FIELDS if any(r[f] is None for r in train)]
-        if missing:
-            notice(f'Unavailable training fields are blank: {", ".join(missing)}.')
-    if not train:
         return 0
 
     import matplotlib
@@ -298,101 +322,36 @@ def write_results(run_dir, train, window=20, notice=print):
     figures = Path(run_dir) / 'figures'
     figures.mkdir(parents=True, exist_ok=True)
     style = {'font.family': 'serif', 'font.serif': ['Times New Roman', 'Liberation Serif', 'DejaVu Serif'],
-             'axes.labelsize': 12, 'xtick.labelsize': 10, 'ytick.labelsize': 10, 'legend.fontsize': 10,
-             'figure.facecolor': 'white', 'axes.facecolor': 'white', 'axes.spines.top': False,
-             'axes.spines.right': False, 'pdf.fonttype': 42, 'savefig.dpi': 300}
+             'font.size': 11, 'axes.labelsize': 12, 'xtick.labelsize': 10,
+             'ytick.labelsize': 10, 'legend.fontsize': 10,
+             'figure.facecolor': 'white', 'axes.facecolor': 'white',
+             'axes.spines.top': False, 'axes.spines.right': False,
+             'pdf.fonttype': 42, 'savefig.dpi': 300}
     count = 0
     with plt.rc_context(style):
-        plans = [(name, 'Episode', label, series) for name, label, series in TRAINING_FIGURES]
-        for name, xlabel, ylabel, series in plans:
-            if series and not any(r[field] is not None for r in train for field, _ in series):
-                if train:
-                    notice(f'{name}: no valid observations. Figure skipped.')
+        plans = [(name, train, 'episode', field, 'Episode', label, episode_window, percent)
+                 for name, field, label, percent in EPISODE_FIGURES]
+        plans.extend((name, ppo, 'ppo_update', field, 'PPO Update', label, ppo_window, False)
+                     for name, field, label in PPO_FIGURES)
+        for name, rows, x_field, field, xlabel, ylabel, window, percent in plans:
+            if not any(row[field] is not None for row in rows):
+                notice(f'{name}: no recorded observations; figure skipped.')
                 continue
-            figure, axes = plt.subplots(figsize=(7, 5), layout='constrained')
+            figure, axes = plt.subplots(figsize=(7, 4.5), layout='constrained')
             try:
-                percent = name == '03_service_hit_rate'
-                _draw_training(axes, train, series, window, percent)
+                _draw_series(axes, rows, x_field, field, window, percent)
                 axes.set(xlabel=xlabel, ylabel=ylabel)
                 if percent:
                     axes.set_ylim(0, 100)
-                elif name == '04_adjustment_cost' and axes.get_ylim()[0] < 0:
-                    axes.set_ylim(bottom=0)
                 axes.xaxis.set_major_locator(MaxNLocator(integer=True))
                 axes.set_axisbelow(True)
-                axes.grid(True, color='#dedede', linewidth=0.6)
+                axes.grid(True, color='#dddddd', linewidth=0.6)
                 axes.legend(loc='best', frameon=False)
                 _save_figure(figure, figures, name)
                 count += 1
             finally:
                 plt.close(figure)
     return count
-
-
-def write_batch_diagnostics(run_dir, train):
-    """沿正式提交边界绘制训练、损失、缓存及运动诊断。"""
-    import matplotlib
-    matplotlib.use('Agg')
-    from matplotlib import pyplot as plt
-
-    figures = Path(run_dir)/'figures'
-    figures.mkdir(exist_ok=True)
-    updates, movement, gains, changes = [], {}, {}, {}
-    for directory, _, start, end, size in _lineage(Path(run_dir).resolve()):
-        episode_numbers = {f'batch-{completed//size}-episode-{i}':completed-size+i
-                           for completed in range(start+size, end+1, size) for i in range(1,size+1)}
-        for entry in training_result_records(directory, 'training.jsonl', end):
-            if all(eid in episode_numbers for eid in entry['episode_ids']):
-                updates.extend(entry['metrics'].get('epochs', ()))
-        for entry in training_result_records(directory, 'episodes.jsonl', end):
-            if entry['episode_id'] in episode_numbers:
-                changes[episode_numbers[entry['episode_id']]] = entry['cache_configuration_changes']
-        for slot in training_result_records(directory, 'slots.jsonl', end):
-            if slot['episode_id'] in episode_numbers:
-                n = episode_numbers[slot['episode_id']]
-                distance = math.fsum(math.hypot(*d) for d in (slot['interval_displacements'] or {}).values())
-                movement[n] = movement.get(n,0.) + distance
-        for item in training_result_records(directory, 'uav_candidates.jsonl', end):
-            if item['episode_id'] in episode_numbers:
-                n = episode_numbers[item['episode_id']]
-                values = [c['net_gain'] for round_ in item['rounds'] for c in round_['exact']]
-                if values:
-                    gains[n] = max(gains.get(n,-math.inf),max(values))
-    numbers = [r['episode'] for r in train]
-
-    def save(name, panels, xlabel):
-        fig, axes = plt.subplots(len(panels),1,sharex=True,figsize=(7, 4+len(panels)),layout='constrained',squeeze=False)
-        try:
-            for ax,(label,series) in zip(axes[:,0],panels,strict=True):
-                for x,y,legend in series:
-                    if any(value is not None for value in y):
-                        ax.plot(x,y,marker='o',markersize=3,label=legend)
-                ax.set_ylabel(label)
-                ax.grid(alpha=.25)
-                if ax.get_legend_handles_labels()[0]:
-                    ax.legend(loc='best',frameon=False)
-            axes[-1,0].set_xlabel(xlabel)
-            _save_figure(fig,figures,name)
-        finally:
-            plt.close(fig)
-
-    with plt.rc_context({'font.family':'serif','pdf.fonttype':42,'axes.spines.top':False,'axes.spines.right':False}):
-        save('01_batch_utility',[('Mean utility',[
-            (numbers,[r['mean_system_utility'] for r in train],'Training')])],
-            'Training episode')
-        epochs = list(range(1,len(updates)+1))
-        save('02_batch_ppo_losses',[
-            ('Actor loss',[(epochs,[math.fsum(u['actor_losses'].values())/len(u['actor_losses']) for u in updates],'Node mean')]),
-            ('Critic loss',[(epochs,[u['critic_loss'] for u in updates],'Shared critic')])],'PPO epoch')
-        save('03_batch_cache_and_hits',[
-            ('Cache changes',[(numbers,[changes.get(n) for n in numbers],'Actual change slots')]),
-            ('Hit rate (%)',[(numbers,[100*r['mean_actual_hit_rate'] for r in train],'Actual'),
-                              (numbers,[100*r['mean_expected_hit_rate'] for r in train],'Expected')])],'Training episode')
-        save('04_batch_uav',[
-            ('UAV events',[(numbers,[r['uav_control_count'] for r in train],'Load triggers')]),
-            ('Distance (m)',[(numbers,[movement.get(n) for n in numbers],'Actual movement')]),
-            ('Forecast gain',[(numbers,[gains.get(n) for n in numbers],'Best evaluated alternative')])],'Training episode')
-    return 4
 
 
 class TrainingPlotUpdates:
@@ -409,7 +368,7 @@ class TrainingPlotUpdates:
             if self.pending is not None:
                 self.pending.cancel()
             self.pending = self.worker.submit(self._run)
-        except (OSError, RuntimeError) as error:
+        except Exception as error:
             self.messages.append(f'Could not schedule training plotting: {error}')
 
     def _run(self):
@@ -423,7 +382,7 @@ class TrainingPlotUpdates:
                 self.messages.append(result.stderr.strip() or f'Training plotting exited with code {result.returncode}.')
             elif result.stderr.strip():
                 self.messages.append(result.stderr.strip())
-        except (OSError, subprocess.SubprocessError) as error:
+        except Exception as error:
             self.messages.append(f'Training plotting failed: {error}')
 
     def finish(self):
@@ -434,11 +393,13 @@ class TrainingPlotUpdates:
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Plot committed MAPPO training results.')
     parser.add_argument('--run-dir', type=Path, required=True)
-    parser.add_argument('--smooth-window', type=int, default=20)
-    parser.add_argument('--batch-diagnostics', action='store_true', help='Plot four committed-batch diagnostic figures')
+    parser.add_argument('--smooth-window', type=int, default=20,
+                        help='Trailing arithmetic mean over completed Episodes (default: 20)')
+    parser.add_argument('--ppo-smooth-window', type=int, default=5,
+                        help='Trailing arithmetic mean over actual PPO Updates (default: 5)')
     args = parser.parse_args(argv)
-    if args.smooth_window < 1:
-        parser.error('--smooth-window must be positive')
+    if args.smooth_window < 1 or args.ppo_smooth_window < 1:
+        parser.error('Smoothing windows must be positive')
     if not args.run_dir.is_dir():
         parser.error(f'Run directory does not exist: {args.run_dir}')
     try:
@@ -446,13 +407,12 @@ def main(argv=None):
         if mode != 'train':
             print(f'No formal MAPPO training data in {args.run_dir} (mode: {mode or "unknown"}).')
             return 0
-        train = read_training_curves(args.run_dir, notice=lambda message: print(message, file=sys.stderr))
-        if args.batch_diagnostics:
-            print(f'Wrote {write_batch_diagnostics(args.run_dir, train)} batch diagnostic figures (PDF and PNG).')
-            return 0
-        count = write_results(args.run_dir, train, args.smooth_window)
+        train, ppo = read_training_curves(args.run_dir,
+                                          notice=lambda message: print(message, file=sys.stderr))
+        count = write_results(args.run_dir, train, ppo, args.smooth_window,
+                              args.ppo_smooth_window)
     except (ValueError, KeyError, TypeError, OSError, ImportError) as error:
         print(f'Could not plot training results: {error}', file=sys.stderr)
         return 1
-    print(f'Wrote {count} training figures (PDF and PNG) and one curve CSV file.')
+    print(f'Wrote {count} training figures (PNG and PDF) and two curve CSV files.')
     return 0

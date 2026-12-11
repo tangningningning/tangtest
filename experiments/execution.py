@@ -77,17 +77,18 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                     system_factory=IntegratedSystem, log_factory=ExperimentLog,
                     run_episode=run_complete_episode, outcome_factory=EpisodeOutcome,
                     diagnostics=system.log_profile == 'diagnostic')
-            if auto_plot:
-                try:
-                    from tools.plot_training_results import TrainingPlotUpdates
-                    plotter = TrainingPlotUpdates(log.directory)
-                except Exception as error:
-                    _plot_warning(log, f'Could not initialize training plotting: {error}')
+            try:
+                from tools.plot_training_results import TrainingPlotUpdates
+                plotter = TrainingPlotUpdates(log.directory)
+            except Exception as error:
+                _plot_warning(log, f'Could not initialize training plotting: {error}')
             summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
                                              resume_train_checkpoint=resume_train_checkpoint,
-                                             on_committed_boundary=plotter.request if plotter else None,
+                                             on_committed_boundary=plotter.request if auto_plot and plotter else None,
                                              workers=workers)
             summary.update(mode=system.mode, output_directory=str(log.directory))
+            if summary['status'] == 'completed' and plotter is not None:
+                plotter.request()
         else:
             batch = FrozenCollectionBatch(system.networks, deterministic=system.mode == 'evaluate')
             for index, job in enumerate(jobs):

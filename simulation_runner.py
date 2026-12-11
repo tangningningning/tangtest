@@ -178,7 +178,7 @@ def main(argv=None):
                         help='Final trained policy for independent evaluate or validate --for-mode evaluate')
     parser.add_argument('--resume-train-checkpoint', type=Path)
     parser.add_argument('--auto-plot', action=argparse.BooleanOptionalAction,
-                        help='Generate MAPPO training figures during train (off by default)')
+                        help='Refresh MAPPO figures after each batch; final figures are always generated')
     parser.add_argument('--diagnostics', action='store_true',
                         help='Save full diagnostics during train, run or evaluate (default for joint-trial)')
     parser.add_argument('--rollout-workers', type=int, default=1,
