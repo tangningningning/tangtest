@@ -13,21 +13,22 @@ from tempfile import NamedTemporaryFile
 from training.batch_results import ATOMIC_BATCH_LAYOUT, committed_batches, training_result_records
 
 
-TRAIN_FIELDS = (
-    'episode', 'completed_slots', 'mean_system_utility', 'mean_completion_delay_s',
-    'mean_task_weighted_completion_delay_s', 'mean_normalized_delay', 'mean_expected_hit_rate',
-    'mean_actual_hit_rate', 'mean_cache_update_cost', 'mean_uav_movement_cost',
-    'mean_weighted_cache_cost', 'mean_weighted_movement_cost', 'cache_update_count',
-    'uav_control_count', 'episode_runtime_s',
+EPISODE_FIELDS = ('episode', 'reward', 'mean_task_delay_s', 'mean_normalized_delay',
+                  'actual_cache_hit_rate', 'cache_configuration_changes',
+                  'uav_distance_m', 'cloud_offload_ratio')
+PPO_FIELDS = ('ppo_update', 'completed_episodes', 'actor_loss', 'critic_loss')
+EPISODE_FIGURES = (
+    ('01_reward', 'reward', 'Episode Reward', False),
+    ('02_task_delay', 'mean_task_delay_s', 'Mean Task Delay (s)', False),
+    ('03_normalized_delay', 'mean_normalized_delay', 'Mean Normalized Task Delay', False),
+    ('04_cache_hit_rate', 'actual_cache_hit_rate', 'Actual Cache Hit Rate (%)', True),
+    ('05_cache_updates', 'cache_configuration_changes', 'Cache Configuration Changes', False),
+    ('06_uav_distance', 'uav_distance_m', 'UAV Travel Distance (m)', False),
+    ('07_cloud_offload_ratio', 'cloud_offload_ratio', 'Cloud Offloading Ratio (%)', True),
 )
-TRAINING_FIGURES = (
-    ('01_system_utility', 'Average System Utility', (('mean_system_utility', 'System utility'),)),
-    ('02_task_completion_delay', 'Average Task Completion Delay (s)',
-     (('mean_completion_delay_s', 'Completion delay'),)),
-    ('03_service_hit_rate', 'Service Hit Rate (%)',
-     (('mean_expected_hit_rate', 'Expected hit rate'), ('mean_actual_hit_rate', 'Actual hit rate'))),
-    ('04_adjustment_cost', 'Average Weighted Cost',
-     (('mean_weighted_cache_cost', 'Cache update'), ('mean_weighted_movement_cost', 'UAV movement'))),
+PPO_FIGURES = (
+    ('08_actor_loss', 'actor_loss', 'Actor Loss'),
+    ('09_critic_loss', 'critic_loss', 'Critic Loss'),
 )
 
 
@@ -56,16 +57,6 @@ def _finite(value):
 def _mean(values):
     values = list(values)
     return math.fsum(values) / len(values) if values and all(v is not None for v in values) else None
-
-
-def _product(value, weight):
-    return value * weight if value is not None and weight is not None else None
-
-
-def _weight(snapshot, field):
-    utility = snapshot.get('configurations', {}).get('cache', {}).get('utility', {})
-    value = _finite(utility.get(field))
-    return value if value is not None and value >= 0 else None
 
 
 def _complete(summary):
