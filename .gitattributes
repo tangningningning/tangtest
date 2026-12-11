@@ -32,3 +32,7 @@ data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py -text !eol
 
 # 补丁的空白上下文行以一个空格开头，保留原始补丁。
 /reports/UAV第二轮计算效率与正确性修复.patch whitespace=-blank-at-eol
+
+# 本次实验结果保留原始字节，避免检出时转换换行并改变制品的 SHA256。
+/results/model2/A1_10h/20261211T*/** -text whitespace=cr-at-eol
+/results/model2/A1_10h/calibration/published_v8_node_service_unmet_demand_300m/** -text whitespace=cr-at-eol

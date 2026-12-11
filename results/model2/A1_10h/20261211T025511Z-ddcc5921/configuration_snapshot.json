@@ -1,0 +1,3209 @@
+{
+  "topology_id": "6a4944cefb59101ad5b9ee5568486fbdf10130eec09485cb4f34b06cc0335153",
+  "experiment_version": {
+    "git": {
+      "commit": "d48d674ddef8af5728567c7e2515a37513101a41",
+      "branch": "main",
+      "working_tree_clean": false
+    },
+    "python_sha256": {
+      "simulation_runner.py": "cbc8e23d8750a3af44f3f4db09fa1b5852f553fc387498469c21c8b2408cc842",
+      "core/system_configuration.py": "d3c9f44f43b758263c4e23b6f4f3e4c0a8c456cb093b4ea72f806b79224e7681",
+      "experiments/artifacts.py": "3a5acdd436251d2cc00e3da8e72f28b5d6ec3651993e62d49a95e9879574b509",
+      "experiments/episode.py": "abf19cbb51837c5dba171eb7241d5d57dbf2b477bee9c443b9d3a64d3a9eccb7",
+      "experiments/execution.py": "fd0cbad0c9bf1f5fddec52d4f0c9a8092866c1cd2adccc8015f9211c0c9bb30f",
+      "experiments/system.py": "43e91466c6a9a714211080d5e11ef772a4b3a1a7cdc92c4f6947114927545406",
+      "experiments/training.py": "39340a860ead8d0cc2f76e56232b0460858ddf501fabd99fde9d3ef3c5914a65",
+      "experiments/joint_slot.py": "f234210c7e5e40a301bf597c9042237a1b3f14591a6bbe5217755939295aec2e",
+      "core/geometry.py": "37248852782c4d77c7c2fec43a4c6a28d7a174846cc1824471f06ee2df8a3580",
+      "core/prediction.py": "84644fd9da084ab0aa05e155cd58fea8c329707a7542ecde5615432e316f7fc3",
+      "core/task_records.py": "9760321bb67bca44c3821120e72674813f451aa5e5b9c65cdacafb64cbb17ac7",
+      "core/run_diagnostics.py": "c058b66cfb02c0aa3fa26e8448711dab3e566815b758bf55b1cde66eb5cfd489",
+      "simulation/trajectory_replay.py": "88db479fde3173e5b77d06f8c5cdcb84fce128ded606ee46c11c7fe0c285a13a",
+      "simulation/cache_manager.py": "9512d1f2ad21453a90393f9773c91263713d5a3fc0b5508e29e72fab59fa7f18",
+      "simulation/simulation_environment.py": "bee28ff9448f685dfe76bd92764f1826384065fadd4ad41767898a11391df4f0",
+      "training/cache_lstm_mappo.py": "71335514a8c3ffee33ec18e74892e162c144464b5fc1930f3ec2bb394bab612c",
+      "training/cache_mappo_training.py": "7aaa0ae4707f2564295d2e9b8787897e3359ad410e86f327e227cf378386d1ea",
+      "training/mappo_checkpoint.py": "f63c523a29328ce18e4b60a39ba9736f370424d31a9b25b59ac9f4296ed3bf25",
+      "training/mappo_monitoring.py": "838c2ce21638986af52478f170fa8c46660dd63b93dffa8ea1bf4abcc3378309",
+      "training/training_rollout_workers.py": "2914f0fa34baaeb534bfe2b6144a251bdc836457158bf085d05d55222729ec04",
+      "training/batch_results.py": "9655205a1a708f142d5775782e032c0f5bcbe7ba038a6c99cba8af4ff0a817b0",
+      "optimization/offloading_ga.py": "7ef67736f54a019cd2488babd5d4c0c59530e212ddd6b060ddd1deaaf7810ef8",
+      "optimization/offloading_inputs.py": "4dc7cc69f1a1d028ef463412dbc4d3d7de8589253645c14a2d8d3443f81b4d83",
+      "optimization/cpu_kkt.py": "0b5f3d56a0b37baece9536b50e6585bab7fcffe3973fa281e22c4109cfd153ae",
+      "optimization/cloud_kkt.py": "4ee232d4342d80609a407630004a14ea8b4dcda29ac913d797985509c592dc0c",
+      "network/communication_model.py": "375707aa60a7542edeee399f844aad14a3888981e9f619eb6ddd09184a6ed031",
+      "simulation/task_generation.py": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
+      "uav/uav_mobility_controller.py": "251a2c05fb1168f38734ba8aac087372702dee097f4d3f87b65b5b62523d4dbf",
+      "uav/uav_target_optimizer.py": "b3abb7d6b1fb85bcfa52106ab453ac9a98fc656afe200981fb0adb4c84f2f609",
+      "uav/uav_candidate_screening.py": "b3b2ff73a3367b303b2aaa9b26e49598a3015e86bf547a17d34d6f44d32e1702",
+      "uav/uav_predictive_greedy.py": "708a601a2ddd4d71d98b72085d0fc715a0c693760a89107839d6b6b5def1fad1",
+      "uav/uav_screening_proxy.py": "d4ef7f82bfc4fedfe70d3849254a330c81a157264347475b305cf29c16f46aa6",
+      "informer/informer_predictor.py": "ad94d4845071ab8fd28e74cbedcfaaff9f7e389b224a4f7bb6cd2b58eee7ca77",
+      "network/network_topology.py": "0948538b14f2696fb29d59092ad4a0f8f290b295e5266a7f3e6664a162fadfb8",
+      "simulation/rsu_service_popularity.py": "7e3dc2667b279c392321c27a6bc1897dabfb39f3a05564c644397c25e2063e90",
+      "core/parameter_initialization.py": "4e003fde79f63c5837785da257379069e0d24ab7f0226f02269fd61b72116cd9",
+      "preparation/prepare_task_arrivals.py": "e350b793f23de0ffb600f3d1410337d80f6c48de6cf697d4feabd9985f456dee",
+      "core/project_configuration.py": "d6282951750c0b32a98dc2e4a3ded45238d22f31ebec8455b78d4d0c414d7284",
+      "optimization/solve_snapshot.py": "ec1dcc8bb21af7570a06fcc53388e3a230299571d128e3bc96e004a466fc82b0",
+      "simulation/request_prewarm.py": "1bd7e9040af9d759892de7cfad8f1735d20d359cbbb2e3f17ac913f71f89bd2a",
+      "network/urban_propagation.py": "c6325d2a1c9f9f9ba4f915dfbf99e044e968980c8e562b8cf3ec57620b6664a9",
+      "network/urban_adaptation.py": "15b7220b82a887c1ba77eedb71661d9dd223045f4690fd6201005f0940110a1a",
+      "tools/plot_training_results.py": "b291f34b70fd52d451f732a75b2061c3e862404959e719c8e69314290ed523d9",
+      "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "experiments/__init__.py": "80aeb117e1f30e3e9f07181160195cf7444c8d1874327de25f3748d0379785e2",
+      "informer/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "network/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "optimization/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "preparation/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "simulation/__init__.py": "9bede1531e3c190f09841cd0f327212c2b52cacae8ac47fabab424cdab95d547",
+      "tools/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "training/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "uav/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "configuration_sha256": "8693162126ec12798fe8015c449a717597af61bb6b226d46567223cdbfc33ec3",
+    "model2_pdf_sha256": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66",
+    "frozen_task_manifest_sha256": null,
+    "informer_weights_sha256": "54d1c2c242a3a06bc14234a7a6cf90b46cbb04b7e9c31a362f1cf6f1e8c7b467",
+    "conda": {
+      "environment": "adaptive_cache_mec",
+      "python_version": "3.11.15",
+      "packages": [
+        {
+          "name": "_openmp_mutex",
+          "version": "4.5",
+          "build": "20_gnu",
+          "subdir": "win-64",
+          "fn": "_openmp_mutex-4.5-20_gnu.conda",
+          "sha256": "8a1cee28bd0ee7451ada1cd50b64720e57e17ff994fc62dd8329bef570d382e4"
+        },
+        {
+          "name": "brotli",
+          "version": "1.2.0",
+          "build": "h2d644bc_1",
+          "subdir": "win-64",
+          "fn": "brotli-1.2.0-h2d644bc_1.conda",
+          "sha256": "a4fffdf1c9b9d3d0d787e20c724cff3a284dfa3773f9ce609c93b1cfd0ce8933"
+        },
+        {
+          "name": "brotli-bin",
+          "version": "1.2.0",
+          "build": "hfd05255_1",
+          "subdir": "win-64",
+          "fn": "brotli-bin-1.2.0-hfd05255_1.conda",
+          "sha256": "e76966232ef9612de33c2087e3c92c2dc42ea5f300050735a3c646f33bce0429"
+        },
+        {
+          "name": "bzip2",
+          "version": "1.0.8",
+          "build": "h0ad9c76_10",
+          "subdir": "win-64",
+          "fn": "bzip2-1.0.8-h0ad9c76_10.conda",
+          "sha256": "04767466ee9227c9c57ab2c6503e0149177d34111c7418d2f420297acb1eb229"
+        },
+        {
+          "name": "ca-certificates",
+          "version": "2026.7.22",
+          "build": "h4c7d964_0",
+          "subdir": "noarch",
+          "fn": "ca-certificates-2026.7.22-h4c7d964_0.conda",
+          "sha256": "95e8e74062a5fe5f870ac8c90302b6e89945165fdaed7810606e84ddee6aac12"
+        },
+        {
+          "name": "cairo",
+          "version": "1.18.4",
+          "build": "h477c42c_1",
+          "subdir": "win-64",
+          "fn": "cairo-1.18.4-h477c42c_1.conda",
+          "sha256": "9ee4ad706c5d3e1c6c469785d60e3c2b263eec569be0eac7be33fbaef978bccc"
+        },
+        {
+          "name": "cffi",
+          "version": "2.1.1",
+          "build": "py311h3485c13_0",
+          "subdir": "win-64",
+          "fn": "cffi-2.1.1-py311h3485c13_0.conda",
+          "sha256": "c847b9c8360e8d2edebd730875789c28512eff9bd9c52bce286067c9c8f080b2"
+        },
+        {
+          "name": "clarabel",
+          "version": "0.11.1",
+          "build": "py311h18438d6_2",
+          "subdir": "win-64",
+          "fn": "clarabel-0.11.1-py311h18438d6_2.conda",
+          "sha256": "e71fc8ff6c3848d12b1c480dc5bc6cf502974f9133f882918b14c3a4db48c1c4"
+        },
+        {
+          "name": "contourpy",
+          "version": "1.3.3",
+          "build": "py311h275cad7_4",
+          "subdir": "win-64",
+          "fn": "contourpy-1.3.3-py311h275cad7_4.conda",
+          "sha256": "a903bff178a45cfb89e77a59b33ce54c6cdc7b0e05d2f5355f32e2b8e97ecce1"
+        },
+        {
+          "name": "cvxpy",
+          "version": "1.9.2",
+          "build": "py311h41bd968_0",
+          "subdir": "win-64",
+          "fn": "cvxpy-1.9.2-py311h41bd968_0.conda",
+          "sha256": "7437733826ab57afbd288c96d5b1137cc754c11bea9f1fa71f46bf3d47674bc3"
+        },
+        {
+          "name": "cvxpy-base",
+          "version": "1.9.2",
+          "build": "np2py311hf2e69b3_0",
+          "subdir": "win-64",
+          "fn": "cvxpy-base-1.9.2-np2py311hf2e69b3_0.conda",
+          "sha256": "65bdbe7179248889d2362cf3871517fe917134794eaeb49f537ce3967a400f4f"
+        },
+        {
+          "name": "cycler",
+          "version": "0.12.1",
+          "build": "pyhcf101f3_2",
+          "subdir": "noarch",
+          "fn": "cycler-0.12.1-pyhcf101f3_2.conda",
+          "sha256": "bb47aec5338695ff8efbddbc669064a3b10fe34ad881fb8ad5d64fbfa6910ed1"
+        },
+        {
+          "name": "double-conversion",
+          "version": "3.4.0",
+          "build": "hac47afa_0",
+          "subdir": "win-64",
+          "fn": "double-conversion-3.4.0-hac47afa_0.conda",
+          "sha256": "09e30a170e0da3e9847d449b594b5e55e6ae2852edd3a3680e05753a5e015605"
+        },
+        {
+          "name": "font-ttf-dejavu-sans-mono",
+          "version": "2.37",
+          "build": "hab24e00_0",
+          "subdir": "noarch",
+          "fn": "font-ttf-dejavu-sans-mono-2.37-hab24e00_0.tar.bz2",
+          "sha256": "58d7f40d2940dd0a8aa28651239adbf5613254df0f75789919c4e6762054403b"
+        },
+        {
+          "name": "font-ttf-inconsolata",
+          "version": "3.000",
+          "build": "h77eed37_0",
+          "subdir": "noarch",
+          "fn": "font-ttf-inconsolata-3.000-h77eed37_0.tar.bz2",
+          "sha256": "c52a29fdac682c20d252facc50f01e7c2e7ceac52aa9817aaf0bb83f7559ec5c"
+        },
+        {
+          "name": "font-ttf-source-code-pro",
+          "version": "2.038",
+          "build": "h77eed37_0",
+          "subdir": "noarch",
+          "fn": "font-ttf-source-code-pro-2.038-h77eed37_0.tar.bz2",
+          "sha256": "00925c8c055a2275614b4d983e1df637245e19058d79fc7dd1a93b8d9fb4b139"
+        },
+        {
+          "name": "font-ttf-ubuntu",
+          "version": "0.83",
+          "build": "h77eed37_3",
+          "subdir": "noarch",
+          "fn": "font-ttf-ubuntu-0.83-h77eed37_3.conda",
+          "sha256": "2821ec1dc454bd8b9a31d0ed22a7ce22422c0aef163c59f49dfdf915d0f0ca14"
+        },
+        {
+          "name": "fontconfig",
+          "version": "2.18.2",
+          "build": "hd47e2ca_0",
+          "subdir": "win-64",
+          "fn": "fontconfig-2.18.2-hd47e2ca_0.conda",
+          "sha256": "3263ba9ad9e78a927964c76e0b2b4c745d279394928f4d381272b771ec816235"
+        },
+        {
+          "name": "fonts-conda-ecosystem",
+          "version": "1",
+          "build": "0",
+          "subdir": "noarch",
+          "fn": "fonts-conda-ecosystem-1-0.tar.bz2",
+          "sha256": "a997f2f1921bb9c9d76e6fa2f6b408b7fa549edd349a77639c9fe7a23ea93e61"
+        },
+        {
+          "name": "fonts-conda-forge",
+          "version": "1",
+          "build": "hc364b38_1",
+          "subdir": "noarch",
+          "fn": "fonts-conda-forge-1-hc364b38_1.conda",
+          "sha256": "54eea8469786bc2291cc40bca5f46438d3e062a399e8f53f013b6a9f50e98333"
+        },
+        {
+          "name": "fonttools",
+          "version": "4.63.0",
+          "build": "py311h3f79411_0",
+          "subdir": "win-64",
+          "fn": "fonttools-4.63.0-py311h3f79411_0.conda",
+          "sha256": "4559273191ea80025088947489536a61523c22b33fe1babefa582f4bf3aebf15"
+        },
+        {
+          "name": "freetype",
+          "version": "2.14.3",
+          "build": "h57928b3_1",
+          "subdir": "win-64",
+          "fn": "freetype-2.14.3-h57928b3_1.conda",
+          "sha256": "a0e419e96146159f12344c870dca608d11bca36841f228092b986ffc2e1e0f02"
+        },
+        {
+          "name": "fribidi",
+          "version": "1.0.16",
+          "build": "hfd05255_1",
+          "subdir": "win-64",
+          "fn": "fribidi-1.0.16-hfd05255_1.conda",
+          "sha256": "274b3e4ae5dff527062039d1dcb5cfdd9f91fa7d8eaf61358c09450b361385de"
+        },
+        {
+          "name": "glib",
+          "version": "2.88.3",
+          "build": "h3750008_0",
+          "subdir": "win-64",
+          "fn": "glib-2.88.3-h3750008_0.conda",
+          "sha256": "83422a7831b2fd2c85cf98ad3e74e6a93dac008ac14dd73f9846ddcc8c3714db"
+        },
+        {
+          "name": "glib-tools",
+          "version": "2.88.3",
+          "build": "h81395b3_0",
+          "subdir": "win-64",
+          "fn": "glib-tools-2.88.3-h81395b3_0.conda",
+          "sha256": "cb4c3fb7a4dac04def4d78a6f01f031900e18b7b90e6b0b9e72accd500942654"
+        },
+        {
+          "name": "graphite2",
+          "version": "1.3.15",
+          "build": "h5112557_1",
+          "subdir": "win-64",
+          "fn": "graphite2-1.3.15-h5112557_1.conda",
+          "sha256": "93a59bdf944fb6f947bd7ad2f293d5d80db3a90f8ff8dfabc591e3752141e46f"
+        },
+        {
+          "name": "harfbuzz",
+          "version": "14.3.0",
+          "build": "h57928b3_0",
+          "subdir": "win-64",
+          "fn": "harfbuzz-14.3.0-h57928b3_0.conda",
+          "sha256": "bcefb437e994108aaf768e52e5ee63b6eddc6dc4b91a83b2ad59363e49486709"
+        },
+        {
+          "name": "highspy",
+          "version": "1.15.1",
+          "build": "np2py311hf2e69b3_0",
+          "subdir": "win-64",
+          "fn": "highspy-1.15.1-np2py311hf2e69b3_0.conda",
+          "sha256": "7b4ce9db3d56ff290ff43877f50df0ca22fdfd174915c1bb2cc8ee0a62ba7178"
+        },
+        {
+          "name": "icu",
+          "version": "78.3",
+          "build": "h5112557_2",
+          "subdir": "win-64",
+          "fn": "icu-78.3-h5112557_2.conda",
+          "sha256": "75c549b55b673e15de8785a8e5dd85bca7eb612eee0ff4dc8d7bdaa15eacbdbb"
+        },
+        {
+          "name": "jinja2",
+          "version": "3.1.6",
+          "build": "pyhcf101f3_1",
+          "subdir": "noarch",
+          "fn": "jinja2-3.1.6-pyhcf101f3_1.conda",
+          "sha256": "fc9ca7348a4f25fed2079f2153ecdcf5f9cf2a0bc36c4172420ca09e1849df7b"
+        },
+        {
+          "name": "joblib",
+          "version": "1.5.3",
+          "build": "pyhd8ed1ab_0",
+          "subdir": "noarch",
+          "fn": "joblib-1.5.3-pyhd8ed1ab_0.conda",
+          "sha256": "301539229d7be6420c084490b8145583291123f0ce6b92f56be5948a2c83a379"
+        },
+        {
+          "name": "kiwisolver",
+          "version": "1.5.0",
+          "build": "py311h275cad7_0",
+          "subdir": "win-64",
+          "fn": "kiwisolver-1.5.0-py311h275cad7_0.conda",
+          "sha256": "b8099aad2a1ceaed288e5bd5fbff5d65ecbabafe7427e864059879ed6bb04d7b"
+        },
+        {
+          "name": "krb5",
+          "version": "1.22.2",
+          "build": "h719d79b_1",
+          "subdir": "win-64",
+          "fn": "krb5-1.22.2-h719d79b_1.conda",
+          "sha256": "c55745796e762ba9e817ab1fc0f21f1a049e202f90fa762df39578f37923f6c2"
+        },
+        {
+          "name": "lcms2",
+          "version": "2.19.1",
+          "build": "hf2c6c5f_1",
+          "subdir": "win-64",
+          "fn": "lcms2-2.19.1-hf2c6c5f_1.conda",
+          "sha256": "5ed63a32639a130564a870becb679fd52dfb816666a61ed3c023917389010480"
+        },
+        {
+          "name": "lerc",
+          "version": "4.2.0",
+          "build": "hd936e49_0",
+          "subdir": "win-64",
+          "fn": "lerc-4.2.0-hd936e49_0.conda",
+          "sha256": "93d666f63f284ef77b87b0b1f77b70f7d36d315a132f9afa64bc0012d937ba39"
+        },
+        {
+          "name": "libblas",
+          "version": "3.11.0",
+          "build": "9_h0adab6e_openblas",
+          "subdir": "win-64",
+          "fn": "libblas-3.11.0-9_h0adab6e_openblas.conda",
+          "sha256": "c603ba6779b8f42e78b478b822b5929fe767607b9fbe51f70d23889b375e49ca"
+        },
+        {
+          "name": "libbrotlicommon",
+          "version": "1.2.0",
+          "build": "hfd05255_1",
+          "subdir": "win-64",
+          "fn": "libbrotlicommon-1.2.0-hfd05255_1.conda",
+          "sha256": "5097303c2fc8ebf9f9ea9731520aa5ce4847d0be41764edd7f6dee2100b82986"
+        },
+        {
+          "name": "libbrotlidec",
+          "version": "1.2.0",
+          "build": "hfd05255_1",
+          "subdir": "win-64",
+          "fn": "libbrotlidec-1.2.0-hfd05255_1.conda",
+          "sha256": "3239ce545cf1c32af6fffb7fc7c75cb1ef5b6ea8221c66c85416bb2d46f5cccb"
+        },
+        {
+          "name": "libbrotlienc",
+          "version": "1.2.0",
+          "build": "hfd05255_1",
+          "subdir": "win-64",
+          "fn": "libbrotlienc-1.2.0-hfd05255_1.conda",
+          "sha256": "3226df6b7df98734440739f75527d585d42ca2bfe912fbe8d1954c512f75341a"
+        },
+        {
+          "name": "libcblas",
+          "version": "3.11.0",
+          "build": "9_h2a8eebe_openblas",
+          "subdir": "win-64",
+          "fn": "libcblas-3.11.0-9_h2a8eebe_openblas.conda",
+          "sha256": "d7711ffe17833bbbd59b0fdb541457456998240bcfe0d121c932e3edb5147a83"
+        },
+        {
+          "name": "libclang13",
+          "version": "22.1.8",
+          "build": "default_h2778606_5",
+          "subdir": "win-64",
+          "fn": "libclang13-22.1.8-default_h2778606_5.conda",
+          "sha256": "e8b93da26f6808332509e52a97ff59d65992e4e73fc0e157d747fd1f9d4b44bc"
+        },
+        {
+          "name": "libdeflate",
+          "version": "1.25",
+          "build": "h1a1d4e4_1",
+          "subdir": "win-64",
+          "fn": "libdeflate-1.25-h1a1d4e4_1.conda",
+          "sha256": "af1cda21d4653f594fbef20aa4e1ff158a546902b3307ef8af9a9b44b43862d2"
+        },
+        {
+          "name": "libexpat",
+          "version": "2.8.1",
+          "build": "hac47afa_1",
+          "subdir": "win-64",
+          "fn": "libexpat-2.8.1-hac47afa_1.conda",
+          "sha256": "1a54d874addda73b6f7164d5f3905821277a1831bcc05edd74b3085391688571"
+        },
+        {
+          "name": "libffi",
+          "version": "3.5.2",
+          "build": "h3d046cb_0",
+          "subdir": "win-64",
+          "fn": "libffi-3.5.2-h3d046cb_0.conda",
+          "sha256": "59d01f2dfa8b77491b5888a5ab88ff4e1574c9359f7e229da254cdfe27ddc190"
+        },
+        {
+          "name": "libfreetype",
+          "version": "2.14.3",
+          "build": "h57928b3_1",
+          "subdir": "win-64",
+          "fn": "libfreetype-2.14.3-h57928b3_1.conda",
+          "sha256": "035d0c67bf9f7a16f4a1764f420c120f1a995d071bb265fcc66ef688ef709d7b"
+        },
+        {
+          "name": "libfreetype6",
+          "version": "2.14.3",
+          "build": "hdbac1cb_1",
+          "subdir": "win-64",
+          "fn": "libfreetype6-2.14.3-hdbac1cb_1.conda",
+          "sha256": "0bbd19c9f7c4d0232b31892e6a4d1f82b8d19d1b84d89725f1f491b336447758"
+        },
+        {
+          "name": "libgcc",
+          "version": "16.1.0",
+          "build": "h110b43a_1",
+          "subdir": "win-64",
+          "fn": "libgcc-16.1.0-h110b43a_1.conda",
+          "sha256": "9d12bae84edf872eefcddef28677b80d3550e1ef42b319122659aaf732c4ee53"
+        },
+        {
+          "name": "libglib",
+          "version": "2.88.3",
+          "build": "h7ce1215_0",
+          "subdir": "win-64",
+          "fn": "libglib-2.88.3-h7ce1215_0.conda",
+          "sha256": "016bebb5832f5ca5f9cb29a19e1a8fabe66e5a5b5bbbbdf738142e7fb36e3117"
+        },
+        {
+          "name": "libgomp",
+          "version": "16.1.0",
+          "build": "h8ee18e1_1",
+          "subdir": "win-64",
+          "fn": "libgomp-16.1.0-h8ee18e1_1.conda",
+          "sha256": "ab1b70f492c859e2e76bb2c2a0725880f5ed5aa0e142a7650b0b78d6e64487de"
+        },
+        {
+          "name": "libharfbuzz",
+          "version": "14.3.0",
+          "build": "h03b5201_0",
+          "subdir": "win-64",
+          "fn": "libharfbuzz-14.3.0-h03b5201_0.conda",
+          "sha256": "43e09008ce97186b41cf8b8a5ac455005b6c5e7586b36368cfe98e1f4353f6af"
+        },
+        {
+          "name": "libharfbuzz-devel",
+          "version": "14.3.0",
+          "build": "h03b5201_0",
+          "subdir": "win-64",
+          "fn": "libharfbuzz-devel-14.3.0-h03b5201_0.conda",
+          "sha256": "54fea2e201eeb6940ff050ff4847c1021b69ad984881369470f1b2f0446c6340"
+        },
+        {
+          "name": "libiconv",
+          "version": "1.18",
+          "build": "hc1393d2_2",
+          "subdir": "win-64",
+          "fn": "libiconv-1.18-hc1393d2_2.conda",
+          "sha256": "0dcdb1a5f01863ac4e8ba006a8b0dc1a02d2221ec3319b5915a1863254d7efa7"
+        },
+        {
+          "name": "libintl",
+          "version": "0.22.5",
+          "build": "h5728263_3",
+          "subdir": "win-64",
+          "fn": "libintl-0.22.5-h5728263_3.conda",
+          "sha256": "c7e4600f28bcada8ea81456a6530c2329312519efcf0c886030ada38976b0511"
+        },
+        {
+          "name": "libintl-devel",
+          "version": "0.22.5",
+          "build": "h5728263_3",
+          "subdir": "win-64",
+          "fn": "libintl-devel-0.22.5-h5728263_3.conda",
+          "sha256": "be1f3c48bc750bca7e68955d57180dfd826d6f9fa7eb32994f6cb61b813f9a6a"
+        },
+        {
+          "name": "libjpeg-turbo",
+          "version": "3.2.0",
+          "build": "hfd05255_1",
+          "subdir": "win-64",
+          "fn": "libjpeg-turbo-3.2.0-hfd05255_1.conda",
+          "sha256": "df78ab4c0eecb3dd9331898f96baeed8e5ca1c363346332517abeb0b614b9a53"
+        },
+        {
+          "name": "liblapack",
+          "version": "3.11.0",
+          "build": "9_hd232482_openblas",
+          "subdir": "win-64",
+          "fn": "liblapack-3.11.0-9_hd232482_openblas.conda",
+          "sha256": "29af6696603f747aa7c9a5e573f43fa78f867cc5c8dd269177dee895e3b941d6"
+        },
+        {
+          "name": "liblzma",
+          "version": "5.8.3",
+          "build": "hfd05255_1",
+          "subdir": "win-64",
+          "fn": "liblzma-5.8.3-hfd05255_1.conda",
+          "sha256": "d36c4a1e1f80fd08e18a407e03622ff2f34dfdd022da6488ad19603dea19e6d5"
+        },
+        {
+          "name": "libopenblas",
+          "version": "0.3.34",
+          "build": "pthreads_h877e47f_0",
+          "subdir": "win-64",
+          "fn": "libopenblas-0.3.34-pthreads_h877e47f_0.conda",
+          "sha256": "8c34545ceb2431d1b67ba321c1750de2110be005bd2805abd591fc6b131c0a58"
+        },
+        {
+          "name": "libosqp",
+          "version": "1.0.0",
+          "build": "np2py312h325a191_2",
+          "subdir": "win-64",
+          "fn": "libosqp-1.0.0-np2py312h325a191_2.conda",
+          "sha256": "1c0c8d570f483cc215814616261c1769e94bd20373a6b705d4ba34d699e047ae"
+        },
+        {
+          "name": "libpng",
+          "version": "1.6.58",
+          "build": "h7351971_0",
+          "subdir": "win-64",
+          "fn": "libpng-1.6.58-h7351971_0.conda",
+          "sha256": "218913aeee391460bd0e341b834dbd9c6fa6ae0a4276c0c300266cc99a816a28"
+        },
+        {
+          "name": "libqdldl",
+          "version": "0.1.8",
+          "build": "he0c23c2_1",
+          "subdir": "win-64",
+          "fn": "libqdldl-0.1.8-he0c23c2_1.conda",
+          "sha256": "734510668fd35752e4f4cd06dc9aaf35305d37ad9d66698c061fb89dfb0a8383"
+        },
+        {
+          "name": "libraqm",
+          "version": "0.11.0",
+          "build": "h50d6d30_0",
+          "subdir": "win-64",
+          "fn": "libraqm-0.11.0-h50d6d30_0.conda",
+          "sha256": "1bc52f781355e233411a7aaebbb155d9fd53efa2a1fc6c621250833d80cc5ab1"
+        },
+        {
+          "name": "libsqlite",
+          "version": "3.53.4",
+          "build": "hf5d6505_0",
+          "subdir": "win-64",
+          "fn": "libsqlite-3.53.4-hf5d6505_0.conda",
+          "sha256": "62e1c45ec71ab2e5deeeb0e47e7df6a609991e91d46348f16df50c68fee145c8"
+        },
+        {
+          "name": "libtiff",
+          "version": "4.7.2",
+          "build": "h8f73337_0",
+          "subdir": "win-64",
+          "fn": "libtiff-4.7.2-h8f73337_0.conda",
+          "sha256": "ec6d66308a6d6abaf3225f2f185113e6172e77eb0fa8622af982d7a5d6d47a2c"
+        },
+        {
+          "name": "libvulkan-loader",
+          "version": "1.4.357.0",
+          "build": "h477610d_0",
+          "subdir": "win-64",
+          "fn": "libvulkan-loader-1.4.357.0-h477610d_0.conda",
+          "sha256": "432d4796261bc4a4525e8ecf262361c3f69d815af823ebf60242093e47333674"
+        },
+        {
+          "name": "libwebp-base",
+          "version": "1.6.0",
+          "build": "h4d5522a_1",
+          "subdir": "win-64",
+          "fn": "libwebp-base-1.6.0-h4d5522a_1.conda",
+          "sha256": "4470d98d3178b0d45492eed4808afe421d2e7808352b8d06c2dc29166b75d94d"
+        },
+        {
+          "name": "libwinpthread",
+          "version": "12.0.0.r4.gg4f2fc60ca",
+          "build": "h57928b3_10",
+          "subdir": "win-64",
+          "fn": "libwinpthread-12.0.0.r4.gg4f2fc60ca-h57928b3_10.conda",
+          "sha256": "0fccf2d17026255b6e10ace1f191d0a2a18f2d65088fd02430be17c701f8ffe0"
+        },
+        {
+          "name": "libxcb",
+          "version": "1.17.0",
+          "build": "h0e4246c_0",
+          "subdir": "win-64",
+          "fn": "libxcb-1.17.0-h0e4246c_0.conda",
+          "sha256": "08dec73df0e161c96765468847298a420933a36bc4f09b50e062df8793290737"
+        },
+        {
+          "name": "libxml2",
+          "version": "2.15.3",
+          "build": "h8ef44ab_0",
+          "subdir": "win-64",
+          "fn": "libxml2-2.15.3-h8ef44ab_0.conda",
+          "sha256": "a4599c6bbbbdd7db570896e520c557eec8e66d94e839a59d17dc1f24a3d5f82b"
+        },
+        {
+          "name": "libxml2-16",
+          "version": "2.15.3",
+          "build": "h3cfd58e_0",
+          "subdir": "win-64",
+          "fn": "libxml2-16-2.15.3-h3cfd58e_0.conda",
+          "sha256": "3b61ee3caba702d2ff432fa3920835db963026e5c99c4e6fdca0c6114f59e7ce"
+        },
+        {
+          "name": "libxslt",
+          "version": "1.1.43",
+          "build": "h0fbe4c1_1",
+          "subdir": "win-64",
+          "fn": "libxslt-1.1.43-h0fbe4c1_1.conda",
+          "sha256": "13da38939c2c20e7112d683ab6c9f304bfaf06230a2c6a7cf00359da1a003ec7"
+        },
+        {
+          "name": "libzlib",
+          "version": "1.3.2",
+          "build": "hfd05255_3",
+          "subdir": "win-64",
+          "fn": "libzlib-1.3.2-hfd05255_3.conda",
+          "sha256": "0629c2cc0404d3bb29d6baa7b4ba62da80797015e86de050db81ea5a07050527"
+        },
+        {
+          "name": "llvm-openmp",
+          "version": "22.1.8",
+          "build": "h4fa8253_0",
+          "subdir": "win-64",
+          "fn": "llvm-openmp-22.1.8-h4fa8253_0.conda",
+          "sha256": "50c02902bb516eeb56680358f052be38b5bf74b40e78ea4b2a675e84957e7307"
+        },
+        {
+          "name": "markupsafe",
+          "version": "3.0.3",
+          "build": "py311h3f79411_1",
+          "subdir": "win-64",
+          "fn": "markupsafe-3.0.3-py311h3f79411_1.conda",
+          "sha256": "3d37fb1900e31131f84549560e7a4bfea5f39aa3ecd73345fef1f33975cf0baa"
+        },
+        {
+          "name": "matplotlib",
+          "version": "3.11.1",
+          "build": "py311hce7227b_2",
+          "subdir": "win-64",
+          "fn": "matplotlib-3.11.1-py311hce7227b_2.conda",
+          "sha256": "ea949fb8b6f8d332fef60fdd3165670f3b80609c77948af1902acce7d50bff9b"
+        },
+        {
+          "name": "matplotlib-base",
+          "version": "3.11.1",
+          "build": "py311h1c8f1aa_2",
+          "subdir": "win-64",
+          "fn": "matplotlib-base-3.11.1-py311h1c8f1aa_2.conda",
+          "sha256": "658f8d6db3e8eac8f58f099fb3c7db148c09e7a3c6867bbecb9f6663893183ad"
+        },
+        {
+          "name": "munkres",
+          "version": "1.1.4",
+          "build": "pyhd8ed1ab_1",
+          "subdir": "noarch",
+          "fn": "munkres-1.1.4-pyhd8ed1ab_1.conda",
+          "sha256": "d09c47c2cf456de5c09fa66d2c3c5035aa1fa228a1983a433c47b876aa16ce90"
+        },
+        {
+          "name": "numpy",
+          "version": "2.4.6",
+          "build": "py311h65cb7f3_0",
+          "subdir": "win-64",
+          "fn": "numpy-2.4.6-py311h65cb7f3_0.conda",
+          "sha256": "cd26f615140d0ed557f8927947ca62c181d55ddbe418eebd24bd06cd32fb3938"
+        },
+        {
+          "name": "openjpeg",
+          "version": "2.5.4",
+          "build": "h0e57b4f_0",
+          "subdir": "win-64",
+          "fn": "openjpeg-2.5.4-h0e57b4f_0.conda",
+          "sha256": "24342dee891a49a9ba92e2018ec0bde56cc07fdaec95275f7a55b96f03ea4252"
+        },
+        {
+          "name": "openssl",
+          "version": "3.6.3",
+          "build": "hf411b9b_1",
+          "subdir": "win-64",
+          "fn": "openssl-3.6.3-hf411b9b_1.conda",
+          "sha256": "2ebff5a1b5793e82495bf33c91fba040e11ff23333c2385ac66d0c3aee2cc14c"
+        },
+        {
+          "name": "osqp",
+          "version": "1.1.3",
+          "build": "np2py311hf2e69b3_0",
+          "subdir": "win-64",
+          "fn": "osqp-1.1.3-np2py311hf2e69b3_0.conda",
+          "sha256": "8e5f461089bc1d9e315c86cc72e63366d9ce26d06e64f67ae2ec48a8552b28bf"
+        },
+        {
+          "name": "packaging",
+          "version": "26.3",
+          "build": "pyhc364b38_0",
+          "subdir": "noarch",
+          "fn": "packaging-26.3-pyhc364b38_0.conda",
+          "sha256": "c432626b16768b8dab228bfb706f7060c2d462a21c516d240f68f2f902b5a044"
+        },
+        {
+          "name": "pandas",
+          "version": "3.0.5",
+          "build": "py311h0610301_1",
+          "subdir": "win-64",
+          "fn": "pandas-3.0.5-py311h0610301_1.conda",
+          "sha256": "f6ad06540d2ad200ecac015f9845b85a31ec58c16f274168dcd011dbf31526a1"
+        },
+        {
+          "name": "pcre2",
+          "version": "10.47",
+          "build": "hd2b5f0e_0",
+          "subdir": "win-64",
+          "fn": "pcre2-10.47-hd2b5f0e_0.conda",
+          "sha256": "3e9e02174edf02cb4bcdd75668ad7b74b8061791a3bc8bdb8a52ae336761ba3e"
+        },
+        {
+          "name": "pillow",
+          "version": "12.3.0",
+          "build": "py311h17b8079_0",
+          "subdir": "win-64",
+          "fn": "pillow-12.3.0-py311h17b8079_0.conda",
+          "sha256": "6fcfdd85206f7e6d787bc0ee4f1de3f12c46a53619824da9e8e2bc97681c6760"
+        },
+        {
+          "name": "pip",
+          "version": "26.2.1",
+          "build": "pyh8b19718_0",
+          "subdir": "noarch",
+          "fn": "pip-26.2.1-pyh8b19718_0.conda",
+          "sha256": "c205bae42eb11b364fe3663a817cbcbc20a8ef544c6b2ff6f391013487117259"
+        },
+        {
+          "name": "pixman",
+          "version": "0.46.4",
+          "build": "h5112557_3",
+          "subdir": "win-64",
+          "fn": "pixman-0.46.4-h5112557_3.conda",
+          "sha256": "cad8b94c2b00264a15d469eed6dc53aac1c59c6d46f27ad1d91bfaf227cf136a"
+        },
+        {
+          "name": "pthread-stubs",
+          "version": "0.4",
+          "build": "hba3369d_1003",
+          "subdir": "win-64",
+          "fn": "pthread-stubs-0.4-hba3369d_1003.conda",
+          "sha256": "5546927a2e337d2903d6cdb028fb33723cdbcc45bf9abe1770fbde2c4ea8bce6"
+        },
+        {
+          "name": "pycparser",
+          "version": "3.0",
+          "build": "pyhcf101f3_0",
+          "subdir": "noarch",
+          "fn": "pycparser-3.0-pyhcf101f3_0.conda",
+          "sha256": "e27e0473fc6723311a0bd48b89b616fa1b996a2f7a2b555338cbbcfb9c640568"
+        },
+        {
+          "name": "pyparsing",
+          "version": "3.3.2",
+          "build": "pyhcf101f3_0",
+          "subdir": "noarch",
+          "fn": "pyparsing-3.3.2-pyhcf101f3_0.conda",
+          "sha256": "417fba4783e528ee732afa82999300859b065dc59927344b4859c64aae7182de"
+        },
+        {
+          "name": "pyside6",
+          "version": "6.11.1",
+          "build": "py311he824864_1",
+          "subdir": "win-64",
+          "fn": "pyside6-6.11.1-py311he824864_1.conda",
+          "sha256": "5044998eab461e438c46e22741cc749ff3f3188e8a5020b14ae6e8efcb3f2269"
+        },
+        {
+          "name": "python",
+          "version": "3.11.15",
+          "build": "h0159041_1_cpython",
+          "subdir": "win-64",
+          "fn": "python-3.11.15-h0159041_1_cpython.conda",
+          "sha256": "32716d8df907696e856cbd4cdcc5fe89ddae01c7c9a8cc99bd42260bf6d9a4a2"
+        },
+        {
+          "name": "python-dateutil",
+          "version": "2.9.0.post0",
+          "build": "pyhe01879c_2",
+          "subdir": "noarch",
+          "fn": "python-dateutil-2.9.0.post0-pyhe01879c_2.conda",
+          "sha256": "d6a17ece93bbd5139e02d2bd7dbfa80bee1a4261dced63f65f679121686bf664"
+        },
+        {
+          "name": "python-tzdata",
+          "version": "2026.3",
+          "build": "pyhd8ed1ab_0",
+          "subdir": "noarch",
+          "fn": "python-tzdata-2026.3-pyhd8ed1ab_0.conda",
+          "sha256": "3f05db78cf8be33cf6dbc469664b8e3a01f3980d61d6d6bef48669b171896d8a"
+        },
+        {
+          "name": "python_abi",
+          "version": "3.11",
+          "build": "8_cp311",
+          "subdir": "noarch",
+          "fn": "python_abi-3.11-8_cp311.conda",
+          "sha256": "fddf123692aa4b1fc48f0471e346400d9852d96eeed77dbfdd746fa50a8ff894"
+        },
+        {
+          "name": "pyyaml",
+          "version": "6.0.3",
+          "build": "py311h3f79411_1",
+          "subdir": "win-64",
+          "fn": "pyyaml-6.0.3-py311h3f79411_1.conda",
+          "sha256": "301c3ba100d25cd5ae37895988ee3ab986210d4d972aa58efed948fbe857773d"
+        },
+        {
+          "name": "qdldl-python",
+          "version": "0.1.9.post1",
+          "build": "np2py311hf2e69b3_1",
+          "subdir": "win-64",
+          "fn": "qdldl-python-0.1.9.post1-np2py311hf2e69b3_1.conda",
+          "sha256": "08b232e7f16996306e07468033068a6a7f255d5786a414d3122e15892feb4a8f"
+        },
+        {
+          "name": "qhull",
+          "version": "2020.2",
+          "build": "hc790b64_5",
+          "subdir": "win-64",
+          "fn": "qhull-2020.2-hc790b64_5.conda",
+          "sha256": "887d53486a37bd870da62b8fa2ebe3993f912ad04bd755e7ed7c47ced97cbaa8"
+        },
+        {
+          "name": "qt6-main",
+          "version": "6.11.1",
+          "build": "pl5321hfcac499_1",
+          "subdir": "win-64",
+          "fn": "qt6-main-6.11.1-pl5321hfcac499_1.conda",
+          "sha256": "c0f0552a879e18282799431c7d2769b269839ac3b3735082e754df3c6fa0728d"
+        },
+        {
+          "name": "scipy",
+          "version": "1.17.1",
+          "build": "py311h9c22a71_1",
+          "subdir": "win-64",
+          "fn": "scipy-1.17.1-py311h9c22a71_1.conda",
+          "sha256": "668cfbfb7960df5fff0e2db2677eb00d9e02ee1ce63cc9b1c985d782dacab2fe"
+        },
+        {
+          "name": "scs",
+          "version": "3.2.11",
+          "build": "default_py311h5a56032_1",
+          "subdir": "win-64",
+          "fn": "scs-3.2.11-default_py311h5a56032_1.conda",
+          "sha256": "35d9f46464e98708a83704b218d2aaedad8632e484b63690366ede04b12ed6eb"
+        },
+        {
+          "name": "six",
+          "version": "1.17.0",
+          "build": "pyhe01879c_1",
+          "subdir": "noarch",
+          "fn": "six-1.17.0-pyhe01879c_1.conda",
+          "sha256": "458227f759d5e3fcec5d9b7acce54e10c9e1f4f4b7ec978f3bfd54ce4ee9853d"
+        },
+        {
+          "name": "tk",
+          "version": "8.6.13",
+          "build": "h967ab96_3",
+          "subdir": "win-64",
+          "fn": "tk-8.6.13-h967ab96_3.conda",
+          "sha256": "13fa29257d43f8e630a1e591ed77fae9bbbb236b011432f01e2034cf36e6bf03"
+        },
+        {
+          "name": "tornado",
+          "version": "6.5.8",
+          "build": "py311h3485c13_0",
+          "subdir": "win-64",
+          "fn": "tornado-6.5.8-py311h3485c13_0.conda",
+          "sha256": "6aecc549ad5f559dd500a322fd5d4cda3f1e0c3692da8cb29e4bfe3b1ef069d9"
+        },
+        {
+          "name": "tzdata",
+          "version": "2026c",
+          "build": "h151e31d_0",
+          "subdir": "noarch",
+          "fn": "tzdata-2026c-h151e31d_0.conda",
+          "sha256": "b928c30ddcb0e3f544c6eade8352737e6e610e263276b90232db6a578ef899d8"
+        },
+        {
+          "name": "ucrt",
+          "version": "10.0.26100.0",
+          "build": "h57928b3_0",
+          "subdir": "win-64",
+          "fn": "ucrt-10.0.26100.0-h57928b3_0.conda",
+          "sha256": "3005729dce6f3d3f5ec91dfc49fc75a0095f9cd23bab49efb899657297ac91a5"
+        },
+        {
+          "name": "unicodedata2",
+          "version": "17.0.1",
+          "build": "py311h3485c13_0",
+          "subdir": "win-64",
+          "fn": "unicodedata2-17.0.1-py311h3485c13_0.conda",
+          "sha256": "d8cf43c4b842373e948c7c117c0dfc473f9c0896a986378b7e338b2035930331"
+        },
+        {
+          "name": "vc",
+          "version": "14.5",
+          "build": "ha367084_41",
+          "subdir": "win-64",
+          "fn": "vc-14.5-ha367084_41.conda",
+          "sha256": "35444c55a92e2f7f7ba26bc70f81e56e52344f7d064c0fd4b40a46a58517b79c"
+        },
+        {
+          "name": "vc14_runtime",
+          "version": "14.51.36247",
+          "build": "habf1de7_41",
+          "subdir": "win-64",
+          "fn": "vc14_runtime-14.51.36247-habf1de7_41.conda",
+          "sha256": "4e4cb599cdc41bf2109d1464c127b5bcbddf548ce3e322e612afb691338b48f8"
+        },
+        {
+          "name": "vcomp14",
+          "version": "14.51.36247",
+          "build": "habf1de7_41",
+          "subdir": "win-64",
+          "fn": "vcomp14-14.51.36247-habf1de7_41.conda",
+          "sha256": "731e043390c9457299484d39e427221fc868a9249540a498a5a4f6456c7744d1"
+        },
+        {
+          "name": "wheel",
+          "version": "0.47.0",
+          "build": "pyhd8ed1ab_0",
+          "subdir": "noarch",
+          "fn": "wheel-0.47.0-pyhd8ed1ab_0.conda",
+          "sha256": "9e156ffaefb8463437144326ada4b85d1de17961b9997ac5f1cbbaf747bd8bed"
+        },
+        {
+          "name": "xorg-libxau",
+          "version": "1.0.12",
+          "build": "hba3369d_1",
+          "subdir": "win-64",
+          "fn": "xorg-libxau-1.0.12-hba3369d_1.conda",
+          "sha256": "156a583fa43609507146de1c4926172286d92458c307bb90871579601f6bc568"
+        },
+        {
+          "name": "xorg-libxdmcp",
+          "version": "1.1.5",
+          "build": "hba3369d_1",
+          "subdir": "win-64",
+          "fn": "xorg-libxdmcp-1.1.5-hba3369d_1.conda",
+          "sha256": "366b8ae202c3b48958f0b8784bbfdc37243d3ee1b1cd4b8e76c10abe41fa258b"
+        },
+        {
+          "name": "yaml",
+          "version": "0.2.5",
+          "build": "h6a83c73_3",
+          "subdir": "win-64",
+          "fn": "yaml-0.2.5-h6a83c73_3.conda",
+          "sha256": "80ee68c1e7683a35295232ea79bcc87279d31ffeda04a1665efdb43cbd50a309"
+        },
+        {
+          "name": "zlib",
+          "version": "1.3.2",
+          "build": "hfd05255_3",
+          "subdir": "win-64",
+          "fn": "zlib-1.3.2-hfd05255_3.conda",
+          "sha256": "5a0b55df66ff07b4342e04967cef69f8bf348f6a0fb1cc1eca741c7b015dfe77"
+        },
+        {
+          "name": "zlib-ng",
+          "version": "2.3.3",
+          "build": "h0261ad2_1",
+          "subdir": "win-64",
+          "fn": "zlib-ng-2.3.3-h0261ad2_1.conda",
+          "sha256": "71332532332d13b5dbe57074ddcf82ae711bdc132affa5a2982a29ffa06dc234"
+        },
+        {
+          "name": "zstd",
+          "version": "1.5.7",
+          "build": "h534d264_6",
+          "subdir": "win-64",
+          "fn": "zstd-1.5.7-h534d264_6.conda",
+          "sha256": "368d8628424966fd8f9c8018326a9c779e06913dd39e646cf331226acc90e5b2"
+        }
+      ],
+      "pip_packages": [
+        {
+          "name": "adaptive-cache-mec",
+          "version": "0.1.0",
+          "record_sha256": "3f05587fefbdf83321bf23e1c35e6c1b2a1a445131cddcce89b0a08197d5aa10"
+        },
+        {
+          "name": "charset-normalizer",
+          "version": "3.5.2",
+          "record_sha256": "c14e5ba7533edd1570803f6f70e2abdd234c3d6559389fb825d787985d52e3eb"
+        },
+        {
+          "name": "cloudpickle",
+          "version": "3.1.2",
+          "record_sha256": "99673ca23b64c3e102bad5e8f4361520424120f4c5316347c6c299795b2ad3fd"
+        },
+        {
+          "name": "cryptography",
+          "version": "50.0.2",
+          "record_sha256": "44085eab5f645a5186cacf2f07e28dcdd66626fc27f972f3386084fd97134a83"
+        },
+        {
+          "name": "Farama-Notifications",
+          "version": "0.0.6",
+          "record_sha256": "7dbaafad57c5377bbd11a2eb5340e54aaaaed695648c5d8807aabb2de9fa9179"
+        },
+        {
+          "name": "filelock",
+          "version": "3.32.2",
+          "record_sha256": "860c2d6e60ba8b0c467a22c4df0bb04162b3b6bdee8f6d01d40041dcf8abd5cb"
+        },
+        {
+          "name": "fsspec",
+          "version": "2026.7.0",
+          "record_sha256": "0aeebe50f0a4f2c21d00c20da1786a8ca069b3c95f7e63c0a9d6830d2fa0b382"
+        },
+        {
+          "name": "gymnasium",
+          "version": "1.3.0",
+          "record_sha256": "1b77fa715470e593215004f73ede1dae560ab8ccbb59d2a64324bb24af32bb26"
+        },
+        {
+          "name": "latex2mathml",
+          "version": "3.81.1",
+          "record_sha256": "88cd046f82cfa376c304d3a6b7c9c871fc5781ca28109918e5b6e7e408cadaf3"
+        },
+        {
+          "name": "llvmlite",
+          "version": "0.49.0",
+          "record_sha256": "666f0494c8168e560cc217be910caf319acde101195f6c40bdbc21dd3ef174ea"
+        },
+        {
+          "name": "lxml",
+          "version": "6.1.3",
+          "record_sha256": "5e59fd810f88cb951ea3e3639125c360520057227c38f79c235a72cfc6b6be60"
+        },
+        {
+          "name": "mpmath",
+          "version": "1.3.0",
+          "record_sha256": "8052e4c7314cdcbc6c50183c546a342e58a1a9e4589d1354d31a4ef3a705c395"
+        },
+        {
+          "name": "networkx",
+          "version": "3.6.1",
+          "record_sha256": "49f886bed4a792d468907152977bc6f3ce2f2cca84732c927f3df057be2f5657"
+        },
+        {
+          "name": "numba",
+          "version": "0.67.0",
+          "record_sha256": "d6cd8f2475bed03a385691ecac866c9bb75fe6e2b61cb7494e4a049d67c70ae5"
+        },
+        {
+          "name": "pdfminer.six",
+          "version": "20260107",
+          "record_sha256": "bb369e8f938e0deadef407a05de2e9ca47a476587fc0a0e9888b176bac3861e6"
+        },
+        {
+          "name": "pdfplumber",
+          "version": "0.11.10",
+          "record_sha256": "30dd840c6d3310f26d6202628bb71ebff9fefde229ea7797d7998a77391b8685"
+        },
+        {
+          "name": "PyMuPDF",
+          "version": "1.26.7",
+          "record_sha256": "20501420b70bcb3bf5fd685aab422ca51dba5251047c7bb8e8bb9a80e96b5503"
+        },
+        {
+          "name": "pypdf",
+          "version": "6.21.2",
+          "record_sha256": "7635c0d043d198e5da9c4a1cdd7ca8061b932c1d04a376b918e76394c0779e4f"
+        },
+        {
+          "name": "pypdfium2",
+          "version": "5.14.0",
+          "record_sha256": "c46ab89add5c98d6a7879a274bd25bea6ebd196402726f2c2a25666241493056"
+        },
+        {
+          "name": "python-docx",
+          "version": "1.2.0",
+          "record_sha256": "ca12343ee31431e54f8462ff47c25166ed4ae2e8d480b1c566bc18691951f05d"
+        },
+        {
+          "name": "pywin32",
+          "version": "312",
+          "record_sha256": "06f9b349b13ecad0522a4590cfc6a0bef3a338b5d5af44d9009e26518596f90b"
+        },
+        {
+          "name": "setuptools",
+          "version": "81.0.0",
+          "record_sha256": "5e74c60b1f9adaaf710a0c94c6eea002ba8dbd177ebf59049de578b6754735c6"
+        },
+        {
+          "name": "stable_baselines3",
+          "version": "2.9.0",
+          "record_sha256": "2dd3e43812a8d5a77d59d607e6a0433b09a5b211d1e79e18ceda8f4007f50d01"
+        },
+        {
+          "name": "sumolib",
+          "version": "1.27.1",
+          "record_sha256": "62554b9c0eaafd4929f6b44b47928ef3645949b391294d93ba328a7e86d60ae1"
+        },
+        {
+          "name": "sympy",
+          "version": "1.14.0",
+          "record_sha256": "1769440a23f76226b54dd7338831dfe3ecc3d34b512eef38fac42e6ce901f02a"
+        },
+        {
+          "name": "torch",
+          "version": "2.11.0+cu130",
+          "record_sha256": "80ad13f6ee75f7f281553865b495825e0c5c2e2d3d95e55ec91ce72f2c4c218a"
+        },
+        {
+          "name": "traci",
+          "version": "1.27.1",
+          "record_sha256": "227a23d3ce3a1ec3a9f6cbf0395de27bcac64aa9600f9412439650a0ead24e1e"
+        },
+        {
+          "name": "typing_extensions",
+          "version": "4.16.0",
+          "record_sha256": "bef8a87e9866f1a161c8eb7a1b1c1af3a2d81b6cecf39368228972c0078d1988"
+        }
+      ],
+      "identity_sha256": "523f64a87ece967a6ffbc8143893c72a50fe84fdc9a37ffd48d82da5387a6eb0",
+      "runtime_distributions": {
+        "numpy": "2.4.6",
+        "torch": "2.11.0+cu130",
+        "PyMuPDF": "1.26.7"
+      }
+    }
+  },
+  "effective_configuration_sha256": "7dfa777a3fd4090a470c4db37fd9a31ceb6a758dc279749fc3659a229ab71a96",
+  "node_index_by_id": {
+    "RSU:R00": 0,
+    "RSU:R01": 1,
+    "RSU:R02": 2,
+    "RSU:R20": 3,
+    "RSU:R21": 4,
+    "RSU:R22": 5,
+    "UAV:U0": 6,
+    "UAV:U1": 7,
+    "CLOUD:C0": 8
+  },
+  "edge_index_by_id": {
+    "RSU:R00": 0,
+    "RSU:R01": 1,
+    "RSU:R02": 2,
+    "RSU:R20": 3,
+    "RSU:R21": 4,
+    "RSU:R22": 5,
+    "UAV:U0": 6,
+    "UAV:U1": 7
+  },
+  "mode": "train",
+  "uav_solver_mode": "adaptive_greedy_kkt",
+  "configurations": {
+    "system": {
+      "schema_version": 1,
+      "default_mode": "validate",
+      "popularity_window_slots": 120,
+      "rsu_request_association_strategy": "nearest_covered_rsu",
+      "communication": {
+        "beta_g": 0.0001,
+        "alpha_g": 4,
+        "beta_L": 7.848726475571388e-05,
+        "alpha_L": 2,
+        "beta_N": 9.880961210318492e-07,
+        "alpha_N": 2,
+        "eta_1": 9.61,
+        "eta_2": 0.16,
+        "air_to_ground_reference": {
+          "carrier_frequency_hz": 2400000000,
+          "los_excess_loss_db": 1,
+          "nlos_excess_loss_db": 20
+        },
+        "noise_power_spectral_density_w_per_hz": 5e-21,
+        "urban_scenario_path": "data/scenario_assets/A1_urban/A1_urban_candidate.json",
+        "urban_scenario_sha256": "c5c65b97207f6a02e374ceb561ceb11785ae62ca29becab73e4eeee3a5cb233f",
+        "urban_buildings_path": "data/scenario_assets/A1_urban/A1_urban_buildings.json",
+        "urban_buildings_sha256": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b",
+        "max_spectral_efficiency_bps_hz": 7.40625
+      },
+      "data": {
+        "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+        "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
+        "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
+        "frozen_bundle_manifest_path": "data/a1_10h_frozen_bundle_manifest.json",
+        "feature_statistics_id": "41b38b9ec362a1baaaae5a9ad02a1ceaa04a6b61e72582df0c328601a06b3806",
+        "feature_statistics_frozen": true,
+        "feature_statistics_training_split_ids": [
+          "train_6h"
+        ],
+        "informer_training_split_ids": [
+          "train_6h"
+        ],
+        "reference_time_calibration_split_ids": [
+          "calibration_1h"
+        ]
+      },
+      "policy": {
+        "checkpoint_path": null
+      },
+      "execution": {
+        "episodes_by_mode": {
+          "run": [
+            {
+              "split_id": "development_1h",
+              "window_time_s": [
+                22201,
+                22260
+              ],
+              "task_seed": 20261203,
+              "torch_seed": 20261203
+            }
+          ],
+          "train": null,
+          "evaluate": null,
+          "selection": null
+        },
+        "output_directory": "results/model2/A1_10h",
+        "episode_plan_path": "results/model2/A1_10h/mappo/episode_plan.json"
+      },
+      "reference_calibration": {
+        "task_seed": 2026120301,
+        "aggregation": "system_vehicle_weighted_s",
+        "output_directory": "results/model2/A1_10h/calibration/published_v5",
+        "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v5.json",
+        "frozen_task_manifest_path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
+        "frozen_task_records_path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
+        "event_threshold_manifest_path": "results/model2/A1_10h/calibration/legacy_event_threshold_source.json"
+      },
+      "synthetic_request_prewarm": true
+    },
+    "baseline": {
+      "schema_version": 1,
+      "parameter_nature": "baseline_assumption",
+      "traffic_name": "A1_10h",
+      "service_count": 10,
+      "service_ids": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "service_sizes_bit": {
+        "1": 13760000000,
+        "2": 13760000000,
+        "3": 13760000000,
+        "4": 13760000000,
+        "5": 13760000000,
+        "6": 13760000000,
+        "7": 13760000000,
+        "8": 13760000000,
+        "9": 13760000000,
+        "10": 13760000000
+      },
+      "units": {
+        "GB_convention": "decimal",
+        "bytes_per_GB": 1000000000,
+        "bits_per_byte": 8,
+        "storage_field_unit": "bit"
+      },
+      "scenario_name": "scenario_A_3x3"
+    },
+    "topology": {
+      "schema_version": "1.0",
+      "topology_name": "model2_baseline",
+      "scenario_name": "scenario_A_3x3",
+      "coordinate_system": {
+        "unit": "m",
+        "frame": "model2_xy_m"
+      },
+      "vehicle_uplink": {
+        "transmit_power_w": 0.2
+      },
+      "node_groups": {
+        "rsu": {
+          "count": 6,
+          "nodes": [
+            {
+              "id": "RSU:R00",
+              "enabled": true,
+              "position": {
+                "x_m": 9,
+                "y_m": 9
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 12000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 82560000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 10000000,
+                "uplink_noise_power_w": 5e-14,
+                "node_transmit_power_w": null,
+                "coverage_radius_m": 300
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            },
+            {
+              "id": "RSU:R01",
+              "enabled": true,
+              "position": {
+                "x_m": 269,
+                "y_m": 9
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 12000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 82560000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 10000000,
+                "uplink_noise_power_w": 5e-14,
+                "node_transmit_power_w": null,
+                "coverage_radius_m": 300
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            },
+            {
+              "id": "RSU:R02",
+              "enabled": true,
+              "position": {
+                "x_m": 518,
+                "y_m": 9
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 12000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 82560000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 10000000,
+                "uplink_noise_power_w": 5e-14,
+                "node_transmit_power_w": null,
+                "coverage_radius_m": 300
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            },
+            {
+              "id": "RSU:R20",
+              "enabled": true,
+              "position": {
+                "x_m": 9,
+                "y_m": 518
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 12000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 82560000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 10000000,
+                "uplink_noise_power_w": 5e-14,
+                "node_transmit_power_w": null,
+                "coverage_radius_m": 300
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            },
+            {
+              "id": "RSU:R21",
+              "enabled": true,
+              "position": {
+                "x_m": 269,
+                "y_m": 518
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 12000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 82560000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 10000000,
+                "uplink_noise_power_w": 5e-14,
+                "node_transmit_power_w": null,
+                "coverage_radius_m": 300
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            },
+            {
+              "id": "RSU:R22",
+              "enabled": true,
+              "position": {
+                "x_m": 518,
+                "y_m": 518
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 12000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 82560000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 10000000,
+                "uplink_noise_power_w": 5e-14,
+                "node_transmit_power_w": null,
+                "coverage_radius_m": 300
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            }
+          ]
+        },
+        "uav": {
+          "count": 2,
+          "constraints": {
+            "minimum_horizontal_separation_m": 50
+          },
+          "nodes": [
+            {
+              "id": "UAV:U0",
+              "enabled": true,
+              "position": {
+                "x_m": 133.5,
+                "y_m": 133.5,
+                "z_m": 50
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 6000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 68800000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 8000000,
+                "uplink_noise_power_w": 4e-14,
+                "node_transmit_power_w": null,
+                "max_3d_distance_m": 190.5255888325765
+              },
+              "mobility": {
+                "maximum_horizontal_speed_m_per_s": 15
+              },
+              "energy": {
+                "movement_j_per_meter": 9.2358636064,
+                "reference_energy_j": 138.5379540964
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            },
+            {
+              "id": "UAV:U1",
+              "enabled": true,
+              "position": {
+                "x_m": 393.5,
+                "y_m": 133.5,
+                "z_m": 50
+              },
+              "compute": {
+                "cpu_capacity_cycle_per_s": 6000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_cache_capacity_bit": 68800000000
+              },
+              "communication": {
+                "uplink_bandwidth_hz": 8000000,
+                "uplink_noise_power_w": 4e-14,
+                "node_transmit_power_w": null,
+                "max_3d_distance_m": 190.5255888325765
+              },
+              "mobility": {
+                "maximum_horizontal_speed_m_per_s": 15
+              },
+              "energy": {
+                "movement_j_per_meter": 9.2358636064,
+                "reference_energy_j": 138.5379540964
+              },
+              "initial_cache": {
+                "strategy": "zipf_knapsack"
+              },
+              "cache_update": {
+                "reference_time_s": 13.76
+              }
+            }
+          ]
+        },
+        "cloud": {
+          "count": 1,
+          "nodes": [
+            {
+              "id": "CLOUD:C0",
+              "enabled": true,
+              "compute": {
+                "shared_cpu_capacity_cycle_per_s": 20000000000
+              },
+              "storage": {
+                "total_capacity_bit": null,
+                "service_ids": "all"
+              },
+              "communication": {
+                "shared_upload_capacity_bit_per_s": 20000000
+              }
+            }
+          ]
+        }
+      }
+    },
+    "uav": {
+      "status": "physics_configured_joint_execution_pending",
+      "informer": {
+        "history_length": 32,
+        "decoder_label_length": 16,
+        "prediction_length": 8,
+        "sample_interval_s": 1,
+        "variables": [
+          "x",
+          "y"
+        ],
+        "coordinate_frame": "model2_xy_m",
+        "weights_path": "results/model2/A1_10h/informer/informer_best.pt",
+        "training_statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
+        "offline_training_arrays_path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
+        "architecture": {
+          "d_model": 512,
+          "heads": 8,
+          "encoder_layers": 2,
+          "decoder_layers": 1,
+          "feedforward_size": 2048,
+          "sparse_factor": 5,
+          "dropout": 0.05,
+          "sampling_seed": 20261201
+        },
+        "training": {
+          "learning_rate": 0.0001,
+          "batch_size": 32,
+          "max_epochs": 6,
+          "patience": 3,
+          "parameter_nature": "user_authorized_initial_scheme_not_validated_optimum",
+          "output_directory": "results/model2/A1_10h/informer",
+          "sample_selection_review": {
+            "decision": "accept_current_complete_future_labels",
+            "decision_reference": "研究者 2026-12-03 附件《GA-B基准配置、逐服务参考时延、新任务数据集及Informer样本策略落实》第1节，方案A",
+            "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+            "training_arrays_sha256": "ebd69604805061e892e97756b7d32efa7d0dde5792a9b18407751c8f04b8c3cc",
+            "development_arrays_sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
+            "training_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
+            "exit_sample_policy": "complete_future_labels_only",
+            "train_dataset_id": "A1_10h_development_candidate_82002f2542ad:train_6h",
+            "development_dataset_id": "A1_10h_development_candidate_82002f2542ad:development_1h",
+            "xy_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
+            "known_exit_sample_bias": {
+              "train": {
+                "history_eligible_anchors": 382648,
+                "retained": 329386,
+                "excluded": 53262,
+                "confirmed_early_exit": 53142,
+                "exclusion_fraction": 0.13919320106207272
+              },
+              "development": {
+                "history_eligible_anchors": 60305,
+                "retained": 51515,
+                "excluded": 8790,
+                "confirmed_early_exit": 8637,
+                "exclusion_fraction": 0.14575905812121714
+              }
+            },
+            "training_label_policy": "同一车辆在同一划分内提供连续32个历史点和完整8个未来位置标签，采样1秒。未来位置仅用于监督损失。在线仍按当前历史资格预测。临近退出样本覆盖不足，退出预测精度未验证。"
+          }
+        },
+        "scene_id": "scenario_A_3x3/A1_10h"
+      },
+      "control": {
+        "load_imbalance_threshold": 2.8138666666666667,
+        "coordination_rounds": 2
+      },
+      "forward_evaluation": {
+        "solver_mode": "adaptive_greedy_kkt",
+        "joint_trial_solver_mode": "adaptive_greedy_kkt",
+        "scenario_count": 3,
+        "random_seed": 20261205,
+        "reference_time_s": null,
+        "task_reference": {
+          "mode": "by_service",
+          "by_service_s": {
+            "1": 5.099252662075394,
+            "2": 4.52436529356747,
+            "3": 3.962505670215618,
+            "4": 3.3940870078930843,
+            "5": 2.8379481245929816,
+            "6": 1.379091085735202,
+            "7": 5.68662085918746,
+            "8": 4.196275746678602,
+            "9": 2.794514297275819,
+            "10": 1.351147843571413
+          }
+        },
+        "ga_reference_policy": {
+          "mode": "normalized_reference",
+          "uniform_reference_confirmed": false,
+          "uniform_reference_evidence": null,
+          "raw_aggregate_check": null
+        },
+        "ga_randomness": {
+          "protocol": "snapshot_sha256_v2",
+          "namespace": "model2.ga.actual"
+        }
+      }
+    },
+    "experiment": {
+      "schema_version": 1,
+      "experiment_type": "ga_baseline",
+      "ga_selection": {
+        "scheme": "B",
+        "status": "user_selected_baseline",
+        "selection_date": "2026-12-03",
+        "source_path": "reports/GA-KKT正式参数建议_v2.json",
+        "source_sha256": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813",
+        "performance_optimality_verified": false,
+        "allowed_for_first_round": true,
+        "parameters": {
+          "population_size": 50,
+          "max_generations": 50,
+          "crossover_probability": 0.8,
+          "random_mutation_probability": 0.02,
+          "directed_mutation_probability": 0.5,
+          "elite_count": 4,
+          "directed_candidate_budget": 3,
+          "directed_gene_budget": 2,
+          "no_improvement_generations": 10,
+          "random_seed": 2792577498
+        }
+      },
+      "task_arrivals": {
+        "dataset_id": "model2_a1_gaB_20261203_6rsu_2uav_v2",
+        "split_id": "development_1h",
+        "task_seed": 20261203,
+        "ga_snapshot_stride_s": 60
+      }
+    },
+    "cache": {
+      "status": "parameters_configured_no_production_training",
+      "network": {
+        "lstm_hidden_size": 128,
+        "critic_hidden_size": 128,
+        "max_vehicles": 59
+      },
+      "trigger": {
+        "ema_delta": 0.8,
+        "hit_threshold": 0.7788194728644293,
+        "supply_gap_threshold": null,
+        "rising_edge_only": false
+      },
+      "utility": {
+        "alpha_hit": 0.5,
+        "alpha_delay": 0.5,
+        "beta_cache": 0.005,
+        "beta_movement": 0.1
+      },
+      "cache_cost": {
+        "backhaul_rate_bps": 1000000000
+      },
+      "ppo": {
+        "clip_epsilon": 0.2,
+        "actor_learning_rate": 0.0003,
+        "critic_learning_rate": 0.0003,
+        "epochs": 10,
+        "lambda_gae": 1.0,
+        "gradient_clip_norm": 0.5
+      },
+      "training_feature_statistics_by_node": {
+        "RSU:R00": {
+          "upload_mean": [
+            0.16327412555461607,
+            0.16561560293052013,
+            0.16770379466742857,
+            0.17101401853165304,
+            0.17545948670629277,
+            0.3029502443871942,
+            0.05842655530310468,
+            0.0595633456519655,
+            0.05954390848030955,
+            0.06136233066272544
+          ],
+          "upload_scale": [
+            0.05036614738422081,
+            0.05775019786382349,
+            0.06135603135424385,
+            0.06426699981137628,
+            0.06707192092486809,
+            0.11669111419383861,
+            0.02263352467827983,
+            0.023313168642605405,
+            0.023343377513319538,
+            0.024273687310871716
+          ],
+          "cycles_mean": [
+            7655253333.333362,
+            3682807466.666669,
+            2255773392.5926,
+            1480490666.6666574,
+            966007466.666666,
+            647234370.3703705,
+            432264533.33333415,
+            262200888.88888928,
+            145445925.9259261,
+            58803199.99999995
+          ],
+          "cycles_scale": [
+            5312706608.960148,
+            3415322346.9781437,
+            2442950020.789991,
+            1785700775.6189806,
+            1291101443.1893344,
+            930689840.5285827,
+            652332834.4054506,
+            419066983.14455354,
+            242137286.23883182,
+            104211154.20990244
+          ]
+        },
+        "RSU:R01": {
+          "upload_mean": [
+            0.15283739477107106,
+            0.15572736706305695,
+            0.15761572444712488,
+            0.1612324209576394,
+            0.16451587524744107,
+            0.2847412882631685,
+            0.05527196028757613,
+            0.05595010267125227,
+            0.056158755411489895,
+            0.05797708472663006
+          ],
+          "upload_scale": [
+            0.03568141000048594,
+            0.045856383128095306,
+            0.05112453362394653,
+            0.05465868071136988,
+            0.05776543338017061,
+            0.1020792845149669,
+            0.020115555419125856,
+            0.020752747716573924,
+            0.021011609644455045,
+            0.021796626602783184
+          ],
+          "cycles_mean": [
+            16301568000.000002,
+            7906133333.333321,
+            4786797985.185205,
+            3125148444.4444227,
+            2083020800.0000138,
+            1384201481.4814806,
+            910586311.1111153,
+            563419022.2222209,
+            305777777.7777782,
+            128170666.66666687
+          ],
+          "cycles_scale": [
+            8849381680.1275,
+            5358600868.158365,
+            3761128559.983054,
+            2703045205.4278526,
+            1957406207.2758498,
+            1400743190.5683942,
+            974415671.8121178,
+            639991679.4465564,
+            361397049.1315452,
+            157350871.97159785
+          ]
+        },
+        "RSU:R02": {
+          "upload_mean": [
+            0.16274734530982632,
+            0.16528047322774733,
+            0.16717510681386347,
+            0.17135795890872035,
+            0.1743484112566343,
+            0.30004544834200436,
+            0.058358483568826836,
+            0.0591172349163318,
+            0.05935567225254868,
+            0.061275591979905286
+          ],
+          "upload_scale": [
+            0.050347753133272104,
+            0.05781581509160615,
+            0.06115910033773687,
+            0.06427077600197845,
+            0.066703895741402,
+            0.11561917633486513,
+            0.02268443952281463,
+            0.023100850268528244,
+            0.023212560501043995,
+            0.02421192503293328
+          ],
+          "cycles_mean": [
+            7592448000.000018,
+            3655389866.666647,
+            2242423466.6666527,
+            1468544000.0000062,
+            972458666.6666689,
+            651856592.5925891,
+            427394844.44444495,
+            260386133.33333346,
+            144687407.4074069,
+            60484266.6666667
+          ],
+          "cycles_scale": [
+            5324070325.389787,
+            3403564496.1056175,
+            2437914813.0998564,
+            1790643315.7752745,
+            1298916407.362518,
+            933673778.3204583,
+            646012097.6769515,
+            423705066.8059657,
+            246119608.87149212,
+            105780384.03123504
+          ]
+        },
+        "RSU:R20": {
+          "upload_mean": [
+            0.16282140178199836,
+            0.1652104438732183,
+            0.16660450218738365,
+            0.17126004202226439,
+            0.1749390188801604,
+            0.30257909123473475,
+            0.05885845747144214,
+            0.059073602607209855,
+            0.0595025276405267,
+            0.061824516362221346
+          ],
+          "upload_scale": [
+            0.05043274056335922,
+            0.05801961305388979,
+            0.06100916394711399,
+            0.06409714315249321,
+            0.06679127947791749,
+            0.11619001648580328,
+            0.02277153923404568,
+            0.023056050602472008,
+            0.02332219635517307,
+            0.02435956886487809
+          ],
+          "cycles_mean": [
+            7509845333.333369,
+            3654084266.666674,
+            2232714429.6296325,
+            1439772444.4444456,
+            966326044.4444379,
+            646802962.9629573,
+            424209066.666669,
+            261856711.1111118,
+            144611555.55555585,
+            58871466.666666545
+          ],
+          "cycles_scale": [
+            5293425217.362743,
+            3411834399.7426305,
+            2403518615.820797,
+            1771885727.9797854,
+            1292878133.2573519,
+            932178605.930315,
+            648315576.4104888,
+            424470005.8355977,
+            244740178.69256535,
+            104308403.0963736
+          ]
+        },
+        "RSU:R21": {
+          "upload_mean": [
+            0.1531184171327003,
+            0.15600925126352685,
+            0.15772547530408906,
+            0.16111432572273335,
+            0.16452637568701978,
+            0.28554389018509435,
+            0.055392774321933534,
+            0.05576101620113113,
+            0.05596917558915007,
+            0.057890229161595454
+          ],
+          "upload_scale": [
+            0.036133353476060906,
+            0.04607695422529329,
+            0.05099139553434926,
+            0.05466685393389686,
+            0.057720377152202865,
+            0.10293480053795064,
+            0.020262569504885836,
+            0.020476975309370544,
+            0.02085569742217711,
+            0.02171851766898716
+          ],
+          "cycles_mean": [
+            16146602666.666597,
+            7894527999.999934,
+            4771142162.962971,
+            3082439111.111096,
+            2084534044.4444487,
+            1381058370.3703692,
+            902894933.3333311,
+            561823288.8888884,
+            304886518.518517,
+            128221866.6666663
+          ],
+          "cycles_scale": [
+            8838936432.761189,
+            5397118723.490889,
+            3756022009.073298,
+            2690637584.494161,
+            1972154168.555138,
+            1413887292.2236063,
+            968861842.3812168,
+            637772608.7883823,
+            360159894.8354449,
+            157718560.92583257
+          ]
+        },
+        "RSU:R22": {
+          "upload_mean": [
+            0.16255850391388074,
+            0.1648063856915212,
+            0.1668075908546409,
+            0.17150954916521344,
+            0.1752042980106617,
+            0.30042886591243245,
+            0.058653029893060586,
+            0.05882926079432772,
+            0.059279315556129086,
+            0.06147499688427033
+          ],
+          "upload_scale": [
+            0.05061517875092906,
+            0.05795604608315436,
+            0.06108302375437217,
+            0.06431662330783497,
+            0.06699829072329905,
+            0.1156767684822649,
+            0.02274325631090055,
+            0.02312704937064965,
+            0.023282742400479204,
+            0.024279103691086268
+          ],
+          "cycles_mean": [
+            7533055999.999994,
+            3683242666.6666594,
+            2241573925.925927,
+            1442261333.3333442,
+            965609244.444448,
+            653027555.5555543,
+            422434133.3333342,
+            262075733.33333293,
+            144535703.70370278,
+            61303466.66666679
+          ],
+          "cycles_scale": [
+            5353875840.92719,
+            3406256462.154045,
+            2428302453.16001,
+            1777043049.2548234,
+            1287627337.4806201,
+            940867856.1503693,
+            642861280.9185569,
+            419901346.71586317,
+            245513706.30680645,
+            105814346.31773186
+          ]
+        },
+        "UAV:U0": {
+          "upload_mean": [
+            0.13659234420942595,
+            0.1385574486471806,
+            0.1406294067039109,
+            0.14363501420250732,
+            0.14728157633142405,
+            0.25249950218359274,
+            0.04899746082865491,
+            0.04978663641457927,
+            0.049841456713493146,
+            0.051563544411480075
+          ],
+          "upload_scale": [
+            0.0010767334291427507,
+            0.0013256816890133676,
+            0.0014427992484902792,
+            0.0015021421002862517,
+            0.001609413205521929,
+            0.00277342913729374,
+            0.0005485954058093644,
+            0.0005524812136276581,
+            0.0005586438379540636,
+            0.0005923638372967445
+          ],
+          "cycles_mean": [
+            11410431999.99998,
+            5516595200.000009,
+            3354472296.296298,
+            2175786666.66668,
+            1442520177.7777793,
+            970296888.8888888,
+            634834488.8888958,
+            392988444.444444,
+            215248592.59259412,
+            89088000.0
+          ],
+          "cycles_scale": [
+            6880270478.329763,
+            4345986255.239296,
+            3061519721.6332874,
+            2201073539.1218157,
+            1590488699.6257772,
+            1155993230.393782,
+            801558814.806822,
+            520598972.1335111,
+            298947005.7487912,
+            129995579.98639847
+          ]
+        },
+        "UAV:U1": {
+          "upload_mean": [
+            0.13666529232175267,
+            0.13860708456471182,
+            0.14069889728593063,
+            0.14373694089837294,
+            0.14734809645781247,
+            0.25266301822473464,
+            0.04901902939726653,
+            0.049816883470620923,
+            0.04987881159071328,
+            0.05158081344305174
+          ],
+          "upload_scale": [
+            0.0011200817834729198,
+            0.001358910598101231,
+            0.0014932244870379697,
+            0.0015798026917862298,
+            0.0016647805920710034,
+            0.002892087033835442,
+            0.0005639394534004022,
+            0.0005745323329852421,
+            0.0005881638111372417,
+            0.0006108173034588171
+          ],
+          "cycles_mean": [
+            11402239999.999973,
+            5505860266.666707,
+            3365152237.037051,
+            2210033777.777768,
+            1469360355.5555604,
+            973070222.2222183,
+            639977244.4444438,
+            393144888.88889146,
+            214224592.59259227,
+            90811733.3333341
+          ],
+          "cycles_scale": [
+            7007795080.109007,
+            4338150896.404291,
+            3069843980.437204,
+            2227679632.8050876,
+            1619114943.5454886,
+            1161914963.1098113,
+            801125039.715996,
+            527242172.3337482,
+            302365137.78998977,
+            131408633.26659888
+          ]
+        }
+      },
+      "training_feature_statistics_provenance": {
+        "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+        "topology_id": "6a4944cefb59101ad5b9ee5568486fbdf10130eec09485cb4f34b06cc0335153",
+        "training_split_ids": [
+          "train_6h"
+        ],
+        "source_files_sha256": {
+          "trajectory": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+          "vehicle_count": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac"
+        },
+        "collection": {
+          "protocol": {
+            "geometry": "fixed_initial_topology",
+            "approval_reference": "本阶段授权离线准备节点训练统计，使用 train_6h 全窗和冻结初始几何",
+            "windows": [
+              {
+                "split_id": "train_6h",
+                "task_seed": 3403151411569678705
+              }
+            ]
+          },
+          "windows": [
+            [
+              "train_6h",
+              601,
+              22200,
+              3403151411569678705
+            ]
+          ],
+          "base_slots": 21600,
+          "split_manifest_sha256": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+          "quality_basis": {
+            "scenario": "a7bead6bda533ff11c81eaeeea0a795b4fd6a3c11b1e7fb1befd0e9df503ce11",
+            "noise_density_w_per_hz": 5e-21,
+            "spectral_efficiency_cap": 7.40625,
+            "reference_times_s": {
+              "1": 5.099252662075394,
+              "2": 4.52436529356747,
+              "3": 3.962505670215618,
+              "4": 3.3940870078930843,
+              "5": 2.8379481245929816,
+              "6": 1.379091085735202,
+              "7": 5.68662085918746,
+              "8": 4.196275746678602,
+              "9": 2.794514297275819,
+              "10": 1.351147843571413
+            }
+          }
+        },
+        "format": "cache_local_feature_statistics_v2",
+        "sha256": "41b38b9ec362a1baaaae5a9ad02a1ceaa04a6b61e72582df0c328601a06b3806"
+      },
+      "training_feature_statistics_path": "results/model2/A1_10h/calibration/published_v5/training_feature_statistics_6_2_v5.json",
+      "training_feature_statistics_sha256": "7a36b1917c4a00cbd2042960368fac207287d0605f1f6e00dbc56615d3e1c986",
+      "training_feature_collection": {
+        "geometry": "fixed_initial_topology",
+        "approval_reference": "本阶段授权离线准备节点训练统计，使用 train_6h 全窗和冻结初始几何",
+        "windows": [
+          {
+            "split_id": "train_6h",
+            "task_seed": 3403151411569678705
+          }
+        ]
+      },
+      "torch_random_seed": 20261204,
+      "complete_episodes_per_batch": 8,
+      "training_semantics": "event_gae_no_discount_v1",
+      "training_schedule": {
+        "max_episodes": 8,
+        "evaluation_interval_episodes": 8,
+        "evaluation_episodes": 20,
+        "early_stopping_patience": 50
+      },
+      "state_feature_mode": "communication_quality_45"
+    }
+  },
+  "data_manifest": {
+    "schema_version": 1,
+    "dataset_id": "A1_10h_development_candidate_82002f2542ad",
+    "scene_id": "scenario_A_3x3/A1_10h",
+    "source_directory": "data/sumo/scenario_A_3x3/traffic/A1_10h",
+    "source_metadata_sha256": "ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0",
+    "source_files_sha256": {
+      "trajectory": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+      "vehicle_count": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac"
+    },
+    "source_status": "development_candidate; formal_10h_ready_in_source_config=false",
+    "partition_nature": "predeclared_chronological_baseline_design_not_optimized_on_evaluation",
+    "coordinate_frame": "model2_xy_m",
+    "sample_interval_s": 1,
+    "splits": [
+      {
+        "id": "train_6h",
+        "role": "train",
+        "start_time_s": 601,
+        "end_time_s": 22200,
+        "statistics": {
+          "slots": 21600,
+          "minimum_active_vehicles": 10,
+          "maximum_active_vehicles": 59,
+          "vehicle_time_rows": 592054,
+          "empty_slots": 0
+        }
+      },
+      {
+        "id": "development_1h",
+        "role": "development",
+        "start_time_s": 22201,
+        "end_time_s": 25800,
+        "statistics": {
+          "slots": 3600,
+          "minimum_active_vehicles": 14,
+          "maximum_active_vehicles": 44,
+          "vehicle_time_rows": 95268,
+          "empty_slots": 0
+        }
+      },
+      {
+        "id": "calibration_1h",
+        "role": "calibration",
+        "start_time_s": 25801,
+        "end_time_s": 29400,
+        "statistics": {
+          "slots": 3600,
+          "minimum_active_vehicles": 14,
+          "maximum_active_vehicles": 49,
+          "vehicle_time_rows": 99984,
+          "empty_slots": 0
+        }
+      },
+      {
+        "id": "evaluate_2h",
+        "role": "evaluate",
+        "start_time_s": 29401,
+        "end_time_s": 36600,
+        "statistics": {
+          "slots": 7200,
+          "minimum_active_vehicles": 8,
+          "maximum_active_vehicles": 48,
+          "vehicle_time_rows": 190296,
+          "empty_slots": 0
+        }
+      }
+    ],
+    "isolation_rules": [
+      "No supervised input/target window crosses a split boundary",
+      "XY normalization uses training rows only",
+      "T0 calibration uses calibration_1h only after complete physical parameters exist",
+      "No future activity masks enter online decisions",
+      "Independent cache knapsack requires no vehicle sample"
+    ],
+    "episode_plan_status": "Partitions are declared; MAPPO complete-episode scheduling remains unconfigured; no full partition is automatically scheduled for training",
+    "informer_preparation": {
+      "status": "raw_supervised_arrays_and_frozen_XY_statistics_only",
+      "arrays": [
+        {
+          "split_id": "train_6h",
+          "role": "train",
+          "sample_count": 329386,
+          "invalid_coordinate_rows": 0,
+          "path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
+          "sha256": "ebd69604805061e892e97756b7d32efa7d0dde5792a9b18407751c8f04b8c3cc",
+          "bytes": 5694739,
+          "history_shape": [
+            329386,
+            32,
+            2
+          ],
+          "future_shape": [
+            329386,
+            8,
+            2
+          ],
+          "history_end_min_s": 632,
+          "history_end_max_s": 22192,
+          "sample_policy": "Same vehicle; 40 consecutive finite one-second XY samples; no cross-split sample"
+        },
+        {
+          "split_id": "development_1h",
+          "role": "development",
+          "sample_count": 51515,
+          "invalid_coordinate_rows": 0,
+          "path": "data/model2_preparation/A1_10h_stage6/informer/development.npz",
+          "sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
+          "bytes": 903132,
+          "history_shape": [
+            51515,
+            32,
+            2
+          ],
+          "future_shape": [
+            51515,
+            8,
+            2
+          ],
+          "history_end_min_s": 22232,
+          "history_end_max_s": 25792,
+          "sample_policy": "Same vehicle; 40 consecutive finite one-second XY samples; no cross-split sample"
+        }
+      ],
+      "statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
+      "statistics_sha256": "f02a3a8e7969c7bb24a2eb1deb92f7770a349a7cd44fb85d7c24209436fae285",
+      "training_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
+      "source_rows_checked": 687322,
+      "network_training_executed": false,
+      "label_caveat": "Complete-future-window selection is offline supervision only; no future activity mask is supplied to online prediction"
+    }
+  },
+  "rsu_service_popularity": {
+    "rsu_request_association_strategy": "nearest_covered_rsu",
+    "popularity_window_slots": 120,
+    "base_slot_duration_s": 1.0,
+    "window_duration_s": 120.0,
+    "rsu_count": 6
+  },
+  "registered_task_arrivals": null,
+  "execution_episodes": [
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        601,
+        660
+      ],
+      "task_seed": 4472107384314601514,
+      "torch_seed": 2038511742975536570
+    },
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        661,
+        720
+      ],
+      "task_seed": 4668130294610665495,
+      "torch_seed": 4003433265823572920
+    },
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        721,
+        780
+      ],
+      "task_seed": 7423511362186594105,
+      "torch_seed": 6399566838853144454
+    },
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        781,
+        840
+      ],
+      "task_seed": 8886130033053453496,
+      "torch_seed": 8794441648830105362
+    },
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        841,
+        900
+      ],
+      "task_seed": 4769709105975934382,
+      "torch_seed": 5909889125325803445
+    },
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        901,
+        960
+      ],
+      "task_seed": 3624472403286732492,
+      "torch_seed": 6859225899803053224
+    },
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        961,
+        1020
+      ],
+      "task_seed": 8327494985991235835,
+      "torch_seed": 7787684926236569669
+    },
+    {
+      "split_id": "train_6h",
+      "window_time_s": [
+        1021,
+        1080
+      ],
+      "task_seed": 6464025090175973426,
+      "torch_seed": 1592046862521435032
+    }
+  ],
+  "model_selection_episodes": [
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        22261,
+        22320
+      ],
+      "task_seed": 4993702671061276101,
+      "torch_seed": 2445467032888835179,
+      "history_start_time_s": 22261
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        22441,
+        22500
+      ],
+      "task_seed": 4133393907944363351,
+      "torch_seed": 4212951178676127212
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        22621,
+        22680
+      ],
+      "task_seed": 3633628060071015320,
+      "torch_seed": 5028145003254531266
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        22801,
+        22860
+      ],
+      "task_seed": 9011985506067187373,
+      "torch_seed": 699834167870946554
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        22981,
+        23040
+      ],
+      "task_seed": 7912548633937006888,
+      "torch_seed": 1478603480752745408
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        23161,
+        23220
+      ],
+      "task_seed": 5887393464502691452,
+      "torch_seed": 7828525966064280843
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        23341,
+        23400
+      ],
+      "task_seed": 4614424659665344749,
+      "torch_seed": 950467689735616855
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        23521,
+        23580
+      ],
+      "task_seed": 6349301261152106676,
+      "torch_seed": 1373671145080593267
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        23701,
+        23760
+      ],
+      "task_seed": 6031697410477276302,
+      "torch_seed": 8997946239411395548
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        23881,
+        23940
+      ],
+      "task_seed": 8382834395575474458,
+      "torch_seed": 6498766358373416406
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        24061,
+        24120
+      ],
+      "task_seed": 4290172148147770199,
+      "torch_seed": 1625730472554110241
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        24241,
+        24300
+      ],
+      "task_seed": 6747624778158576078,
+      "torch_seed": 8602785832255368466
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        24421,
+        24480
+      ],
+      "task_seed": 8241122551441274369,
+      "torch_seed": 3734002129405478353
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        24601,
+        24660
+      ],
+      "task_seed": 3526945039709300098,
+      "torch_seed": 4329877024434491609
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        24781,
+        24840
+      ],
+      "task_seed": 3714924508653947266,
+      "torch_seed": 8433812900270745519
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        24961,
+        25020
+      ],
+      "task_seed": 7186487205249509639,
+      "torch_seed": 702527321763504584
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        25141,
+        25200
+      ],
+      "task_seed": 8337069717704700104,
+      "torch_seed": 206484668522614575
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        25321,
+        25380
+      ],
+      "task_seed": 2920568221465812429,
+      "torch_seed": 6835988042102947924
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        25501,
+        25560
+      ],
+      "task_seed": 3819585494959794036,
+      "torch_seed": 5288128911938077974
+    },
+    {
+      "split_id": "development_1h",
+      "window_time_s": [
+        25681,
+        25740
+      ],
+      "task_seed": 4576198913554742094,
+      "torch_seed": 9095912495413553341
+    }
+  ],
+  "source_metadata": {
+    "runner_schema_version": "A1_10h_development_candidate_v1",
+    "run_status": "completed",
+    "created_at": "2026-11-30T20:20:02+08:00",
+    "scenario": "scenario_A_3x3/A1_10h",
+    "run_purpose": "algorithm-development fixed candidate; not formal traffic acceptance",
+    "requested_rounded_total_arrival_rate_veh_per_s": 0.3090931645,
+    "exact_candidate_total_arrival_rate_veh_per_s": 0.309093164492791,
+    "per_entry_arrival_rate_veh_per_s": 0.025757763707732584,
+    "arrival_process": "independent exponential interarrival times (homogeneous Poisson process per inlet)",
+    "python_master_seed": 20261130,
+    "sumo_seed": 23423,
+    "sumo_seed_basis": "Explicit 23423 from the A1 full-trace diagnostic; it matches the historical SUMO 1.27.1 default used by candidate_2.",
+    "od_seed_rule": "Python Random(master_seed + 50000 + entry_index), shuffled valid exits and repeated round-robin",
+    "interarrival_seed_rule": "Python Random(master_seed + 1009 * entry_index)",
+    "warmup_s": 600,
+    "observation_s": 36000,
+    "total_simulation_s": 36600,
+    "step_length_s": 1.0,
+    "observation_time_start_s": 601,
+    "observation_time_end_s": 36600,
+    "observation_timestamp_count": 36000,
+    "valid_od_pair_count": 132,
+    "entry_edges": [
+      "H_r0_c0_c1_E",
+      "V_c0_r0_r1_N",
+      "V_c1_r0_r1_N",
+      "H_r0_c2_c1_W",
+      "V_c2_r0_r1_N",
+      "H_r1_c0_c1_E",
+      "H_r1_c2_c1_W",
+      "H_r2_c0_c1_E",
+      "V_c0_r2_r1_S",
+      "V_c1_r2_r1_S",
+      "H_r2_c2_c1_W",
+      "V_c2_r2_r1_S"
+    ],
+    "exit_edges": [
+      "H_r0_c1_c0_W",
+      "V_c0_r1_r0_S",
+      "V_c1_r1_r0_S",
+      "H_r0_c1_c2_E",
+      "V_c2_r1_r0_S",
+      "H_r1_c1_c0_W",
+      "H_r1_c1_c2_E",
+      "H_r2_c1_c0_W",
+      "V_c0_r1_r2_N",
+      "V_c1_r1_r2_N",
+      "H_r2_c1_c2_E",
+      "V_c2_r1_r2_N"
+    ],
+    "entry_exit_mapping": {
+      "H_r0_c0_c1_E": "H_r0_c1_c0_W",
+      "V_c0_r0_r1_N": "V_c0_r1_r0_S",
+      "V_c1_r0_r1_N": "V_c1_r1_r0_S",
+      "H_r0_c2_c1_W": "H_r0_c1_c2_E",
+      "V_c2_r0_r1_N": "V_c2_r1_r0_S",
+      "H_r1_c0_c1_E": "H_r1_c1_c0_W",
+      "H_r1_c2_c1_W": "H_r1_c1_c2_E",
+      "H_r2_c0_c1_E": "H_r2_c1_c0_W",
+      "V_c0_r2_r1_S": "V_c0_r1_r2_N",
+      "V_c1_r2_r1_S": "V_c1_r1_r2_N",
+      "H_r2_c2_c1_W": "H_r2_c1_c2_E",
+      "V_c2_r2_r1_S": "V_c2_r1_r2_N"
+    },
+    "vehicle_type": {
+      "id": "A1_passenger",
+      "vClass": "passenger",
+      "carFollowModel": "Krauss",
+      "laneChangeModel": "LC2013",
+      "length_m": 5.0,
+      "width_m": 1.8,
+      "height_m": 1.5,
+      "minGap_m": 2.5,
+      "accel_m_per_s2": 2.6,
+      "decel_m_per_s2": 4.5,
+      "emergencyDecel_m_per_s2": 9.0,
+      "sigma": 0.5,
+      "tau_s": 1.0,
+      "maxSpeed_m_per_s": 55.55,
+      "speedDev": 0.1,
+      "basis": "SUMO 1.27.1 passenger-class defaults; no dynamics tuning for calibration"
+    },
+    "rsu_radius_10h_m": 300.0,
+    "rsu_count": 9,
+    "rsu_coordinates_source_unchanged": true,
+    "network_file": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.net.xml",
+    "network_boundary_xy_m": [
+      0.0,
+      0.0,
+      520.0,
+      520.0
+    ],
+    "network_external_lane_km": 5.944,
+    "formal_10h_ready_in_source_config": false,
+    "formal_accepted_rate_in_source_config": null,
+    "source_hashes_before_run": {
+      "network_net": "cd1de8768bab170b1187321f9466ebfb98387982b0956c6c05a2888769ad63ed",
+      "network_nodes": "c88bd6c84e0be274ae8f697a4800b0fb4c22f471dda6b90965ba3ae335c21319",
+      "network_edges": "1275bbfef739cc377249dc92dff8068751cf5ed60017f4ebccfb2bc3b655b949",
+      "network_config": "45f01fd41fda28ea89ffc9c1150afab845a3d354464fd3fcf67f570444d3a38c",
+      "rsu_config": "dc43afc44d382f73783df8378c0fc5908511f26c848b923080505e2a7f697ed7",
+      "uav_config": "de8079e19fc8c4148feee4695a6572d0488cb0b74f46892facbbf9696a089b9c",
+      "a1_traffic_config": "58df463041a101033f161979bf6c03911ba2a961029d31ddac45a3918932f83b",
+      "a1_sumocfg": "d01c90fc76a437b03559167623ca6cdb851d0b3c94e719c33092fc0e742a0b65",
+      "od_summary": "4e0dec8de2108731b13fe9bc926f9edbb961438f3a32ebea32dcfd69f3bcf933",
+      "stable_route_preview": "9cf110084e21d42bcabb0e6c7df64e99855a4d7d81c29d973e44be80c6e0e89b",
+      "source_generator": "4bd97106ed43b1528ecf5e8fb71f9b716485af4b5bd54a1dc35696cd57946567",
+      "diagnostic_config": "496d7287de996c7879ab80d008c71189a89160412bc4367f3d48a15042c267ec"
+    },
+    "protected_hashes_before_run": {
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.net.xml": "cd1de8768bab170b1187321f9466ebfb98387982b0956c6c05a2888769ad63ed",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.edg.xml": "1275bbfef739cc377249dc92dff8068751cf5ed60017f4ebccfb2bc3b655b949",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.nod.xml": "c88bd6c84e0be274ae8f697a4800b0fb4c22f471dda6b90965ba3ae335c21319",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\config\\network_config.json": "45f01fd41fda28ea89ffc9c1150afab845a3d354464fd3fcf67f570444d3a38c",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\config\\rsu_config.json": "dc43afc44d382f73783df8378c0fc5908511f26c848b923080505e2a7f697ed7",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_stable\\config\\A1_traffic_config.json": "58df463041a101033f161979bf6c03911ba2a961029d31ddac45a3918932f83b",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_stable\\preview\\A1_od_summary.csv": "4e0dec8de2108731b13fe9bc926f9edbb961438f3a32ebea32dcfd69f3bcf933",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_stable\\config\\A1.sumocfg": "d01c90fc76a437b03559167623ca6cdb851d0b3c94e719c33092fc0e742a0b65"
+    },
+    "sumo_version": "Eclipse SUMO sumo 1.27.1",
+    "duarouter_version": "Eclipse SUMO duarouter 1.27.1",
+    "python_version": "3.11.15 | packaged by conda-forge | (main, Jun 11 2026, 03:27:10) [MSC v.1944 64 bit (AMD64)]",
+    "traci_path": "C:\\software\\Eclipse\\Sumo\\tools\\traci\\__init__.py",
+    "sumolib_path": "C:\\software\\Eclipse\\Sumo\\tools\\sumolib\\__init__.py",
+    "sumo_binary": "C:\\software\\Eclipse\\Sumo\\bin\\sumo.exe",
+    "duarouter_binary": "C:\\software\\Eclipse\\Sumo\\bin\\duarouter.exe",
+    "generator_program_path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_stable\\scripts\\generate_A1_demand.py",
+    "generator_program_sha256": "4bd97106ed43b1528ecf5e8fb71f9b716485af4b5bd54a1dc35696cd57946567",
+    "runner_program_path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\scripts\\generate_A1_10h.py",
+    "runner_program_sha256": "ca71d9590423945b9d2d984fd433af181e1ddee77ab792c811a5f6046727a1a4",
+    "output_paths": {
+      "trajectory": "trajectories/vehicle_trajectories_10h.csv",
+      "vehicle_count": "statistics/vehicle_count_per_second.csv",
+      "events": "statistics/vehicle_events.csv",
+      "entry_statistics": "statistics/entry_statistics_per_second.csv",
+      "tripinfo": "statistics/tripinfo.xml",
+      "vehroute": "statistics/vehroute.xml",
+      "summary": "statistics/simulation_summary.json"
+    },
+    "prepared_at": "2026-11-30T20:20:03+08:00",
+    "generated_vehicle_count": 11355,
+    "route_file": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\routes\\vehicle_routes_10h.rou.xml",
+    "route_file_sha256": "e564e161408c74f8f63af3a1fb8d3afd161e207d7c9f87523e23860989ae93a3",
+    "demand_file": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\demand\\vehicle_demand_10h.trips.xml",
+    "demand_file_sha256": "9f7cb87665dc594962bd60ac152c06d65079fb3874830f2da9b1d4ce1bf21a36",
+    "route_generation_summary": {
+      "status": "prepared_routes_valid",
+      "route_generation_method": "existing A1 make_demand plus installed SUMO duarouter",
+      "duarouter_version": "Eclipse SUMO duarouter 1.27.1",
+      "route_command": [
+        "C:\\software\\Eclipse\\Sumo\\bin\\duarouter.exe",
+        "-n",
+        "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.net.xml",
+        "-t",
+        "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\demand\\vehicle_demand_10h.trips.xml",
+        "-o",
+        "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\routes\\vehicle_routes_10h.rou.xml"
+      ],
+      "requested_rate_veh_per_s": 0.3090931645,
+      "exact_candidate_rate_veh_per_s": 0.309093164492791,
+      "per_entry_rate_veh_per_s": 0.025757763707732584,
+      "demand_horizon_s": 36600,
+      "expected_poisson_demand_mean": 11312.80982043615,
+      "generated_vehicle_count": 11355,
+      "generated_rate_veh_per_s": 0.31024590163934423,
+      "generated_rate_veh_per_h": 1116.8852459016393,
+      "valid_od_pair_count": 132,
+      "observed_od_pair_count": 132,
+      "failed_route_count": 0,
+      "vehicles_by_entry_edge": {
+        "H_r0_c0_c1_E": 943,
+        "V_c0_r0_r1_N": 927,
+        "V_c1_r0_r1_N": 929,
+        "H_r0_c2_c1_W": 969,
+        "V_c2_r0_r1_N": 945,
+        "H_r1_c0_c1_E": 1016,
+        "H_r1_c2_c1_W": 955,
+        "H_r2_c0_c1_E": 928,
+        "V_c0_r2_r1_S": 918,
+        "V_c1_r2_r1_S": 933,
+        "H_r2_c2_c1_W": 938,
+        "V_c2_r2_r1_S": 954
+      },
+      "route_file": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\routes\\vehicle_routes_10h.rou.xml",
+      "route_file_sha256": "e564e161408c74f8f63af3a1fb8d3afd161e207d7c9f87523e23860989ae93a3",
+      "trip_file": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\demand\\vehicle_demand_10h.trips.xml",
+      "trip_file_sha256": "9f7cb87665dc594962bd60ac152c06d65079fb3874830f2da9b1d4ce1bf21a36",
+      "all_132_pairs_used": true,
+      "route_endpoint_validation_passed": true
+    },
+    "new_traffic_config_sha256": "a5249c2f9c762667e281096ff2b22ef6aa33344f3cf5fd1fd9917b42ffb56cfc",
+    "new_sumocfg_sha256": "3118e81fe731471cb28c079daa1ffba7755d84cfc81339c4ede22e04f7fad80f",
+    "new_rsu_config_sha256": "85005cae525ef2e85396ab85d95a10f17679015f248e8e7522c5253ae1092370",
+    "started_at": "2026-11-30T20:20:20+08:00",
+    "sumo_command": [
+      "C:\\software\\Eclipse\\Sumo\\bin\\sumo.exe",
+      "-c",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\config\\A1_10h.sumocfg",
+      "--begin",
+      "0",
+      "--end",
+      "36600",
+      "--step-length",
+      "1.0",
+      "--seed",
+      "23423",
+      "--tripinfo-output",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\statistics\\tripinfo.xml",
+      "--tripinfo-output.write-unfinished",
+      "--tripinfo-output.write-undeparted",
+      "--vehroute-output",
+      "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\statistics\\vehroute.xml",
+      "--vehroute-output.write-unfinished",
+      "--vehroute-output.incomplete",
+      "--vehroute-output.exit-times",
+      "--no-step-log",
+      "--duration-log.disable"
+    ],
+    "trajectory_fields": [
+      "time",
+      "vehicle_id",
+      "x",
+      "y",
+      "x_model2",
+      "y_model2",
+      "speed",
+      "angle",
+      "edge_id",
+      "lane_id",
+      "lane_position",
+      "vehicle_type"
+    ],
+    "coordinate_definition": {
+      "x": "SUMO planar coordinate in meters",
+      "y": "SUMO planar coordinate in meters",
+      "x_model2": "x + 3.5 m",
+      "y_model2": "y + 3.5 m"
+    },
+    "completed_at": "2026-11-30T20:26:48+08:00",
+    "simulation_end_time_s": 36600.0,
+    "simulation_steps": 36600,
+    "trajectory_rows": 977602,
+    "entered_network_vehicle_count": 11355,
+    "completed_vehicle_count": 11339,
+    "active_vehicles_at_end": 16,
+    "not_inserted_at_end": 0,
+    "teleport_start_count": 0,
+    "teleport_end_count": 0,
+    "source_hashes_after_run": {
+      "network_net": "cd1de8768bab170b1187321f9466ebfb98387982b0956c6c05a2888769ad63ed",
+      "network_nodes": "c88bd6c84e0be274ae8f697a4800b0fb4c22f471dda6b90965ba3ae335c21319",
+      "network_edges": "1275bbfef739cc377249dc92dff8068751cf5ed60017f4ebccfb2bc3b655b949",
+      "network_config": "45f01fd41fda28ea89ffc9c1150afab845a3d354464fd3fcf67f570444d3a38c",
+      "rsu_config": "dc43afc44d382f73783df8378c0fc5908511f26c848b923080505e2a7f697ed7",
+      "uav_config": "de8079e19fc8c4148feee4695a6572d0488cb0b74f46892facbbf9696a089b9c",
+      "a1_traffic_config": "58df463041a101033f161979bf6c03911ba2a961029d31ddac45a3918932f83b",
+      "a1_sumocfg": "d01c90fc76a437b03559167623ca6cdb851d0b3c94e719c33092fc0e742a0b65",
+      "od_summary": "4e0dec8de2108731b13fe9bc926f9edbb961438f3a32ebea32dcfd69f3bcf933",
+      "stable_route_preview": "9cf110084e21d42bcabb0e6c7df64e99855a4d7d81c29d973e44be80c6e0e89b",
+      "source_generator": "4bd97106ed43b1528ecf5e8fb71f9b716485af4b5bd54a1dc35696cd57946567",
+      "diagnostic_config": "496d7287de996c7879ab80d008c71189a89160412bc4367f3d48a15042c267ec"
+    },
+    "quality_validation_passed": true,
+    "runner_program_sha256_current_after_report_refinement": "4a16f391b1e9dacbfc16bfa324e4316f4aa505407dc07892016070c7aedf5f2a",
+    "post_run_report_refinement": "Report now derives entry totals only from the formal observation window and states the measured central-road stopping pattern; no simulation or traffic data were rerun."
+  },
+  "validated_input_sha256": {
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\config\\project_config.json": "8693162126ec12798fe8015c449a717597af61bb6b226d46567223cdbfc33ec3",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\reports\\GA-KKT正式参数建议_v2.json": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\scenario_assets\\A1_urban\\A1_urban_candidate.json": "c5c65b97207f6a02e374ceb561ceb11785ae62ca29becab73e4eeee3a5cb233f",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\scenario_assets\\A1_urban\\A1_urban_buildings.json": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\environment.lock.json": "7a4896a829811932093929ab7a5018bed7fbe0085fcd83c20af11c3798633cc4",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\config\\network_config.json": "45f01fd41fda28ea89ffc9c1150afab845a3d354464fd3fcf67f570444d3a38c",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\run_metadata.json": "ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\model2_preparation\\A1_10h_stage6\\split_manifest.json": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\a1_10h_frozen_bundle_manifest.json": "79aea08da1934b7315059568b7d4f643890315e0471de371c1b94fdb45d75a7b",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\trajectories\\vehicle_trajectories_10h.csv": "82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\statistics\\vehicle_count_per_second.csv": "48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\mappo\\episode_plan.json": "b887210f6433d7eb76f1919f00de492924667ad8090e01c3597e9710aabc85df",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\training_feature_statistics_6_2_v5.json": "7a36b1917c4a00cbd2042960368fac207287d0605f1f6e00dbc56615d3e1c986",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\informer\\informer_best.pt": "54d1c2c242a3a06bc14234a7a6cf90b46cbb04b7e9c31a362f1cf6f1e8c7b467",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\model2_preparation\\A1_10h_stage6\\informer\\training_xy_statistics.json": "f02a3a8e7969c7bb24a2eb1deb92f7770a349a7cd44fb85d7c24209436fae285",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\informer\\informer_best.pt.sha256.json": "7a1613e17c0d48421dc91db1e38c8bf21e1d23d5a96127f9e21dd0c327a06e45",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\calibration_manifest.json": "e7c355b77b5f6805ff83401721ae8abe5240ce1093a08525c00e5b62953b0c95",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\service_reference_delays.json": "12d8752e609f049ec76cceb4c1f6b0974456c5931e89f0f50c237deb3b333450",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\calibration_task_manifest.json": "03da0245835b4d7249fcf05923bcf04304bc1d810799b20595af8d2f8b689620",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\publication_configuration.json": "b3bc683d6447cf68e2ee7e41af690306ec842cf6c406d5ffb81d973e3c405f3b",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\parameter_initialization.py": "4e003fde79f63c5837785da257379069e0d24ab7f0226f02269fd61b72116cd9",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\project_configuration.py": "d6282951750c0b32a98dc2e4a3ded45238d22f31ebec8455b78d4d0c414d7284",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\communication_model.py": "375707aa60a7542edeee399f844aad14a3888981e9f619eb6ddd09184a6ed031",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\network_topology.py": "0948538b14f2696fb29d59092ad4a0f8f290b295e5266a7f3e6664a162fadfb8",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\urban_adaptation.py": "15b7220b82a887c1ba77eedb71661d9dd223045f4690fd6201005f0940110a1a",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\urban_propagation.py": "c6325d2a1c9f9f9ba4f915dfbf99e044e968980c8e562b8cf3ec57620b6664a9",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\cloud_kkt.py": "4ee232d4342d80609a407630004a14ea8b4dcda29ac913d797985509c592dc0c",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\cpu_kkt.py": "0b5f3d56a0b37baece9536b50e6585bab7fcffe3973fa281e22c4109cfd153ae",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\offloading_inputs.py": "4dc7cc69f1a1d028ef463412dbc4d3d7de8589253645c14a2d8d3443f81b4d83",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\preparation\\prepare_run_inputs.py": "86a0d27c791b5c5e2acb3c6a9bd25809ac696c1e196018369079fa48c1f76be6",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\frozen_calibration_task_manifest.json": "0bf58fb0b853a6a42f574fe30a855a63f28b43a62974170c98a1f37812a2ed31",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\frozen_calibration_task_records.jsonl": "2424eaf8e7367d1470f06c20abb51017169f6023e0c2ee4f6d7c9f92d593248c",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\cache_manager.py": "9512d1f2ad21453a90393f9773c91263713d5a3fc0b5508e29e72fab59fa7f18",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\rsu_service_popularity.py": "7e3dc2667b279c392321c27a6bc1897dabfb39f3a05564c644397c25e2063e90",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\simulation_environment.py": "bee28ff9448f685dfe76bd92764f1826384065fadd4ad41767898a11391df4f0",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\task_generation.py": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\trajectory_replay.py": "88db479fde3173e5b77d06f8c5cdcb84fce128ded606ee46c11c7fe0c285a13a",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\cache_lstm_mappo.py": "71335514a8c3ffee33ec18e74892e162c144464b5fc1930f3ec2bb394bab612c",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\uav\\uav_mobility_controller.py": "251a2c05fb1168f38734ba8aac087372702dee097f4d3f87b65b5b62523d4dbf",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\candidate_10_8_calibration_manifest_v5.json": "6dde50a77e98e1110384afa1aa83bc52f53d9c88f6761981e5d40dff138361fc",
+    "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\模型2.pdf": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66"
+  },
+  "source_files": {
+    "project": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\config\\project_config.json",
+      "sha256": "8693162126ec12798fe8015c449a717597af61bb6b226d46567223cdbfc33ec3"
+    },
+    "ga_candidate_source": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\reports\\GA-KKT正式参数建议_v2.json",
+      "sha256": "172fdd9eed3770fb52453bb9eead33cea1c909ec19dc9f2695e2ea8e2f288813"
+    },
+    "urban_scenario": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\scenario_assets\\A1_urban\\A1_urban_candidate.json",
+      "sha256": "c5c65b97207f6a02e374ceb561ceb11785ae62ca29becab73e4eeee3a5cb233f"
+    },
+    "urban_buildings": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\scenario_assets\\A1_urban\\A1_urban_buildings.json",
+      "sha256": "07b337a6b59b1d347120ff6a1df33f7cb41c8f06fd40b7ee7a7e9cba97fa6e2b"
+    },
+    "environment_lock": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\environment.lock.json",
+      "sha256": "7a4896a829811932093929ab7a5018bed7fbe0085fcd83c20af11c3798633cc4"
+    },
+    "weights_path": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\informer\\informer_best.pt",
+      "sha256": "54d1c2c242a3a06bc14234a7a6cf90b46cbb04b7e9c31a362f1cf6f1e8c7b467"
+    },
+    "training_statistics_path": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\model2_preparation\\A1_10h_stage6\\informer\\training_xy_statistics.json",
+      "sha256": "f02a3a8e7969c7bb24a2eb1deb92f7770a349a7cd44fb85d7c24209436fae285"
+    },
+    "weights_checksum": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\informer\\informer_best.pt.sha256.json",
+      "sha256": "7a1613e17c0d48421dc91db1e38c8bf21e1d23d5a96127f9e21dd0c327a06e45"
+    },
+    "calibration_manifest.json": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\calibration_manifest.json",
+      "sha256": "e7c355b77b5f6805ff83401721ae8abe5240ce1093a08525c00e5b62953b0c95"
+    },
+    "service_reference_delays.json": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\service_reference_delays.json",
+      "sha256": "12d8752e609f049ec76cceb4c1f6b0974456c5931e89f0f50c237deb3b333450"
+    },
+    "calibration_task_manifest.json": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\A1_10h\\calibration\\published_v5\\calibration_task_manifest.json",
+      "sha256": "03da0245835b4d7249fcf05923bcf04304bc1d810799b20595af8d2f8b689620"
+    },
+    "model": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\模型2.pdf",
+      "sha256": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66"
+    },
+    "source_metadata": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\traffic\\A1_10h\\run_metadata.json",
+      "sha256": "ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0"
+    },
+    "split_manifest": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\model2_preparation\\A1_10h_stage6\\split_manifest.json",
+      "sha256": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797"
+    },
+    "code:simulation_runner.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation_runner.py",
+      "sha256": "cbc8e23d8750a3af44f3f4db09fa1b5852f553fc387498469c21c8b2408cc842"
+    },
+    "code:system_configuration.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\system_configuration.py",
+      "sha256": "d3c9f44f43b758263c4e23b6f4f3e4c0a8c456cb093b4ea72f806b79224e7681"
+    },
+    "code:artifacts.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\experiments\\artifacts.py",
+      "sha256": "3a5acdd436251d2cc00e3da8e72f28b5d6ec3651993e62d49a95e9879574b509"
+    },
+    "code:episode.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\experiments\\episode.py",
+      "sha256": "abf19cbb51837c5dba171eb7241d5d57dbf2b477bee9c443b9d3a64d3a9eccb7"
+    },
+    "code:execution.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\experiments\\execution.py",
+      "sha256": "fd0cbad0c9bf1f5fddec52d4f0c9a8092866c1cd2adccc8015f9211c0c9bb30f"
+    },
+    "code:system.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\experiments\\system.py",
+      "sha256": "43e91466c6a9a714211080d5e11ef772a4b3a1a7cdc92c4f6947114927545406"
+    },
+    "code:training.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\experiments\\training.py",
+      "sha256": "39340a860ead8d0cc2f76e56232b0460858ddf501fabd99fde9d3ef3c5914a65"
+    },
+    "code:joint_slot.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\experiments\\joint_slot.py",
+      "sha256": "f234210c7e5e40a301bf597c9042237a1b3f14591a6bbe5217755939295aec2e"
+    },
+    "code:geometry.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\geometry.py",
+      "sha256": "37248852782c4d77c7c2fec43a4c6a28d7a174846cc1824471f06ee2df8a3580"
+    },
+    "code:prediction.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\prediction.py",
+      "sha256": "84644fd9da084ab0aa05e155cd58fea8c329707a7542ecde5615432e316f7fc3"
+    },
+    "code:task_records.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\task_records.py",
+      "sha256": "9760321bb67bca44c3821120e72674813f451aa5e5b9c65cdacafb64cbb17ac7"
+    },
+    "code:run_diagnostics.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\run_diagnostics.py",
+      "sha256": "c058b66cfb02c0aa3fa26e8448711dab3e566815b758bf55b1cde66eb5cfd489"
+    },
+    "code:trajectory_replay.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\trajectory_replay.py",
+      "sha256": "88db479fde3173e5b77d06f8c5cdcb84fce128ded606ee46c11c7fe0c285a13a"
+    },
+    "code:cache_manager.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\cache_manager.py",
+      "sha256": "9512d1f2ad21453a90393f9773c91263713d5a3fc0b5508e29e72fab59fa7f18"
+    },
+    "code:simulation_environment.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\simulation_environment.py",
+      "sha256": "bee28ff9448f685dfe76bd92764f1826384065fadd4ad41767898a11391df4f0"
+    },
+    "code:cache_lstm_mappo.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\cache_lstm_mappo.py",
+      "sha256": "71335514a8c3ffee33ec18e74892e162c144464b5fc1930f3ec2bb394bab612c"
+    },
+    "code:cache_mappo_training.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\cache_mappo_training.py",
+      "sha256": "7aaa0ae4707f2564295d2e9b8787897e3359ad410e86f327e227cf378386d1ea"
+    },
+    "code:mappo_checkpoint.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\mappo_checkpoint.py",
+      "sha256": "f63c523a29328ce18e4b60a39ba9736f370424d31a9b25b59ac9f4296ed3bf25"
+    },
+    "code:mappo_monitoring.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\mappo_monitoring.py",
+      "sha256": "838c2ce21638986af52478f170fa8c46660dd63b93dffa8ea1bf4abcc3378309"
+    },
+    "code:training_rollout_workers.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\training_rollout_workers.py",
+      "sha256": "2914f0fa34baaeb534bfe2b6144a251bdc836457158bf085d05d55222729ec04"
+    },
+    "code:batch_results.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\batch_results.py",
+      "sha256": "9655205a1a708f142d5775782e032c0f5bcbe7ba038a6c99cba8af4ff0a817b0"
+    },
+    "code:offloading_ga.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\offloading_ga.py",
+      "sha256": "7ef67736f54a019cd2488babd5d4c0c59530e212ddd6b060ddd1deaaf7810ef8"
+    },
+    "code:offloading_inputs.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\offloading_inputs.py",
+      "sha256": "4dc7cc69f1a1d028ef463412dbc4d3d7de8589253645c14a2d8d3443f81b4d83"
+    },
+    "code:cpu_kkt.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\cpu_kkt.py",
+      "sha256": "0b5f3d56a0b37baece9536b50e6585bab7fcffe3973fa281e22c4109cfd153ae"
+    },
+    "code:cloud_kkt.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\cloud_kkt.py",
+      "sha256": "4ee232d4342d80609a407630004a14ea8b4dcda29ac913d797985509c592dc0c"
+    },
+    "code:communication_model.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\communication_model.py",
+      "sha256": "375707aa60a7542edeee399f844aad14a3888981e9f619eb6ddd09184a6ed031"
+    },
+    "code:task_generation.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\task_generation.py",
+      "sha256": "8a7d4aab69d31219418b5bb41dc87ab6dad6c65d694aa0c2edd84309adc6843a"
+    },
+    "code:uav_mobility_controller.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\uav\\uav_mobility_controller.py",
+      "sha256": "251a2c05fb1168f38734ba8aac087372702dee097f4d3f87b65b5b62523d4dbf"
+    },
+    "code:uav_target_optimizer.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\uav\\uav_target_optimizer.py",
+      "sha256": "b3abb7d6b1fb85bcfa52106ab453ac9a98fc656afe200981fb0adb4c84f2f609"
+    },
+    "code:uav_candidate_screening.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\uav\\uav_candidate_screening.py",
+      "sha256": "b3b2ff73a3367b303b2aaa9b26e49598a3015e86bf547a17d34d6f44d32e1702"
+    },
+    "code:uav_predictive_greedy.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\uav\\uav_predictive_greedy.py",
+      "sha256": "708a601a2ddd4d71d98b72085d0fc715a0c693760a89107839d6b6b5def1fad1"
+    },
+    "code:uav_screening_proxy.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\uav\\uav_screening_proxy.py",
+      "sha256": "d4ef7f82bfc4fedfe70d3849254a330c81a157264347475b305cf29c16f46aa6"
+    },
+    "code:informer_predictor.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\informer\\informer_predictor.py",
+      "sha256": "ad94d4845071ab8fd28e74cbedcfaaff9f7e389b224a4f7bb6cd2b58eee7ca77"
+    },
+    "code:network_topology.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\network_topology.py",
+      "sha256": "0948538b14f2696fb29d59092ad4a0f8f290b295e5266a7f3e6664a162fadfb8"
+    },
+    "code:rsu_service_popularity.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\rsu_service_popularity.py",
+      "sha256": "7e3dc2667b279c392321c27a6bc1897dabfb39f3a05564c644397c25e2063e90"
+    },
+    "code:parameter_initialization.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\parameter_initialization.py",
+      "sha256": "4e003fde79f63c5837785da257379069e0d24ab7f0226f02269fd61b72116cd9"
+    },
+    "code:prepare_task_arrivals.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\preparation\\prepare_task_arrivals.py",
+      "sha256": "e350b793f23de0ffb600f3d1410337d80f6c48de6cf697d4feabd9985f456dee"
+    },
+    "code:project_configuration.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\project_configuration.py",
+      "sha256": "d6282951750c0b32a98dc2e4a3ded45238d22f31ebec8455b78d4d0c414d7284"
+    },
+    "code:solve_snapshot.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\solve_snapshot.py",
+      "sha256": "ec1dcc8bb21af7570a06fcc53388e3a230299571d128e3bc96e004a466fc82b0"
+    },
+    "code:request_prewarm.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\request_prewarm.py",
+      "sha256": "1bd7e9040af9d759892de7cfad8f1735d20d359cbbb2e3f17ac913f71f89bd2a"
+    },
+    "code:urban_propagation.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\urban_propagation.py",
+      "sha256": "c6325d2a1c9f9f9ba4f915dfbf99e044e968980c8e562b8cf3ec57620b6664a9"
+    },
+    "code:urban_adaptation.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\urban_adaptation.py",
+      "sha256": "15b7220b82a887c1ba77eedb71661d9dd223045f4690fd6201005f0940110a1a"
+    },
+    "code:plot_training_results.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\tools\\plot_training_results.py",
+      "sha256": "b291f34b70fd52d451f732a75b2061c3e862404959e719c8e69314290ed523d9"
+    },
+    "code:core/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\core\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "code:experiments/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\experiments\\__init__.py",
+      "sha256": "80aeb117e1f30e3e9f07181160195cf7444c8d1874327de25f3748d0379785e2"
+    },
+    "code:informer/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\informer\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "code:network/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\network\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "code:optimization/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\optimization\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "code:preparation/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\preparation\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "code:simulation/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\simulation\\__init__.py",
+      "sha256": "9bede1531e3c190f09841cd0f327212c2b52cacae8ac47fabab424cdab95d547"
+    },
+    "code:tools/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\tools\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "code:training/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\training\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "code:uav/__init__.py": {
+      "path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\uav\\__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "initial_policy_fingerprint": "e4fd26c71d2b869418509f87e4872d0a5cff21376566a035abb4bdb09e565d9e",
+  "policy_training_provenance": null,
+  "randomness": "Explicit episode task/torch seeds; versioned GA master/snapshot seeds and independent lookahead GA namespace; candidate task streams retain their existing protocol",
+  "run_id": "20261211T025511Z-ddcc5921",
+  "log_profile": "training",
+  "command_line_arguments": [
+    "train",
+    "--train-episodes",
+    "8"
+  ],
+  "resume_training_checkpoint": null,
+  "training_result_layout": "atomic_batch_v1",
+  "rollout_workers": 1,
+  "auto_plot": false,
+  "train_episodes_override": 8,
+  "fresh_training_seed": 20261204
+}

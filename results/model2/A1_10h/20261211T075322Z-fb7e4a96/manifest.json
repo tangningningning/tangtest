@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "run_id": "20261211T075322Z-fb7e4a96",
+  "status": "completed",
+  "snapshot_count": 1680,
+  "task_count": 45685,
+  "canonical_task_order": "capture order; vehicle_id ascending within snapshot",
+  "canonical_task_encoding": "UTF-8 compact JSON arrays with LF",
+  "canonical_task_batch_sha256": null,
+  "committed_task_digests": {
+    "batch-000008": "7180bb9fbd6e03b4abd9cbfd699c69eb061983e32355b8d5b4d2eae6ded81fc9"
+  },
+  "files_sha256": {
+    "batches/batch-000008/commit.json": "5edfa3301afa05a4de81d39ba40e2237fa5b230f6537a4040f4aa4ceb8626aff",
+    "configuration_snapshot.json": "8c8d92bb2d5b25dde711ceb3dc4643084665c927d95d95c5e23bc0fb7dc2f4bf",
+    "evaluation_strategies/selection-8.pt": "187ae84142ae04b28c0ef6a57f05e213fe0681854b3f18d7c39ced1c22e0bb4d",
+    "mappo_formal/cache_policy_best.pt": "ea214dabfcf636f31bcb727d1f30f372543a586de86034f8617b4cebe8b05fde",
+    "mappo_formal/metadata.json": "637ea8c25fab23d8321d7f03002d7ae224eb7c1cdaa05f8fb78d1e1654923d02",
+    "run.jsonl": "a08ac6bd03bf53685e87cd5e00f4c4b451ddf5bcdbbc031e2dfff514f8b1833b",
+    "training_boundaries.jsonl": "bf29b13d014f64297bee41a4d5de43df4a76f3819d68c75f09f897ec969facea"
+  }
+}

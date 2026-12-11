@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "run_id": "20261211T084456Z-e076b85f",
+  "status": "completed",
+  "snapshot_count": 1200,
+  "task_count": 32713,
+  "canonical_task_order": "capture order; vehicle_id ascending within snapshot",
+  "canonical_task_encoding": "UTF-8 compact JSON arrays with LF",
+  "canonical_task_batch_sha256": "09c5b1d41eb551d0c4ec0045ed80e0d5f6c485269e538e42bb760d379a51df01",
+  "committed_task_digests": {},
+  "files_sha256": {
+    "configuration_snapshot.json": "b926840175b1b8b4c65ca1ed1a26b9b2476d9d05fae3adb0a1a303181f9825bd",
+    "episodes.jsonl": "b987aa0c390f8943ccc7b3d0319a4e028f98920b54a84b2287009cd96f5487cf",
+    "run.jsonl": "f9fb6443c47c460b6bacb3bb793d147aa791d9c964827c752d8eea963a89a8e7",
+    "slots.jsonl": "3a73f7094f3a6d9bda73051ed1b0ba38b58d3168454e2fc3a36c28c7a16ef9c2",
+    "snapshots.jsonl": "57e968ee52d31617bccf4abc5d20b8fa03693dcd229e24d35ee1db043302db72"
+  }
+}

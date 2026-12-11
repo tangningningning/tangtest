@@ -1,0 +1,6 @@
+{
+  "mode": "train-batch",
+  "batch_id": "batch-1",
+  "log_profile": "training",
+  "policy_fingerprint": "e4fd26c71d2b869418509f87e4872d0a5cff21376566a035abb4bdb09e565d9e"
+}

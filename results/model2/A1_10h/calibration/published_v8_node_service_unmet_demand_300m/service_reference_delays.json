@@ -1,0 +1,20 @@
+{
+  "status": "frozen",
+  "mode": "by_service",
+  "unit": "second",
+  "aggregation": "system_vehicle_weighted_s",
+  "by_service_s": {
+    "1": 5.099252662075394,
+    "2": 4.52436529356747,
+    "3": 3.962505670215618,
+    "4": 3.3940870078930843,
+    "5": 2.8379481245929816,
+    "6": 1.379091085735202,
+    "7": 5.68662085918746,
+    "8": 4.196275746678602,
+    "9": 2.794514297275819,
+    "10": 1.351147843571413
+  },
+  "task_manifest_sha256": "b4d0aa3f643b750acd8724a57b45247c5e3700c937b62ad08d88aabd79909204",
+  "configuration_basis_sha256": "b875acbb088ba0efddbe101dac09597ce409f60d5041eecea7e0a71d9f1d643b"
+}
