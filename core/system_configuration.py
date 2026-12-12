@@ -988,26 +988,19 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                     stats = json.load(stream)
                 preparation = prepared.get('manifest', {}).get('informer_preparation', {})
                 arrays = {item['role']: item['sha256'] for item in preparation.get('arrays', [])
-                          if item['role'] in ('train', 'development')}
+                          if item['role'] == 'train'}
                 trained_arrays = predictor.metadata.get('dataset_artifacts', {})
-                review = informer.get('training', {}).get('sample_selection_review')
-                if review is not None and predictor.metadata.get('sample_selection_review') != review:
-                    issues.append('Informer checkpoint does not match the approved sample selection review')
-                declared_development = [item['split_id'] for item in preparation.get('arrays', [])
-                                        if item['role'] == 'development']
                 if (stats.get('training_split_ids') != data.get('informer_training_split_ids')
                     or stats.get('dataset_id') != data.get('dataset_id')
                     or stats.get('source_files_sha256') != prepared['manifest']['source_files_sha256']
                     or informer_hashes['training_statistics_path'] != preparation.get('statistics_sha256')
-                    or set(arrays) != {'train', 'development'}
-                    or predictor.metadata.get('development_split_ids') != declared_development
-                    or {role: item['sha256'] for role, item in trained_arrays.items()} != arrays):
+                    or set(arrays) != {'train'}
+                    or trained_arrays.get('train', {}).get('sha256') != arrays['train']):
                     issues.append('Informer artifacts differ from frozen data and split manifest')
                 if mode == 'evaluate':
                     evaluated = {j['split_id'] for j in prepared.get('jobs', []) if isinstance(j, dict) and 'split_id' in j}
-                    informer_used = set(stats['training_split_ids']) | set(declared_development)
-                    if evaluated & informer_used:
-                        issues.append('Informer fitting/model-selection and evaluation splits overlap')
+                    if evaluated & set(stats['training_split_ids']):
+                        issues.append('Informer training and evaluation splits overlap')
             except Exception as error:
                 issues.append(f'Informer artifacts: {error}')
     policy_identity = None

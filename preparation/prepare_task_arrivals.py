@@ -253,8 +253,9 @@ def validate_arrival_archive(root, settings, source, source_path, baseline, topo
     }
     if any(manifest[k] != v for k, v in expected.items()):
         raise ValueError('Frozen arrival manifest and experiment inputs disagree')
-    for name, input_path in (('split_manifest', source_path),
-                             ('model', root/'模型2.pdf'), ('task_generator', root/'simulation/task_generation.py')):
+    # The archived split is checked above by its actual role, bounds and source
+    # identity. Informer/selection metadata may change without changing GA tasks.
+    for name, input_path in (('model', root/'模型2.pdf'), ('task_generator', root/'simulation/task_generation.py')):
         if file_hash(input_path) != manifest['input_fingerprints'][name]['sha256']:
             raise ValueError(f'Frozen arrival source fingerprint changed: {name}')
     expected_baseline = manifest.get('baseline_parameters_sha256')

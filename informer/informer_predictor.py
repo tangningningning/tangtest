@@ -264,12 +264,9 @@ class InformerPredictor:
             or not stats.get('training_split_ids')):
             raise PredictionUnavailable('Informer weights and frozen training provenance differ')
         completed = metadata.get('completed_epochs')
-        best = metadata.get('best_epoch')
         steps = metadata.get('optimizer_steps')
-        loss = metadata.get('best_development_loss')
         if (metadata.get('artifact_scope') != 'formal_complete_epochs'
-            or any(type(value) is not int or value < 1 for value in (completed, best, steps))
-            or best > completed or type(loss) not in (int, float) or not math.isfinite(loss) or loss < 0
+            or any(type(value) is not int or value < 1 for value in (completed, steps))
             or metadata.get('decoder_input_length') != 24
             or metadata.get('random_seed') != self.parameters.sampling_seed):
             raise PredictionUnavailable('Informer weights require completed formal training')

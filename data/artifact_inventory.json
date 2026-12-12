@@ -44,12 +44,6 @@
       "version": "方案 A"
     },
     {
-      "path": "data/model2_preparation/A1_10h_stage6/informer/development.npz",
-      "size_bytes": 903132,
-      "sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
-      "version": "方案 A"
-    },
-    {
       "path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
       "size_bytes": 974,
       "sha256": "f02a3a8e7969c7bb24a2eb1deb92f7770a349a7cd44fb85d7c24209436fae285",
@@ -69,8 +63,8 @@
     },
     {
       "path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
-      "size_bytes": 4652,
-      "sha256": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+      "size_bytes": 3832,
+      "sha256": "6e15bc3c7bff3fea5fdde449d63c8da1a468bb06e19de77200e1860e30b4638e",
       "version": "A1_10h_stage6"
     },
     {

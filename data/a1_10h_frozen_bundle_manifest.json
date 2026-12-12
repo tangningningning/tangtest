@@ -9,21 +9,15 @@
   "same_byte_regeneration_verified": false,
   "fixed_replay_inputs_verified": true,
   "research_training_acceptance": "pending",
-  "file_count": 21,
-  "payload_size_bytes": 211015639,
+  "file_count": 20,
+  "payload_size_bytes": 210107194,
   "files": [
     {
       "path": "data/artifact_inventory.json",
-      "size_bytes": 3151,
-      "sha256": "b98639bf8b9603dfbbe6725d984171408ea64613fef6cd2730c358200bfd4a4d",
+      "size_bytes": 2918,
+      "sha256": "d07e0711e65ea25fbaf04a703ed6bf6c8e4b958db054f947b6ea5ae6f6465557",
       "version": "project artifact inventory",
       "distribution": "git"
-    },
-    {
-      "path": "data/model2_preparation/A1_10h_stage6/informer/development.npz",
-      "size_bytes": 903132,
-      "sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
-      "version": "方案 A"
     },
     {
       "path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
@@ -39,8 +33,8 @@
     },
     {
       "path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
-      "size_bytes": 4652,
-      "sha256": "aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797",
+      "size_bytes": 3832,
+      "sha256": "6e15bc3c7bff3fea5fdde449d63c8da1a468bb06e19de77200e1860e30b4638e",
       "version": "A1_10h_stage6"
     },
     {
@@ -133,9 +127,9 @@
     },
     {
       "path": "results/model2/A1_10h/mappo/episode_plan.json",
-      "size_bytes": 109469,
-      "sha256": "b887210f6433d7eb76f1919f00de492924667ad8090e01c3597e9710aabc85df",
-      "version": "frozen 496/20/20 episode plan",
+      "size_bytes": 105209,
+      "sha256": "ebcdc64a69f838e7fc0acae7467d41509977ca5821f7fb02d5e1c677265426bd",
+      "version": "frozen 496 TRAIN / 20 EVALUATE episode plan",
       "distribution": "git"
     },
     {

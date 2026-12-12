@@ -155,7 +155,7 @@ class SolverRegression(unittest.TestCase):
         with patch('experiments.training.restore_training_checkpoint', return_value=SimpleNamespace(stage='early_stopped')):
             with self.assertRaisesRegex(ConfigurationError, 'terminal training checkpoint'):
                 train_complete_batches(system, log,
-                    {'batch_size': 1, 'checkpoint_interval_episodes': 1, 'selection_interval_episodes': 1},
+                    {'batch_size': 1, 'checkpoint_interval_episodes': 1},
                     resume_train_checkpoint=Path('unused.pt'))
         log.write.assert_not_called()
 

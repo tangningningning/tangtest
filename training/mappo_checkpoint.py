@@ -190,7 +190,7 @@ def restore_training_checkpoint(path, identity, trainer):
         raise ValueError('Unsupported training checkpoint schema version')
     saved_identity = payload.get('identity')
     if saved_identity != identity:
-        # 历史身份允许已删除的选模配置与编排源码不同，其余冻结输入及算法源码必须相同。
+        # 历史检查点仅在训练任务、模型配置及必要输入仍一致时允许恢复。
         saved_jobs = saved_identity.get('jobs') if isinstance(saved_identity, Mapping) else None
         current_jobs = identity['jobs']
         runtime = ('numpy', 'torch', 'environment_sha256', 'torch_cpu_threads',

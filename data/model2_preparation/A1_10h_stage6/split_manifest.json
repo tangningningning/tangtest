@@ -98,34 +98,12 @@
         "history_end_min_s": 632,
         "history_end_max_s": 22192,
         "sample_policy": "Same vehicle; 40 consecutive finite one-second XY samples; no cross-split sample"
-      },
-      {
-        "split_id": "development_1h",
-        "role": "development",
-        "sample_count": 51515,
-        "invalid_coordinate_rows": 0,
-        "path": "data/model2_preparation/A1_10h_stage6/informer/development.npz",
-        "sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
-        "bytes": 903132,
-        "history_shape": [
-          51515,
-          32,
-          2
-        ],
-        "future_shape": [
-          51515,
-          8,
-          2
-        ],
-        "history_end_min_s": 22232,
-        "history_end_max_s": 25792,
-        "sample_policy": "Same vehicle; 40 consecutive finite one-second XY samples; no cross-split sample"
       }
     ],
     "statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
     "statistics_sha256": "f02a3a8e7969c7bb24a2eb1deb92f7770a349a7cd44fb85d7c24209436fae285",
     "training_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
-    "source_rows_checked": 687322,
+    "source_rows_checked": 592054,
     "network_training_executed": false,
     "label_caveat": "Complete-future-window selection is offline supervision only; no future activity mask is supplied to online prediction"
   }

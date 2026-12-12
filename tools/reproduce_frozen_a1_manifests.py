@@ -92,11 +92,8 @@ def original_plan(split_bytes, cache):
     planned = budget // batch * batch
     phases = dict(
         train=episode_jobs(master, 'train', splits['train_6h'], planned),
-        selection=episode_jobs(master, 'selection', splits['development_1h'], 20),
         evaluate=episode_jobs(master, 'evaluate', splits['evaluate_2h'], 20),
     )
-    first_selection = phases['selection'][0]
-    first_selection['history_start_time_s'] = first_selection['window_time_s'][0]
     return dict(schema_version=1, dataset_id=manifest['dataset_id'],
                 split_manifest_sha256=hashlib.sha256(split_bytes).hexdigest(),
                 master_seed=master, seed_derivation='model2_mappo_episode_seed_v1_sha256_u64_prefix_mod_2p63',
@@ -117,9 +114,7 @@ def verify(root):
         split.parent.mkdir(parents=True)
         split.write_bytes(json_bytes(original_split(staged)))
         preparation = prepare(staged, SPLIT)
-        # 现行制备器输出 LF。2026-12-01 的冻结清单保留 Windows CRLF。
-        split_bytes = split.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
-        split.write_bytes(split_bytes)
+        split_bytes = split.read_bytes()
         plan = original_plan(split_bytes, project['cache_mappo'])
         (staged / PLAN).parent.mkdir(parents=True)
         (staged / PLAN).write_bytes(json_bytes(plan))

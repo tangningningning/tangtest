@@ -22,7 +22,7 @@ def sha256(path):
 
 
 def source_windows(manifest, metadata):
-    """核对冻结来源及其一秒观测网格，返回有序的训练与开发窗口。"""
+    """核对冻结来源及其一秒观测网格，返回训练窗口。"""
     dataset_id = metadata.get('dataset_id')
     if dataset_id is None:
         # 旧 A1 运行元数据没有 dataset_id，现有标识由 schema 基名和轨迹摘要构成。
@@ -48,11 +48,9 @@ def source_windows(manifest, metadata):
     if (len({s['id'] for s in ordered}) != len(ordered) or
             any(a['end_time_s'] >= b['start_time_s'] for a, b in zip(ordered, ordered[1:]))):
         raise ValueError('Split IDs and source time windows must be disjoint')
-    windows = [s for s in ordered if s['role'] in ('train', 'development')]
-    if len(windows) != 2 or [s['role'] for s in windows] != ['train', 'development']:
-        raise ValueError('Preparation requires one declared train window followed by one development window')
-    if windows[0]['end_time_s']+1 != windows[1]['start_time_s']:
-        raise ValueError('Preparation requires adjacent training and development windows')
+    windows = [s for s in ordered if s['role'] == 'train']
+    if len(windows) != 1:
+        raise ValueError('Preparation requires exactly one declared train window')
     return start, windows
 
 
@@ -120,7 +118,7 @@ def prepare(root, manifest_path):
     current_index = -1
     buffers = None
     histories = {}
-    rows_checked = [0, 0]
+    rows_checked = [0]
 
     def finish(split, buffers):
         """只保存已填充的样本，保留车辆ID和历史末端源时间。"""
@@ -151,7 +149,7 @@ def prepare(root, manifest_path):
                 if time != next_time:
                     raise ValueError(f'Nonconsecutive vehicle count time: expected {next_time}, got {time}')
                 next_time += 1
-                index = (None if time < windows[0]['start_time_s'] else int(time > windows[0]['end_time_s']))
+                index = None if time < windows[0]['start_time_s'] else 0
                 if index is not None and index != current_index:
                     if buffers is not None:
                         finish(windows[current_index], buffers)
@@ -205,8 +203,8 @@ def prepare(root, manifest_path):
                         buffers[3].append(vehicle)
                         buffers[4] += 1
                 histories = {v: h for v, h in histories.items() if v in present}
-        if next_time != windows[-1]['end_time_s']+1 or current_index != 1:
-            raise ValueError('Vehicle counts do not cover both preparation windows')
+        if next_time != windows[-1]['end_time_s']+1 or current_index != 0:
+            raise ValueError('Vehicle counts do not cover the training window')
         finish(windows[current_index], buffers)
         del buffers
         if training_count == 0:

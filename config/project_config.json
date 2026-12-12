@@ -494,38 +494,8 @@
         "learning_rate": 0.0001,
         "batch_size": 32,
         "max_epochs": 6,
-        "patience": 3,
         "parameter_nature": "user_authorized_initial_scheme_not_validated_optimum",
-        "output_directory": "results/model2/A1_10h/informer",
-        "sample_selection_review": {
-          "decision": "accept_current_complete_future_labels",
-          "decision_reference": "研究者 2026-12-03 附件《GA-B基准配置、逐服务参考时延、新任务数据集及Informer样本策略落实》第1节，方案A",
-          "dataset_id": "A1_10h_development_candidate_82002f2542ad",
-          "training_arrays_sha256": "ebd69604805061e892e97756b7d32efa7d0dde5792a9b18407751c8f04b8c3cc",
-          "development_arrays_sha256": "9b978da504f9913c66bdffb3302d5db68a009c7669055bf944632c8a73f4f7e5",
-          "training_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
-          "exit_sample_policy": "complete_future_labels_only",
-          "train_dataset_id": "A1_10h_development_candidate_82002f2542ad:train_6h",
-          "development_dataset_id": "A1_10h_development_candidate_82002f2542ad:development_1h",
-          "xy_statistics_id": "deebadcdb0f3f3ccc31a9a08c068c0ae57325ab36ca7333bacd556b97862b8dc",
-          "known_exit_sample_bias": {
-            "train": {
-              "history_eligible_anchors": 382648,
-              "retained": 329386,
-              "excluded": 53262,
-              "confirmed_early_exit": 53142,
-              "exclusion_fraction": 0.13919320106207272
-            },
-            "development": {
-              "history_eligible_anchors": 60305,
-              "retained": 51515,
-              "excluded": 8790,
-              "confirmed_early_exit": 8637,
-              "exclusion_fraction": 0.14575905812121714
-            }
-          },
-          "training_label_policy": "同一车辆在同一划分内提供连续32个历史点和完整8个未来位置标签，采样1秒。未来位置仅用于监督损失。在线仍按当前历史资格预测。临近退出样本覆盖不足，退出预测精度未验证。"
-        }
+        "output_directory": "results/model2/A1_10h/informer"
       }
     },
     "control": {

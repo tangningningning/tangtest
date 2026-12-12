@@ -31,7 +31,7 @@ python -B -X utf8 simulation_runner.py validate --for-mode evaluate --policy-che
 
 正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
 
-冻结计划中的历史 `selection` 20 个回合继续保存在数据文件中，正式 TRAIN 不读取或执行。独立最终评价使用 `evaluate` 的 20 个回合，默认保留任务分配、通信与计算时延、CPU 分配和命中率，可用 `--diagnostics` 完整记录。独立开发回放 `run` 已退出正式命令入口。
+冻结计划只包含 496 个 TRAIN 回合和 20 个独立 EVALUATE 回合。独立最终评价默认保留任务分配、通信与计算时延、CPU 分配和命中率，可用 `--diagnostics` 完整记录。
 
 对应预检显示 `ready=true` 后，使用以下命令。
 
@@ -50,11 +50,11 @@ python -B -u -X utf8 simulation_runner.py evaluate --policy-checkpoint results/m
 | `network/` | 拓扑、上行链路、城市传播和协同特征 |
 | `optimization/` | GA、边缘/Cloud KKT、求解快照 |
 | `uav/` | 移动控制、候选筛选、目标优化、贪心前瞻与代理评分 |
-| `informer/` | 模型推理、训练、样本制备及选样诊断 |
+| `informer/` | 模型推理、训练及训练样本制备 |
 | `preparation/` | 训练制品准备、冻结到达构建和 A1 轨迹校验 |
 | `tools/` | 训练曲线绘图 |
 
-参考项目以 `ChannelManager.run_simulation()` 组织帧循环，单独安排资源策略训练和结果输出。本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN、RUN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `experiments/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和最终策略保存由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
+本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `experiments/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和最终策略保存由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
 
 ## 统一命令入口
 
@@ -135,7 +135,7 @@ try {
 | A1_10h 轨迹与逐秒车辆计数 | MAPPO、Informer 样本制备和 GA 快照共用。恢复到 `data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv` 与 `statistics/vehicle_count_per_second.csv`（相对于同一个 `A1_10h` 目录）。对应 `run_metadata.json` 已随仓库提供。重新采集仅用于新的实验，流程见下节。 |
 | 冻结划分、回合计划、校准任务与缓存统计 | 回合计划位于 `results/model2/A1_10h/mappo/episode_plan.json`。冻结校准任务、历史阈值来源及 10/8 MHz 候选统一位于 `results/model2/A1_10h/calibration/`。候选参考时延、阈值与训练统计须经审核并正式发布。 |
 | Informer XY 统计和权重 | MAPPO 推理需要 `data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json` 与 `results/model2/A1_10h/informer/informer_best.pt`，权重须和 `informer_best.pt.sha256.json` 匹配。正式权重优先从冻结制品包获取。独立实验的重训入口见 `simulation_runner.py train-informer --help`。 |
-| Informer NPZ | `train.npz` 和 `development.npz` 供 Informer 重训与离线样本检查。MAPPO 使用清单的样本摘要和已训练权重。独立实验的样本准备入口见 `simulation_runner.py prepare-informer-data --help`。 |
+| Informer NPZ | 仅保留 `train.npz` 供 Informer 重训和训练输入检查。正式推理读取冻结 XY 统计与预训练权重，不读取 NPZ。样本准备入口见 `simulation_runner.py prepare-informer-data --help`。 |
 | 冻结任务 JSONL | `data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/` 中的 `task_records.jsonl` 与 `dataset_manifest.json` 用于登记的 GA 快照复验和开发回放。正式 MAPPO 训练按回合计划使用轨迹与冻结随机种子生成当槽任务。参考时延重校准使用另行登记的校准任务批次。 |
 
 恢复制品后，在项目根目录和 `adaptive_cache_mec` 环境运行只读预检。根据用途选对应命令。
