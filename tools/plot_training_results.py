@@ -16,7 +16,9 @@ from training.batch_results import ATOMIC_BATCH_LAYOUT, committed_batches, train
 EPISODE_FIELDS = ('episode', 'reward', 'mean_task_delay_s', 'mean_normalized_delay',
                   'actual_cache_hit_rate', 'cache_configuration_changes',
                   'uav_distance_m', 'cloud_offload_ratio')
-PPO_FIELDS = ('ppo_update', 'completed_episodes', 'actor_loss', 'critic_loss')
+PPO_FIELDS = ('ppo_update', 'completed_episodes', 'actor_loss', 'critic_loss',
+              'approx_kl', 'clip_fraction', 'entropy', 'actor_valid_samples',
+              'actual_ppo_epochs', 'explained_variance')
 EPISODE_FIGURES = (
     ('01_reward', 'reward', 'Episode Reward', False),
     ('02_task_delay', 'mean_task_delay_s', 'Mean Task Delay (s)', False),
@@ -29,6 +31,12 @@ EPISODE_FIGURES = (
 PPO_FIGURES = (
     ('08_actor_loss', 'actor_loss', 'Actor Loss'),
     ('09_critic_loss', 'critic_loss', 'Critic Loss'),
+    ('10_approx_kl', 'approx_kl', 'Approximate KL'),
+    ('11_clip_fraction', 'clip_fraction', 'Clip Fraction'),
+    ('12_entropy', 'entropy', 'Actor Entropy'),
+    ('13_actor_valid_samples', 'actor_valid_samples', 'Valid Actor Samples'),
+    ('14_ppo_epochs', 'actual_ppo_epochs', 'Executed PPO Epochs'),
+    ('15_explained_variance', 'explained_variance', 'Explained Variance'),
 )
 
 
@@ -190,9 +198,16 @@ def ppo_metrics(metrics, completed_episodes):
             return None
         actor.append(math.fsum(values) / len(values) if values else None)
         critic.append(value)
+    last = epochs[-1]
     return {'ppo_update': number, 'completed_episodes': completed_episodes,
             'actor_loss': _mean(item for item in actor if item is not None),
-            'critic_loss': math.fsum(critic) / len(critic)}
+            'critic_loss': math.fsum(critic) / len(critic),
+            'approx_kl': _finite(last.get('approximate_kl')),
+            'clip_fraction': _finite(last.get('clip_fraction')),
+            'entropy': _finite(last.get('entropy')),
+            'actor_valid_samples': _finite(metrics.get('actor_valid_samples_total')),
+            'actual_ppo_epochs': _finite(metrics.get('actual_ppo_epochs')),
+            'explained_variance': _finite(last.get('explained_variance'))}
 
 
 def read_training_curves(run_dir, notice=print):
@@ -294,7 +309,7 @@ def _draw_series(axes, rows, x_field, field, window, percent):
 
 
 def write_results(run_dir, train, ppo, episode_window=20, ppo_window=5, notice=print):
-    """由已提交日志输出原始值、尾随算术平均和九类论文图。"""
+    """由已提交日志输出原始值、尾随算术平均和正式训练曲线。"""
     train = with_moving_averages(train, EPISODE_FIELDS[1:], episode_window)
     ppo = with_moving_averages(ppo, PPO_FIELDS[2:], ppo_window)
     data = Path(run_dir) / 'plot_data'

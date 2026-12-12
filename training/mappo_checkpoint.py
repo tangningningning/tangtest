@@ -84,9 +84,8 @@ class TrainingProgress:
 
 
 def _training_configuration(documents):
-    """只忽略冻结配置中已经废弃的选模调度字段。"""
+    """忽略不属于当前训练算法的历史调度预算字段。"""
     result = deepcopy(documents)
-    result['system']['execution']['episodes_by_mode'].pop('selection', None)
     result['cache'].pop('training_schedule', None)
     return result
 
@@ -98,10 +97,8 @@ def training_identity(settings, source_files, rollout_workers):
                    for path, digest in settings['input_fingerprints'].items()},
         'code': {key: item['sha256'] for key, item in source_files.items() if key.startswith('code:')},
         'jobs': settings['jobs'],
-        'selection_jobs': settings['selection_jobs'],
         'batch_size': settings['documents']['cache']['complete_episodes_per_batch'],
         'checkpoint_interval_episodes': settings['documents']['cache']['checkpoint_interval_episodes'],
-        'selection_interval_episodes': settings['documents']['cache']['selection_interval_episodes'],
         'schedule': vars(settings['training_schedule']),
         'model_configuration': _training_configuration(settings['documents']),
         'runtime': {'numpy': np.__version__, 'torch': str(torch.__version__),

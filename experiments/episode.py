@@ -150,10 +150,14 @@ class SlotTrace:
             'task_assignments': result.best_assignments, 'task_results': tasks,
             'cpu_by_task': result.evaluation.cpu_by_task, 'system_utility': utility,
             'anomalies': slot.coordinate_anomalies, 'completed_phases': list(self.payloads)}
-        if getattr(self.log, 'training_monitoring', False):
+        if getattr(self.log, 'training_monitoring', False) or profile in ('evaluation', 'diagnostic'):
             try:
                 bandwidth = self.components.communication.parameters.edge_bandwidth_hz_by_node or {}
-                row['training_monitoring'] = slot_monitoring(slot, result.evaluation, motion.lookahead, bandwidth)
+                monitoring = slot_monitoring(slot, result.evaluation, motion.lookahead, bandwidth)
+                if getattr(self.log, 'training_monitoring', False):
+                    row['training_monitoring'] = monitoring
+                else:
+                    row['resource_utilization'] = monitoring['resource_utilization']
             except (ArithmeticError, TypeError, ValueError, KeyError, AttributeError) as error:
                 self.log.write('monitoring_warnings', {'episode_id': self.episode_id, 'slot': slot.slot,
                                                        'reason': str(error)})
@@ -229,6 +233,16 @@ def run_complete_episode(components, log, episode_id):
         total = math.fsum(r['system_utility'] for r in rows)
         if not math.isclose(total, math.fsum(record.rewards), abs_tol=1e-10, rel_tol=1e-10):
             raise ValueError('Logged rewards differ from complete episode rewards')
+        weights = components.collector.weights
+        reward_components = {
+            'expected_hit': weights.alpha_hit * math.fsum(r['expected_hit_rate'] for r in rows),
+            'normalized_delay': -weights.alpha_delay * math.fsum(r['normalized_mean_delay'] for r in rows),
+            'cache_update': -weights.beta_cache * math.fsum(r['cache_update_cost'] for r in rows),
+            'previous_uav_movement': -weights.beta_movement * math.fsum(
+                r['previous_actual_movement_cost'] for r in rows),
+        }
+        if not math.isclose(total, math.fsum(reward_components.values()), abs_tol=1e-8, rel_tol=1e-8):
+            raise ValueError('Settled reward components do not reconstruct episode utility')
         task_delays = [delay['completion_delay_s'] for r in rows for delay in r['task_results'].values()]
         summary = {'episode_id': episode_id, 'status': 'completed', 'slots': len(rows),
             'episode_wall_seconds': perf_counter()-started,
@@ -239,6 +253,7 @@ def run_complete_episode(components, log, episode_id):
                        for name in rows[0]['actual_solver_work']}
                for scope in ('actual_solver_work', 'lookahead_solver_work')},
             'declared_slots': env.num_slots, 'cumulative_utility': total,
+            'reward_components': reward_components,
             'mean_expected_hit_rate': math.fsum(r['expected_hit_rate'] for r in rows)/len(rows),
             'mean_actual_hit_rate': math.fsum(r['actual_hit_rate'] for r in rows)/len(rows),
             'mean_normalized_delay': math.fsum(r['normalized_mean_delay'] for r in rows)/len(rows),
@@ -269,6 +284,13 @@ def run_complete_episode(components, log, episode_id):
                     rows, components.collector, record, components.controller.parameters)
             except (ArithmeticError, TypeError, ValueError, KeyError, AttributeError, RuntimeError) as error:
                 log.write('monitoring_warnings', {'episode_id': episode_id, 'reason': str(error)})
+        if all('resource_utilization' in row for row in rows):
+            summary['mean_resource_utilization'] = {
+                key: {node: math.fsum(row['resource_utilization'][key][node] for row in rows)/len(rows)
+                      for node in rows[0]['resource_utilization'][key]}
+                for key in ('cpu_by_node', 'edge_bandwidth_by_node')}
+            summary['mean_resource_utilization']['cloud_upload'] = math.fsum(
+                row['resource_utilization']['cloud_upload'] for row in rows)/len(rows)
         log.write('episodes', summary)
         return EpisodeOutcome(episode_id, 'completed', record, summary, motion_metrics)
     except (Exception, KeyboardInterrupt) as error:

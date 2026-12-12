@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import math
 import os
 import random
+from statistics import quantiles
 import sys
 import uuid
 
@@ -15,7 +16,7 @@ from experiments.artifacts import ExperimentLog, configuration_snapshot
 from experiments.episode import EpisodeOutcome, run_complete_episode
 from experiments.system import IntegratedSystem
 from experiments.training import train_complete_batches
-from training.batch_results import ATOMIC_BATCH_LAYOUT, COMMIT_NAME, committed_batches, latest_checkpoint, selected_checkpoint
+from training.batch_results import ATOMIC_BATCH_LAYOUT, COMMIT_NAME, committed_batches, latest_checkpoint, result_jsonl, selected_checkpoint
 from training.cache_mappo_training import FrozenCollectionBatch
 from training.mappo_checkpoint import training_identity
 from core.run_diagnostics import failure_details, write_failure
@@ -113,12 +114,33 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                 slots = sum(row['slots'] for row in records)
                 tasks = sum(row['tasks_evaluated'] for row in records)
                 cloud_tasks = sum(row['cloud_tasks'] for row in records)
+                task_delays = [task['completion_delay_s']
+                               for slot in result_jsonl(log.directory/'slots.jsonl')
+                               for task in slot['task_results'].values()]
+                if len(task_delays) != tasks or not task_delays:
+                    raise ConfigurationError('Independent EVALUATE task delays do not match settled task count')
+                resources = [row.get('mean_resource_utilization') for row in records]
+                if any(resource is None for resource in resources):
+                    raise ConfigurationError('Independent EVALUATE resource utilization is incomplete')
+                mean_resources = {
+                    key: {node: math.fsum(resource[key][node]*row['slots']
+                                          for row, resource in zip(records, resources))/slots
+                          for node in resources[0][key]}
+                    for key in ('cpu_by_node', 'edge_bandwidth_by_node')}
+                mean_resources['cloud_upload'] = math.fsum(
+                    resource['cloud_upload']*row['slots']
+                    for row, resource in zip(records, resources))/slots
                 summary['performance'] = {
                     'slots': slots, 'tasks': tasks,
                     'mean_normalized_task_delay': math.fsum(row['mean_normalized_delay'] * row['slots']
                                                             for row in records) / slots,
+                    'mean_slot_completion_delay_s': math.fsum(row['mean_completion_delay_s']*row['slots']
+                                                               for row in records)/slots,
                     'mean_task_completion_delay_s': math.fsum(row['mean_task_weighted_completion_delay_s']
                                                                * row['tasks_evaluated'] for row in records) / tasks,
+                    'mean_task_weighted_completion_delay_s': math.fsum(task_delays)/tasks,
+                    'p95_task_completion_delay_s': (quantiles(task_delays, n=100, method='inclusive')[94]
+                                                    if len(task_delays) > 1 else task_delays[0]),
                     'actual_cache_hit_rate': math.fsum(row['mean_actual_hit_rate'] * row['slots']
                                                        for row in records) / slots,
                     'expected_cache_hit_rate': math.fsum(row['mean_expected_hit_rate'] * row['slots']
@@ -128,6 +150,9 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                     'uav_control_events': sum(row['uav_events'] for row in records),
                     'uav_motion_intervals': sum(row['nonzero_motion_intervals'] for row in records),
                     'uav_total_distance_m': math.fsum(row['uav_total_distance_m'] for row in records),
+                    'uav_movement_cost': math.fsum(row['mean_uav_movement_cost']*row['slots']
+                                                   for row in records),
+                    'mean_resource_utilization': mean_resources,
                     'cloud_tasks': cloud_tasks, 'cloud_task_ratio': cloud_tasks / tasks,
                 }
             if joint_trial:

@@ -65,7 +65,7 @@ class IntegratedSystem:
                 torch.manual_seed(p['documents']['cache']['torch_random_seed'])
                 self.networks = CacheNetworks(p['node_ids'], p['uav_ids'], p['network'], topology_id=p['topology_id'])
 
-    def new_episode(self, batch, job, *, selection=False):
+    def new_episode(self, batch, job):
         """加载给定完整数据窗口，首槽仍使用原基准c(0)。"""
         p = self.settings
         split = p['splits'][job['split_id']]
@@ -85,7 +85,7 @@ class IntegratedSystem:
         system = p['documents']['system']
         request_identity = (system['data']['dataset_id'],job['split_id'],job['task_seed'],episode_identity(job))
         synthetic_prewarm = system.get('synthetic_request_prewarm')
-        prewarm_identity = request_identity if synthetic_prewarm and (selection or self.log_profile != 'training') else None
+        prewarm_identity = request_identity if synthetic_prewarm and self.log_profile != 'training' else None
         history_split_start = (episode_history_floor(job, split)
                                if p['episode_plan_path'] is not None or synthetic_prewarm else None)
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],

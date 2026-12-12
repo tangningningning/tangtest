@@ -470,7 +470,6 @@
     "torch_random_seed": 20261204,
     "complete_episodes_per_batch": 4,
     "checkpoint_interval_episodes": 8,
-    "selection_interval_episodes": 128,
     "training_semantics": "node_service_unmet_demand_event_gae_v1",
     "training_schedule": {
       "max_episodes": 500

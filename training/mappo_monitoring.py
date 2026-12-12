@@ -21,12 +21,17 @@ def episode_monitoring(rows, collector, record, motion):
     dwell = []
     added_per_change, removed_per_change = [], []
     service_frequency = Counter()
+    node_service_frequency = {node: Counter() for node in before}
     configurations = {node: Counter() for node in before}
+    service_started = {(node, service): 1 for node, cache in before.items()
+                       for service in TASK_TYPES if cache[service]}
+    service_dwell = {node: {service: [] for service in TASK_TYPES} for node in before}
     for row in rows:
         for node, cache in row['cache_by_node'].items():
             active = tuple(service for service in TASK_TYPES if cache[service])
             configurations[node][','.join(map(str, active))] += 1
             service_frequency.update(active)
+            node_service_frequency[node].update(active)
     for row in rows[1:]:
         slot = row['slot']
         for node in row['cache_changed_nodes']:
@@ -41,8 +46,10 @@ def episode_monitoring(rows, collector, record, motion):
                 counts['added' if new else 'removed'] += 1
                 if new:
                     added_here += 1
+                    service_started[node, service] = slot
                 else:
                     removed_here += 1
+                    service_dwell[node][service].append(slot-service_started.pop((node, service)))
                 previous = previous_change.get((node, service))
                 if previous is not None:
                     counts['reverse_within_8s'] += slot-previous <= 8
@@ -80,6 +87,8 @@ def episode_monitoring(rows, collector, record, motion):
                       if row['uav_lookahead'] and row['uav_lookahead'].get('predicted_gain') is not None]
     metrics = [row['training_monitoring'] for row in rows]
     resources = [m['resource_utilization'] for m in metrics]
+    outcomes = Counter(row['cache_signal']['outcome'] for row in rows if row.get('cache_signal'))
+    proposals = outcomes['committed']+outcomes['rejected_utility']
     monitoring = {
         'mean_resource_utilization': {
             name: {node: math.fsum(r[name][node] for r in resources)/len(resources) for node in resources[0][name]}
@@ -89,11 +98,20 @@ def episode_monitoring(rows, collector, record, motion):
             global_events=len(record.events), completed_dwell_count=len(dwell),
             completed_dwell_median_s=median(dwell) if dwell else None,
             service_deployment_node_slots={str(service): service_frequency[service] for service in TASK_TYPES},
+            node_service_deployment_slots={node: {str(service): histogram[service] for service in TASK_TYPES}
+                                           for node, histogram in node_service_frequency.items()},
             node_configuration_slots={node: dict(histogram) for node, histogram in configurations.items()},
+            completed_service_dwell_s_by_node={node: {str(service): {
+                'count': len(values), 'mean': math.fsum(values)/len(values), 'median': median(values)}
+                for service, values in by_service.items() if values}
+                for node, by_service in service_dwell.items()},
+            terminal_censored_service_dwell_s_by_node={node: {
+                str(service): rows[-1]['slot']+1-start for (owner, service), start in service_started.items()
+                if owner == node} for node in before},
             added_services_per_node_change=added_per_change,
             removed_services_per_node_change=removed_per_change,
-            candidate_outcomes=dict(Counter(row['cache_signal']['outcome'] for row in rows
-                                            if row.get('cache_signal'))),
+            candidate_outcomes=dict(outcomes),
+            candidate_utility_rejection_ratio=outcomes['rejected_utility']/proposals if proposals else None,
             terminal_censored_dwell_s_by_node={node: rows[-1]['slot']+1-start for node,start in config_started.items()},
             service_cache_probability={('local_request' if flag else 'no_local_request'): {
                 'observations': len(values), 'mean': math.fsum(values)/len(values) if values else None}

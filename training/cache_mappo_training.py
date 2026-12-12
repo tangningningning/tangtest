@@ -16,6 +16,8 @@ from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
 from simulation.cache_manager import observe_local_unmet_demand
 from simulation.task_generation import TASK_TYPES
 
+KL_STOP_MIN_VALID_SAMPLES = 30  # 单个动作事件不足以支撑批次级 KL 停止；按有效事件数执行大样本门槛。
+
 
 @dataclass(frozen=True)
 class TriggerParameters:
@@ -387,8 +389,17 @@ class CachePPOTrainer:
             for node in self.networks.node_ids} for episode in episodes)
         actor_samples = {node: sum(sum(mask[node]) for mask in valid_masks)
                          for node in self.networks.node_ids}
+        actor_episode_coverage = {node: sum(any(mask[node]) for mask in valid_masks)
+                                  for node in self.networks.node_ids}
+        kl_reliable = {node: actor_samples[node] >= KL_STOP_MIN_VALID_SAMPLES
+                       and actor_episode_coverage[node] >= 2 for node in self.networks.node_ids}
         sample_counts = {'actor_valid_samples_by_node': actor_samples,
                          'actor_valid_samples_total': sum(actor_samples.values()),
+                         'actor_valid_episode_count_by_node': actor_episode_coverage,
+                         'kl_stop_reliable_by_node': kl_reliable,
+                         'kl_insufficient_samples_by_node': {node: not kl_reliable[node]
+                                                             for node in self.networks.node_ids},
+                         'kl_stop_min_valid_samples': KL_STOP_MIN_VALID_SAMPLES,
                          'critic_valid_samples': count,
                          'actors_without_valid_samples': sum(value == 0 for value in actor_samples.values())}
         if count == 0:
@@ -435,6 +446,7 @@ class CachePPOTrainer:
         active_nodes = {node for node, samples in actor_samples.items() if samples}
         self.last_targets = targets
         summaries = []
+        stop_actors = []
         for _ in range(self.parameters.epochs):
             entropies = {node: [] for node in self.networks.node_ids}
             replayed = [
@@ -490,7 +502,7 @@ class CachePPOTrainer:
             if not math.isfinite(critic_norm):
                 raise ValueError('Non-finite Critic gradient')
             self.critic_optimizer.step()
-            ratio_max_by_node, ratio_p95_by_node = {}, {}
+            ratio_max_by_node, ratio_p95_by_node, episode_kl_by_node = {}, {}, {}
             with torch.no_grad():
                 post_replayed = [replay_episode(self.networks, episode, self.sizes, self.capacities)
                                  for episode in episodes]
@@ -500,14 +512,18 @@ class CachePPOTrainer:
                         clip_fraction_by_node[node] = 0.
                         ratio_max_by_node[node] = None
                         ratio_p95_by_node[node] = None
+                        episode_kl_by_node[node] = []
                         continue
-                    log_ratios = torch.stack([
-                        logp-old_logp for logs, old, masks in zip(post_replayed, old_logs, valid_masks)
-                        for logp, old_logp, valid in zip(logs[node], old[node], masks[node]) if valid])
+                    per_episode_log_ratios = [
+                        [logp-old_logp for logp, old_logp, valid in zip(logs[node], old[node], masks[node]) if valid]
+                        for logs, old, masks in zip(post_replayed, old_logs, valid_masks)]
+                    log_ratios = torch.stack([value for values in per_episode_log_ratios for value in values])
                     ratios = log_ratios.exp()
                     if not bool(torch.isfinite(ratios).all()):
                         raise ValueError(f'Non-finite post-update policy ratio for {node}')
                     approximate_kl_by_node[node] = float((ratios-1-log_ratios).mean())
+                    episode_kl_by_node[node] = [float((torch.stack(values).exp()-1-torch.stack(values)).mean())
+                                                for values in per_episode_log_ratios if values]
                     clip_fraction_by_node[node] = float(((ratios-1).abs() > self.parameters.clip_epsilon).float().mean())
                     ratio_max_by_node[node] = float(ratios.max())
                     ratio_p95_by_node[node] = float(torch.quantile(ratios, .95))
@@ -527,6 +543,7 @@ class CachePPOTrainer:
                 'entropy_by_node': entropy_by_node,
                 'approximate_kl': math.fsum(approximate_kl_by_node[node] for node in active_nodes)/actor_count if actor_count else 0.,
                 'approximate_kl_by_node': approximate_kl_by_node,
+                'approximate_kl_by_episode_by_node': episode_kl_by_node,
                 'clip_fraction': math.fsum(clip_fraction_by_node[node] for node in active_nodes)/actor_count if actor_count else 0.,
                 'clip_fraction_by_node': clip_fraction_by_node,
                 'ratio_max_by_node': ratio_max_by_node, 'ratio_p95_by_node': ratio_p95_by_node,
@@ -537,12 +554,17 @@ class CachePPOTrainer:
                                          for node, opt in self.actor_optimizers.items()},
                 'critic_learning_rate': self.critic_optimizer.param_groups[0]['lr'],
             })
-            if any(approximate_kl_by_node[node] > self.parameters.target_kl for node in active_nodes):
+            stop_actors = [node for node in active_nodes if kl_reliable[node]
+                           and approximate_kl_by_node[node] > self.parameters.target_kl
+                           and min(episode_kl_by_node[node]) > self.parameters.target_kl]
+            summaries[-1]['kl_stop_triggering_actors'] = sorted(stop_actors)
+            if stop_actors:
                 break
         return {'skipped': False, 'event_count': count, **sample_counts,
                 'advantage_statistics': advantage_statistics,
                 'actual_ppo_epochs': len(summaries), 'target_kl': self.parameters.target_kl,
-                'stopped_for_kl': len(summaries) < self.parameters.epochs,
+                'stopped_for_kl': bool(stop_actors) and len(summaries) < self.parameters.epochs,
+                'kl_stop_triggering_actors': sorted(stop_actors),
                 'actor_gradient_steps_by_node': {node: len(summaries) if node in active_nodes else 0
                                                  for node in self.networks.node_ids},
                 'critic_gradient_steps': len(summaries), 'epochs': summaries}
