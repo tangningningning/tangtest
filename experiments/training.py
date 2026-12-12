@@ -12,7 +12,7 @@ from core.run_diagnostics import failure_details, write_failure
 from core.system_configuration import ConfigurationError, load_policy
 from experiments.artifacts import ExperimentLog
 from experiments.episode import EpisodeOutcome, run_complete_episode
-from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, batch_directory, publish_batch
+from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, RECOVERY_NAME, COMMIT_NAME, batch_directory, publish_batch
 from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import FrozenCollectionBatch
 from training.mappo_checkpoint import (
@@ -201,16 +201,16 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                 if completed == len(jobs):
                     progress.stage = 'completed'
                 checkpoint_due = completed % checkpoint_interval == 0 or progress.stage == 'completed'
+                state_name = CHECKPOINT_NAME if checkpoint_due else RECOVERY_NAME
                 operation = 'batch_checkpoint_and_publication'
                 batch.sync()
-                if checkpoint_due:
-                    save_training_checkpoint(stage/CHECKPOINT_NAME, identity, trainer, progress,
-                        log_boundary={**boundary, 'snapshot_count': len(batch.snapshot_ids),
-                                      'local_log_files': sorted(batch.streams)})
-                    check = torch.load(stage/CHECKPOINT_NAME, map_location='cpu', weights_only=True)
-                    if (check['policy_fingerprint'] != updated_fingerprint
-                            or check['progress']['completed_episodes'] != completed):
-                        raise ValueError('Settled checkpoint does not match the candidate batch')
+                save_training_checkpoint(stage/state_name, identity, trainer, progress,
+                    log_boundary={**boundary, 'snapshot_count': len(batch.snapshot_ids),
+                                  'local_log_files': sorted(batch.streams)})
+                check = torch.load(stage/state_name, map_location='cpu', weights_only=True)
+                if (check['policy_fingerprint'] != updated_fingerprint
+                        or check['progress']['completed_episodes'] != completed):
+                    raise ValueError('Settled recovery state does not match the candidate batch')
                 batch.close()
                 publish_batch(stage, destination, progress, start=start, batch_id=batch_id,
                               fingerprint=updated_fingerprint,
@@ -220,8 +220,8 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                               checkpoint_saved=checkpoint_due, checkpoint_interval=checkpoint_interval,
                               ppo_update_opportunity=batch_number)
                 print_ppo(batch_number, batch_total, metrics)
+                checkpoint_path = destination/state_name
                 if checkpoint_due:
-                    checkpoint_path = destination/CHECKPOINT_NAME
                     saved_count += 1
                     print_progress(f'Checkpoint Saved | Episode: {completed:03d}/{len(jobs)}')
             except BaseException as error:

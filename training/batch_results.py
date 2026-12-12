@@ -9,6 +9,7 @@ import re
 
 ATOMIC_BATCH_LAYOUT = 'atomic_batch_v1'
 CHECKPOINT_NAME = 'training_checkpoint.pt'
+RECOVERY_NAME = 'recovery_checkpoint.pt'
 COMMIT_NAME = 'commit.json'
 _BATCH = re.compile(r'batch-[0-9]{6}')
 _EPISODE = re.compile(r'batch-(\d+)-episode-(\d+)')
@@ -43,6 +44,7 @@ def _commit(directory):
     record = json.loads(path.read_text(encoding='utf-8'))
     files = record['files']
     checkpoint_saved = record.get('checkpoint_saved', True)
+    recovery_saved = record.get('recovery_state_saved', False)
     interval = record.get('checkpoint_interval_episodes')
     if (record['layout'] != ATOMIC_BATCH_LAYOUT
             or record['run_id'] != directory.parent.parent.name
@@ -50,7 +52,10 @@ def _commit(directory):
             or record['completed_episodes'] <= record['start_episode']
             or not {'episodes.jsonl', 'training.jsonl'} <= files.keys()
             or type(checkpoint_saved) is not bool
+            or type(recovery_saved) is not bool
             or checkpoint_saved != (CHECKPOINT_NAME in files)
+            or recovery_saved != (RECOVERY_NAME in files)
+            or (checkpoint_saved and recovery_saved)
             or (interval is not None and (type(interval) is not int or interval < 1
                 or checkpoint_saved != (record['completed_episodes'] % interval == 0
                                         or record['stage'] == 'completed')))
@@ -79,10 +84,12 @@ def committed_batches(run):
 
 
 def latest_checkpoint(run):
-    """每个更新批次均提交日志，仅周期边界具有可恢复权重。"""
+    """返回最近已提交边界的周期检查点或中间批次恢复状态。"""
     for directory, record in reversed(committed_batches(run)):
         if record.get('checkpoint_saved', True):
             return directory / CHECKPOINT_NAME
+        if record.get('recovery_state_saved', False):
+            return directory / RECOVERY_NAME
     return None
 
 
@@ -91,12 +98,14 @@ def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint,
                   ppo_update_opportunity):
     """关闭日志和权重文件后发布同卷目录。批次目录名与其中的提交记录共同界定可见性。"""
     checkpoint = stage / CHECKPOINT_NAME
+    recovery = stage / RECOVERY_NAME
     if (destination.exists() or type(checkpoint_saved) is not bool
             or type(checkpoint_interval) is not int or checkpoint_interval < 1
             or type(ppo_update_opportunity) is not int or ppo_update_opportunity < 1
             or checkpoint_saved != (progress.completed_episodes % checkpoint_interval == 0
                                     or progress.stage == 'completed')
-            or checkpoint.is_file() != checkpoint_saved):
+            or checkpoint.is_file() != checkpoint_saved
+            or recovery.is_file() == checkpoint_saved):
         raise ValueError(f'Training batch cannot be published: {destination}')
     files = {}
     for path in sorted(stage.iterdir()):
@@ -129,6 +138,7 @@ def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint,
                    'ppo_updates': progress.ppo_updates,
                    'ppo_update_opportunity': ppo_update_opportunity,
                    'checkpoint_saved': checkpoint_saved,
+                   'recovery_state_saved': not checkpoint_saved,
                    'checkpoint_interval_episodes': checkpoint_interval,
                    'stage': progress.stage, 'policy_fingerprint': fingerprint,
                    'snapshot_count': snapshot_count, 'task_count': task_count, 'task_sha256': task_sha256,
@@ -184,7 +194,7 @@ def selected_checkpoint(path):
         current = latest_checkpoint(run)
         if current is None:
             raise ValueError(f'No complete training checkpoint yet: {run}')
-        if path != run and path.name != CHECKPOINT_NAME:
+        if path != run and path.name not in (CHECKPOINT_NAME, RECOVERY_NAME):
             raise ValueError(f'Invalid training checkpoint path: {path}')
         return current
     return path
@@ -196,8 +206,9 @@ def checkpoint_commit(path):
     if directory.parent.name != 'batches' or not _BATCH.fullmatch(directory.name):
         raise ValueError(f'Training checkpoint is outside a committed batch: {path}')
     record = _commit(directory)
-    if (path.name != CHECKPOINT_NAME or not record.get('checkpoint_saved', True)
-            or sha256_file(path) != record['files'][CHECKPOINT_NAME]['sha256']):
+    valid_name = (CHECKPOINT_NAME if record.get('checkpoint_saved', True) else RECOVERY_NAME)
+    if (path.name != valid_name or valid_name not in record['files']
+            or sha256_file(path) != record['files'][valid_name]['sha256']):
         raise ValueError(f'Training checkpoint digest mismatch: {path}')
     for batch, entry in committed_batches(directory.parent.parent):
         if entry['completed_episodes'] > record['completed_episodes']:

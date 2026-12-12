@@ -15,7 +15,7 @@ conda activate adaptive_cache_mec
 python -B -u -X utf8 simulation_runner.py train --config config/project_config.json --rollout-workers 2
 ```
 
-以上命令从冻结计划的第一回合初始化。正式训练执行 496 个 TRAIN 回合，每 4 回合采集同一版本策略的经验并调用一次现有 PPO 更新，共 124 次更新机会；每 8 回合保存完整的 `batches/batch-XXXXXX/training_checkpoint.pt`，共 62 个周期性检查点。无有效缓存经验时跳过梯度更新，但周期检查点仍保存完整状态。各 4 回合批次日志独立提交；中断恢复从最近的 8 回合检查点进入新运行目录，中间已提交但无检查点的批次不进入续训谱系。训练期间不执行 DEV 评价或模型选择。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
+以上命令从冻结计划的第一回合初始化。正式训练执行 496 个 TRAIN 回合，每 4 回合采集同一版本策略的经验并调用一次现有 PPO 更新，共 124 次更新机会；每 8 回合保存完整的 `batches/batch-XXXXXX/training_checkpoint.pt`，共 62 个周期性检查点。无有效缓存经验时跳过梯度更新，但周期检查点仍保存完整状态。各 4 回合批次日志独立提交；两个周期检查点之间的批次另存 `recovery_checkpoint.pt`，使用同一恢复载荷，避免重新执行已经提交的 4 个回合。训练期间不执行 DEV 评价或模型选择。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
 
 训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。全部 496 回合完成后保存唯一正式策略 `mappo_formal/cache_policy_final.pt`，并自动生成训练曲线。绘图失败不会影响已保存的模型和检查点。`--auto-plot` 可额外在每个已提交批次后刷新曲线。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。也可独立运行 `plot-training-results --run-dir results/model2/A1_10h/<run_id>`。图保存于运行目录的 `figures/`，原始值、尾随算术平均及窗口说明保存于 `plot_data/`；默认窗口为 20 个 Episode 和 5 次实际 PPO 更新。
 
@@ -88,7 +88,7 @@ python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 
 当前前瞻求解模式为 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 
-新运行每 4 回合把已结算日志发布到 `batches/batch-<累计训练回合数>/`，每第 2 个批次再写入完整检查点。目录中的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线读取已提交批次；续训从最近完整检查点恢复，可把运行目录或该检查点路径传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，不作为续训入口。
+新运行每 4 回合把已结算日志及恢复状态发布到 `batches/batch-<累计训练回合数>/`，每第 2 个批次写入正式完整检查点。目录中的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线读取已提交批次；续训从最近已提交的周期检查点或中间恢复状态继续，可把运行目录或该状态文件路径传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，不作为续训入口。
 
 `reports/archive/checkpoint_compat/` 中的文件记录历史实验的一次性迁移，仅供追溯。当前续训要求检查点身份与本次训练身份一致。
 
