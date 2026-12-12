@@ -167,7 +167,14 @@ class SlotTrace:
                            'system_utility', 'mean_completion_delay_s', 'normalized_mean_delay',
                            'expected_hit_rate', 'actual_hit_rate', 'cache_event', 'cache_update_applied', 'uav_event',
                            'cache_update_cost', 'previous_actual_movement_cost', 'interval_displacements',
-                           'snapshot_content_hash')
+                           'snapshot_content_hash', 'seconds_by_stage', 'previous_actual_node_loads',
+                           'uav_current_positions', 'uav_targets')
+            if motion.lookahead:
+                summary = motion.lookahead.get('search_summary') or {}
+                row['uav_comparison'] = {key: summary.get(key) for key in (
+                    'current_position_utility', 'previous_target_utility', 'selected_target_utility',
+                    'comparison_scope', 'forecast_gain', 'trajectory_cache_hits')}
+                slot_fields = (*slot_fields, 'uav_comparison')
             self.log.write('slots', {name: row[name] for name in (*slot_fields, 'cache_signal') if name in row})
         else:
             row['history_eligible_vehicle_count'] = len(extract_histories(slot)[0])

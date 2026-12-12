@@ -200,13 +200,9 @@ def print_ppo(number, total, metrics):
         return
     last = metrics['epochs'][-1]
     policy_losses = list(last['actor_losses'].values())
-    actor_norms = [norm for norm in last['actor_gradient_norms'].values() if norm is not None]
     print_progress(f'{heading} | Actor Loss: {_number(mean(policy_losses) if policy_losses else None, ".4f")}'
                    f' | Critic Loss: {last["critic_loss"]:.4f}'
-                   f' | Entropy: {last["entropy"]:.4f}'
-                   f' | ApproxKL: {last["approximate_kl"]:.6f}'
-                   f' | ClipFraction: {last["clip_fraction"]:.2%}'
-                   f' | GradNorm Actor/Critic: {_number(mean(actor_norms) if actor_norms else None, ".4f")}'
-                   f'/{_number(last["critic_gradient_norm"], ".4f")}'
-                   f' | LR Actor/Critic: {mean(last["actor_learning_rates"].values()):.3g}'
-                   f'/{last["critic_learning_rate"]:.3g} | Applied Updates: {metrics["ppo_update_count"]}')
+                   f' | KL Mean/Max: {last["approximate_kl"]:.6f}'
+                   f'/{max(last["approximate_kl_by_node"].values(), default=0.):.6f}'
+                   f' | EV: {_number(last["explained_variance"], ".4f")}'
+                   f' | Epochs: {metrics["actual_ppo_epochs"]}')

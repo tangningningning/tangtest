@@ -147,6 +147,8 @@ class GreedyForwardEvaluator(ForwardEvaluator):
         super().__init__(slot, demand, motion, total_slots, parameters, previous_labels, old_targets)
         self.greedy_work = GreedyWork()
         self.track_cache = {}
+        self.trajectory_results = {}
+        self.trajectory_cache_hits = 0
         self.link_cache = {}
         self.geometry_cache = {}
         self.gain_cache = {}
@@ -165,10 +167,18 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                                    for key, tasks in self.tasks.items()}
 
     def trajectory(self, targets, *, diagnostic=None):
+        # 此 evaluator 的位置、运动约束、旧目标与时域固定；只缓存完整相同目标。
+        key = tuple((node, tuple(targets[node])) for node in sorted(targets))
+        if diagnostic is None and key in self.trajectory_results:
+            self.trajectory_cache_hits += 1
+            return self.trajectory_results[key]
         positions = {node.node_id: node.position_xy_m for node in self.slot.uavs}
-        return joint_trajectory(positions, targets, self.total_slots, self.slot.slot, self.motion,
+        result = joint_trajectory(positions, targets, self.total_slots, self.slot.slot, self.motion,
                                 self.old_targets, self.demand.horizon, track_cache=self.track_cache,
                                 diagnostic=diagnostic)
+        if diagnostic is None:
+            self.trajectory_results[key] = result
+        return result
 
     def step_inputs(self, tau):
         if tau not in self.predictive_step_inputs:
@@ -298,7 +308,7 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                 energy = math.fsum(self.motion.energy_j_per_meter_by_node[node]*math.dist(path[step-1][node], point)
                                    for node, point in path[step].items() if point != path[step-1][node])
                 detail.append(dict(step=step, expected_hit=expected, normalized_delay=sum(delays)/p.scenario_count,
-                    scenario_utilities=[hit_term - weights.alpha_delay*delay - move_term for delay in delays],
+                    scenario_utilities=[hit_term - p.utility_weights.alpha_delay*delay - move_term for delay in delays],
                     forecast_completion_delay_s=sum(completion_seconds)/p.scenario_count,
                     weighted_hit=hit_term, weighted_delay=delay_term, weighted_cache_cost=0.,
                     movement_energy_j=energy, movement_cost=interval_cost, weighted_movement_cost=move_term))

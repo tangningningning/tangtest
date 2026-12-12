@@ -16,8 +16,6 @@ from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
 from simulation.cache_manager import observe_local_unmet_demand
 from simulation.task_generation import TASK_TYPES
 
-KL_STOP_MIN_VALID_SAMPLES = 30  # 单个动作事件不足以支撑批次级 KL 停止；按有效事件数执行大样本门槛。
-
 
 @dataclass(frozen=True)
 class TriggerParameters:
@@ -295,13 +293,15 @@ def validate_lambda_gae(value):
         raise ValueError('lambda_gae must be explicitly configured in [0,1]')
 
 
-def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False, *, entropy_by_node=None):
+def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False, *, entropy_by_node=None, nodes=None):
     """从零状态重算完整循环计算图，保持已采样动作不变。"""
     if not episode.terminal:
         raise ValueError('Need a complete terminal episode')
     events = {event.slot: event for event in episode.events}
     result = {node: [] for node in networks.node_ids}
     for node, actor in networks.actors.items():
+        if nodes is not None and node not in nodes:
+            continue
         state = actor.zero_state()
         inputs = episode.local_inputs[node]
         if len(inputs) != len(episode.rewards):
@@ -391,15 +391,12 @@ class CachePPOTrainer:
                          for node in self.networks.node_ids}
         actor_episode_coverage = {node: sum(any(mask[node]) for mask in valid_masks)
                                   for node in self.networks.node_ids}
-        kl_reliable = {node: actor_samples[node] >= KL_STOP_MIN_VALID_SAMPLES
-                       and actor_episode_coverage[node] >= 2 for node in self.networks.node_ids}
         sample_counts = {'actor_valid_samples_by_node': actor_samples,
                          'actor_valid_samples_total': sum(actor_samples.values()),
                          'actor_valid_episode_count_by_node': actor_episode_coverage,
-                         'kl_stop_reliable_by_node': kl_reliable,
-                         'kl_insufficient_samples_by_node': {node: not kl_reliable[node]
-                                                             for node in self.networks.node_ids},
-                         'kl_stop_min_valid_samples': KL_STOP_MIN_VALID_SAMPLES,
+                         'kl_estimate_single_sample_by_node': {node: value == 1 for node, value in actor_samples.items()},
+                         'kl_estimate_single_episode_by_node': {node: actor_episode_coverage[node] == 1
+                                                                for node in actor_samples},
                          'critic_valid_samples': count,
                          'actors_without_valid_samples': sum(value == 0 for value in actor_samples.values())}
         if count == 0:
@@ -407,17 +404,21 @@ class CachePPOTrainer:
                     'actor_gradient_steps_by_node': dict.fromkeys(actor_samples, 0),
                     'critic_gradient_steps': 0}
         # 修改任何参数前先核对采集动作的概率。
+        initial_kl = {node: [] for node in self.networks.node_ids}
         with torch.no_grad():
-            for episode in episodes:
+            for episode, valid in zip(episodes, valid_masks):
                 for event in episode.events:
                     value = float(self.networks.critic(event.global_state))
                     if not math.isclose(value,event.old_value,abs_tol=1e-5,rel_tol=1e-5):
                         raise ValueError('Old Critic value does not match frozen pre-action state')
                 replayed = replay_episode(self.networks, episode, self.sizes, self.capacities, True)
                 for node in self.networks.node_ids:
-                    for logp, event in zip(replayed[node], episode.events):
+                    for index, (logp, event) in enumerate(zip(replayed[node], episode.events)):
                         if not math.isclose(float(logp), event.old_log_probabilities[node], abs_tol=1e-5, rel_tol=1e-5):
                             raise ValueError('Old log probability differs from actual sampled action')
+                        if valid[node][index]:
+                            log_ratio = logp-event.old_log_probabilities[node]
+                            initial_kl[node].append(float(log_ratio.exp()-1-log_ratio))
         # 优化前只构造一次不可变目标及旧概率副本，所有轮次共用。
         targets = tuple(event_gae_targets(e,self.parameters.lambda_gae) for e in episodes)
         raw_advantages = [target.advantage for episode_targets, masks in zip(targets, valid_masks)
@@ -447,10 +448,15 @@ class CachePPOTrainer:
         self.last_targets = targets
         summaries = []
         stop_actors = []
+        actor_steps = dict.fromkeys(actor_samples, 0)
+        stopped_nodes = set()
+        final_actor_stats = {}
+        critic_before = self._critic_statistics(episodes, targets)
+        td = [target.td_residual for row in targets for target in row]
         for _ in range(self.parameters.epochs):
             entropies = {node: [] for node in self.networks.node_ids}
             replayed = [
-                replay_episode(self.networks, episode, self.sizes, self.capacities, entropy_by_node=entropies)
+                replay_episode(self.networks, episode, self.sizes, self.capacities, entropy_by_node=entropies, nodes=active_nodes)
                 for episode in episodes
             ]
             actor_losses = {}
@@ -464,7 +470,6 @@ class CachePPOTrainer:
                     clip_fraction_by_node[node] = 0.
                     continue
                 terms = []
-                log_ratios = []
                 for logs, advantages, old, masks in zip(replayed, normalized_targets, old_logs, valid_masks):
                     for logp, advantage_value, old_logp, valid in zip(logs[node], advantages, old[node], masks[node]):
                         if not valid:
@@ -486,6 +491,7 @@ class CachePPOTrainer:
                     raise ValueError(f'Non-finite Actor gradient for {node}')
                 actor_gradient_norms[node] = norm
                 optimizer.step()
+                actor_steps[node] += 1
                 actor_losses[node] = float(loss.detach())
             errors = []
             for episode, episode_targets in zip(episodes,targets):
@@ -504,15 +510,16 @@ class CachePPOTrainer:
             self.critic_optimizer.step()
             ratio_max_by_node, ratio_p95_by_node, episode_kl_by_node = {}, {}, {}
             with torch.no_grad():
-                post_replayed = [replay_episode(self.networks, episode, self.sizes, self.capacities)
+                post_replayed = [replay_episode(self.networks, episode, self.sizes, self.capacities, nodes=active_nodes)
                                  for episode in episodes]
                 for node in self.networks.node_ids:
                     if node not in active_nodes:
-                        approximate_kl_by_node[node] = 0.
-                        clip_fraction_by_node[node] = 0.
-                        ratio_max_by_node[node] = None
-                        ratio_p95_by_node[node] = None
-                        episode_kl_by_node[node] = []
+                        cached = final_actor_stats.get(node, {})
+                        approximate_kl_by_node[node] = cached.get('kl', 0.)
+                        clip_fraction_by_node[node] = cached.get('clip', 0.)
+                        ratio_max_by_node[node] = cached.get('max')
+                        ratio_p95_by_node[node] = cached.get('p95')
+                        episode_kl_by_node[node] = cached.get('episode_kl', [])
                         continue
                     per_episode_log_ratios = [
                         [logp-old_logp for logp, old_logp, valid in zip(logs[node], old[node], masks[node]) if valid]
@@ -527,6 +534,9 @@ class CachePPOTrainer:
                     clip_fraction_by_node[node] = float(((ratios-1).abs() > self.parameters.clip_epsilon).float().mean())
                     ratio_max_by_node[node] = float(ratios.max())
                     ratio_p95_by_node[node] = float(torch.quantile(ratios, .95))
+                    final_actor_stats.setdefault(node, {})['kl_standard_error'] = (
+                        float((ratios-1-log_ratios).std(unbiased=True)/math.sqrt(len(ratios)))
+                        if len(ratios) > 1 else None)
                 values = torch.stack([self.networks.critic(event.global_state).detach()
                                       for episode in episodes for event in episode.events]).float()
                 value_targets = values.new_tensor([target.value_target for episode_targets in targets
@@ -534,17 +544,22 @@ class CachePPOTrainer:
                 target_variance = torch.var(value_targets, unbiased=False)
                 explained_variance = (float(1-torch.var(values-value_targets, unbiased=False)/target_variance)
                                       if float(target_variance) > 1e-12 else None)
-            entropy_by_node = {node: math.fsum(values)/len(values) if values else 0.
+            entropy_by_node = {node: (math.fsum(values)/len(values) if values else
+                                     final_actor_stats.get(node, {}).get('entropy', 0.))
                                for node, values in entropies.items()}
-            actor_count = len(active_nodes)
+            sampled_nodes = {node for node, samples in actor_samples.items() if samples}
+            actor_count = len(sampled_nodes)
             summaries.append({
-                'actor_losses': actor_losses, 'critic_loss': float(critic_loss.detach()),
-                'entropy': math.fsum(entropy_by_node[node] for node in active_nodes)/actor_count if actor_count else 0.,
+                'actor_losses': {**{node: row['loss'] for node, row in final_actor_stats.items()
+                                   if 'loss' in row}, **actor_losses},
+                'actor_optimized_nodes': sorted(active_nodes),
+                'critic_loss': float(critic_loss.detach()),
+                'entropy': math.fsum(entropy_by_node[node] for node in sampled_nodes)/actor_count if actor_count else 0.,
                 'entropy_by_node': entropy_by_node,
-                'approximate_kl': math.fsum(approximate_kl_by_node[node] for node in active_nodes)/actor_count if actor_count else 0.,
+                'approximate_kl': math.fsum(approximate_kl_by_node[node] for node in sampled_nodes)/actor_count if actor_count else 0.,
                 'approximate_kl_by_node': approximate_kl_by_node,
                 'approximate_kl_by_episode_by_node': episode_kl_by_node,
-                'clip_fraction': math.fsum(clip_fraction_by_node[node] for node in active_nodes)/actor_count if actor_count else 0.,
+                'clip_fraction': math.fsum(clip_fraction_by_node[node] for node in sampled_nodes)/actor_count if actor_count else 0.,
                 'clip_fraction_by_node': clip_fraction_by_node,
                 'ratio_max_by_node': ratio_max_by_node, 'ratio_p95_by_node': ratio_p95_by_node,
                 'explained_variance': explained_variance,
@@ -554,17 +569,49 @@ class CachePPOTrainer:
                                          for node, opt in self.actor_optimizers.items()},
                 'critic_learning_rate': self.critic_optimizer.param_groups[0]['lr'],
             })
-            stop_actors = [node for node in active_nodes if kl_reliable[node]
-                           and approximate_kl_by_node[node] > self.parameters.target_kl
-                           and min(episode_kl_by_node[node]) > self.parameters.target_kl]
+            stop_actors = [node for node in active_nodes
+                           if approximate_kl_by_node[node] > self.parameters.target_kl]
             summaries[-1]['kl_stop_triggering_actors'] = sorted(stop_actors)
-            if stop_actors:
-                break
+            for node in active_nodes:
+                final_actor_stats[node] = {
+                    'kl_standard_error': final_actor_stats[node]['kl_standard_error'],
+                    'kl': approximate_kl_by_node[node], 'clip': clip_fraction_by_node[node],
+                    'max': ratio_max_by_node[node], 'p95': ratio_p95_by_node[node],
+                    'episode_kl': episode_kl_by_node[node],
+                    'entropy': entropy_by_node[node], 'loss': actor_losses[node],
+                    'gradient_norm': actor_gradient_norms[node],
+                }
+            stopped_nodes.update(stop_actors)
+            active_nodes.difference_update(stop_actors)
+        critic_after = self._critic_statistics(episodes, targets)
         return {'skipped': False, 'event_count': count, **sample_counts,
                 'advantage_statistics': advantage_statistics,
+                'critic_before': critic_before, 'critic_after': critic_after,
+                'td_residual_mean': math.fsum(td)/len(td),
+                'td_residual_std': float(torch.tensor(td, dtype=torch.float64).std(unbiased=False)),
                 'actual_ppo_epochs': len(summaries), 'target_kl': self.parameters.target_kl,
-                'stopped_for_kl': bool(stop_actors) and len(summaries) < self.parameters.epochs,
-                'kl_stop_triggering_actors': sorted(stop_actors),
-                'actor_gradient_steps_by_node': {node: len(summaries) if node in active_nodes else 0
-                                                 for node in self.networks.node_ids},
+                'stopped_for_kl': bool(stopped_nodes),
+                'kl_stop_triggering_actors': sorted(stopped_nodes),
+                'kl_stop_reason_by_node': {node: ('target_kl_exceeded' if node in stopped_nodes else
+                    'no_valid_samples' if not actor_samples[node] else 'epoch_budget_completed')
+                    for node in actor_samples},
+                'actor_final_statistics': final_actor_stats,
+                'actor_kl_before_by_node': {node: math.fsum(values)/len(values) if values else None
+                                          for node, values in initial_kl.items()},
+                'actor_actual_epochs_by_node': actor_steps,
+                'actor_gradient_steps_by_node': actor_steps,
                 'critic_gradient_steps': len(summaries), 'epochs': summaries}
+
+    def _critic_statistics(self, episodes, targets):
+        with torch.no_grad():
+            values = torch.stack([self.networks.critic(event.global_state).detach()
+                                  for episode in episodes for event in episode.events]).double()
+            expected = values.new_tensor([t.value_target for row in targets for t in row])
+            variance = expected.var(unbiased=False)
+            return {'mse': float((values-expected).square().mean()),
+                    'explained_variance': (float(1-(values-expected).var(unbiased=False)/variance)
+                                           if float(variance) > 1e-12 else None),
+                    'prediction_mean': float(values.mean()),
+                    'prediction_std': float(values.std(unbiased=False)),
+                    'target_mean': float(expected.mean()),
+                    'target_std': float(expected.std(unbiased=False))}

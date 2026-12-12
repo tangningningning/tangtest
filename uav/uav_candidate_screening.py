@@ -239,6 +239,10 @@ def select_adaptive_targets(optimizer, slot, forecast, old_targets):
             exact_seconds=baseline_seconds+count('exact_seconds', attempts), ga_calls=evaluator.work.ga_solver_entry_calls,
             greedy_work=asdict(evaluator.greedy_work), search_seconds=perf_counter()-started,
             proxy_bound_cache_hits=evaluator.screening_proxy.bound_cache_hits if evaluator.screening_proxy else 0,
+            trajectory_cache_hits=getattr(evaluator, 'trajectory_cache_hits', 0),
+            current_position_utility=position_score, previous_target_utility=old_score,
+            selected_target_utility=score,
+            comparison_scope='same_frozen_forecast_scenarios_not_actual_counterfactual',
             forecast_gain=score-max(x for x in (position_score, old_score) if x is not None) if score is not None else None,
             rounds=attempts, upper_bound_validation_error=proof_error, upper_bound_setup_error=proxy_setup_error)
         if diagnostic is not None:

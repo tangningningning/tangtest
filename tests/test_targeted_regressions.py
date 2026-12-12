@@ -366,7 +366,7 @@ class CacheTriggerRegression(unittest.TestCase):
         networks = SimpleNamespace(node_ids=nodes, actors=actors, critic=lambda _state: torch.zeros(()))
         environment = PreviewEnvironment()
         runner = object.__new__(CacheEpisodeRunner)
-        runner.batch = SimpleNamespace(fingerprint='fixture')
+        runner.batch = SimpleNamespace(fingerprint='fixture', deterministic=False)
         runner.environment = environment
         runner.networks = networks
         runner.sizes = sizes
