@@ -392,17 +392,6 @@
     },
     "execution": {
       "episodes_by_mode": {
-        "run": [
-          {
-            "split_id": "development_1h",
-            "window_time_s": [
-              22201,
-              22260
-            ],
-            "task_seed": 20261203,
-            "torch_seed": 20261203
-          }
-        ],
         "train": null,
         "evaluate": null
       },

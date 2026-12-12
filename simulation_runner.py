@@ -157,18 +157,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description='Model 2 integrated system', formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            'Online experiments: train (fixed TRAIN batches), run (development replay),\n'
-            '  evaluate (independent final evaluation).\n'
+            'Online experiments: train (fixed TRAIN batches), evaluate (independent final evaluation).\n'
             'Read-only admission: validate. Experiment diagnostics: ga-snapshot, joint-trial (no PPO).\n'
             'Offline preparation: prepare-run-inputs, prepare-task-arrivals, verify-a1,\n'
             '  prepare-informer-data, train-informer, generate-network, generate-a1-demand,\n'
             '  generate-a1-10h. Offline result analysis: plot-training-results.'))
-    parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'run', 'train', 'evaluate', 'joint-trial',
+    parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'train', 'evaluate', 'joint-trial',
                                                      *OFFLINE_COMMANDS),
                         default='validate')
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
     parser.add_argument('--config', help=f'The unique formal configuration: {DEFAULT_PROJECT_CONFIG}')
-    parser.add_argument('--for-mode', choices=('ga', 'run', 'train', 'evaluate'))
+    parser.add_argument('--for-mode', choices=('ga', 'train', 'evaluate'))
     parser.add_argument('--snapshot-slot', type=int)
     parser.add_argument('--static-initial-cache', action='store_true')
     parser.add_argument('--max-train-batches', type=int)
@@ -180,7 +179,7 @@ def main(argv=None):
     parser.add_argument('--auto-plot', action=argparse.BooleanOptionalAction,
                         help='Refresh MAPPO figures after each batch; final figures are always generated')
     parser.add_argument('--diagnostics', action='store_true',
-                        help='Save full diagnostics during train, run or evaluate (default for joint-trial)')
+                        help='Save full diagnostics during train or evaluate (default for joint-trial)')
     parser.add_argument('--rollout-workers', type=int, default=1,
                         help='Independent CPU processes collecting frozen MAPPO episodes')
     args = parser.parse_args(argv)
@@ -192,8 +191,8 @@ def main(argv=None):
         parser.error('Batch limits and checkpoint resume require train mode')
     if args.mode != 'train' and args.auto_plot is not None:
         parser.error('--auto-plot and --no-auto-plot require train mode')
-    if args.diagnostics and args.mode not in ('train', 'run', 'evaluate', 'joint-trial'):
-        parser.error('--diagnostics requires train, run, evaluate or joint-trial')
+    if args.diagnostics and args.mode not in ('train', 'evaluate', 'joint-trial'):
+        parser.error('--diagnostics requires train, evaluate or joint-trial')
     if args.rollout_workers < 1 or (args.mode != 'train' and args.rollout_workers != 1):
         parser.error('--rollout-workers must be positive and parallel rollout requires train mode')
     if args.max_train_batches is not None and args.max_train_batches < 1:
@@ -207,7 +206,7 @@ def main(argv=None):
         parser.error('ga-snapshot requires --snapshot-slot')
     if args.mode != 'ga-snapshot' and (args.snapshot_slot is not None or args.static_initial_cache):
         parser.error('Snapshot options require ga-snapshot mode')
-    target_mode = {'validate': args.for_mode or 'run', 'ga-snapshot': 'ga', 'joint-trial': 'train'}.get(args.mode, args.mode)
+    target_mode = {'validate': args.for_mode or 'train', 'ga-snapshot': 'ga', 'joint-trial': 'train'}.get(args.mode, args.mode)
     if args.policy_checkpoint is not None and target_mode != 'evaluate':
         parser.error('--policy-checkpoint requires evaluate or validate --for-mode evaluate')
     validation = validate_configuration(args.project_root, args.config,

@@ -19,20 +19,19 @@ python -B -u -X utf8 simulation_runner.py train --config config/project_config.j
 
 训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。全部 496 回合完成后保存唯一正式策略 `mappo_formal/cache_policy_final.pt`，并自动生成训练曲线。绘图失败不会影响已保存的模型和检查点。`--auto-plot` 可额外在每个已提交批次后刷新曲线。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。也可独立运行 `plot-training-results --run-dir results/model2/A1_10h/<run_id>`。图保存于运行目录的 `figures/`，原始值、尾随算术平均及窗口说明保存于 `plot_data/`；默认窗口为 20 个 Episode 和 5 次实际 PPO 更新。
 
-### 开发回放与独立评价
+### 独立评价
 
 先运行只读预检。
 
 ```powershell
-python -B -X utf8 simulation_runner.py validate --for-mode run
 python -B -X utf8 simulation_runner.py validate --for-mode evaluate --policy-checkpoint results/model2/A1_10h/<run_id>/mappo_formal/cache_policy_final.pt
 ```
 
-独立评价需明确指定最终策略。当前 `runtime.policy.checkpoint_path` 为空；`evaluate` 的 `--policy-checkpoint` 指向已完成训练运行的 `mappo_formal/cache_policy_final.pt`，同目录有 `metadata.json`。开发回放 `run` 使用正式配置中的策略路径。
+独立评价需明确指定最终策略。当前 `runtime.policy.checkpoint_path` 为空；`evaluate` 的 `--policy-checkpoint` 指向已完成训练运行的 `mappo_formal/cache_policy_final.pt`，同目录有 `metadata.json`。
 
-正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
+正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
 
-`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的前 60 秒（22201–22260 s），任务和 Torch 种子均登记为 20261203。冻结计划中的历史 `selection` 20 个回合继续保存在数据文件中，正式 TRAIN 不读取或执行。独立最终评价使用 `evaluate` 的 20 个回合。两种回放默认保留任务分配、通信与计算时延、CPU 分配和命中率，均可用 `--diagnostics` 完整记录。
+冻结计划中的历史 `selection` 20 个回合继续保存在数据文件中，正式 TRAIN 不读取或执行。独立最终评价使用 `evaluate` 的 20 个回合，默认保留任务分配、通信与计算时延、CPU 分配和命中率，可用 `--diagnostics` 完整记录。独立开发回放 `run` 已退出正式命令入口。
 
 对应预检显示 `ready=true` 后，使用以下命令。
 
@@ -61,7 +60,7 @@ python -B -u -X utf8 simulation_runner.py evaluate --policy-checkpoint results/m
 
 | 类别 | 入口 |
 | --- | --- |
-| 正式实验 | `train` 负责固定 TRAIN 批次，`run` 负责开发回放，`evaluate` 负责独立评价 |
+| 正式实验 | `train` 负责固定 TRAIN 批次，`evaluate` 负责独立评价 |
 | 预检与诊断 | `validate` 只读检查，`ga-snapshot` 用于静态初始缓存基准，`joint-trial` 用于完整诊断且无 PPO 更新 |
 | 离线制备 | `prepare-run-inputs`、`prepare-task-arrivals`、`verify-a1`、`prepare-informer-data`、`train-informer`、`generate-network`、`generate-a1-demand`、`generate-a1-10h` |
 | 离线结果分析 | `plot-training-results` |

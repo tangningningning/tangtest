@@ -54,7 +54,7 @@ class IntegratedSystem:
             self.uav_solver_mode = forward.get('joint_trial_solver_mode')
             if self.uav_solver_mode != ADAPTIVE_UAV_SOLVER:
                 raise ConfigurationError(f'Joint trial explicitly requires {ADAPTIVE_UAV_SOLVER} in the project configuration')
-        if validation.mode in ('run', 'evaluate'):
+        if validation.mode == 'evaluate':
             policy = p['policy_networks']
             if (policy is None or p['policy_metadata'] is None
                     or policy.fingerprint() != p['policy_metadata']['policy_fingerprint']):
@@ -69,18 +69,8 @@ class IntegratedSystem:
         """加载给定完整数据窗口，首槽仍使用原基准c(0)。"""
         p = self.settings
         split = p['splits'][job['split_id']]
-        archive = p.get('task_arrival_archive')
         provenance = snapshot_provenance(p)
         window = episode_window(job, split)
-        if archive is not None:
-            from preparation.prepare_task_arrivals import FrozenTaskSource
-            manifest = archive['manifest']
-            if (job['split_id'] != manifest['source_split']['id'] or job['task_seed'] != manifest['task_seed']
-                or window[0] != manifest['source_split']['start_time_s']):
-                raise ConfigurationError('Development episode does not match the registered frozen task source')
-            task_source = FrozenTaskSource(archive)
-        else:
-            task_source = None
         urban = p['communication'].parameters.urban
         system = p['documents']['system']
         request_identity = (system['data']['dataset_id'],job['split_id'],job['task_seed'],episode_identity(job))
@@ -89,7 +79,7 @@ class IntegratedSystem:
         history_split_start = (episode_history_floor(job, split)
                                if p['episode_plan_path'] is not None or synthetic_prewarm else None)
         env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
-            observation_window_time_s=window, frozen_task_source=task_source,
+            observation_window_time_s=window, frozen_task_source=None,
             history_split_start_time_s=history_split_start,
             urban_propagation=urban, request_prewarm_identity=prewarm_identity,
             **deepcopy(p['environment_kwargs']))
@@ -100,7 +90,7 @@ class IntegratedSystem:
                 p['topology'].cache_reference_times_s_by_node, communication=p['communication'],
                 service_references=p['reference_provider'].service_reference_times_s)
             forward = uav['forward_evaluation']
-            dataset_id = archive['manifest']['dataset_id'] if archive else p['documents']['system']['data']['dataset_id']
+            dataset_id = p['documents']['system']['data']['dataset_id']
             identity_context = {'dataset_id': dataset_id,
                 'topology_id': p['topology_id'],
                 'episode_id': episode_identity(job)}

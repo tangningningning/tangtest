@@ -551,15 +551,15 @@ def required_model2_topology_issues(topology):
     return issues
 
 
-def validate_configuration(root, config_path=None, mode='run', *, train_episodes=None,
+def validate_configuration(root, config_path=None, mode='train', *, train_episodes=None,
                            policy_checkpoint=None):
     """只检查文件、参数和几何，不推进环境，不执行GA或训练。"""
     if config_path is None:
         config_path = DEFAULT_PROJECT_CONFIG
     result = ValidationResult(mode)
     standalone = mode == 'ga'
-    if mode not in ('ga', 'run', 'train', 'evaluate'):
-        result.issues.append('Validation target must be ga, run, train or evaluate')
+    if mode not in ('ga', 'train', 'evaluate'):
+        result.issues.append('Validation target must be ga, train or evaluate')
         return result
     if train_episodes is not None and (mode != 'train' or type(train_episodes) is not int or train_episodes < 1):
         result.issues.append('train_episodes requires train mode and a positive integer')
@@ -898,7 +898,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                 else:
                     jobs = jobs[:train_episodes]
             jobs = [dict(job) if isinstance(job, dict) else job for job in jobs]
-        role = {'train': 'train', 'evaluate': 'evaluate', 'run': 'development'}.get(mode)
+        role = {'train': 'train', 'evaluate': 'evaluate'}.get(mode)
         identities = []
         for index, job in enumerate(jobs):
             prefix = f'execution.episodes_by_mode.{mode}[{index}]'
@@ -921,12 +921,6 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                 issues.append(f'{prefix}.torch_seed: explicit valid Torch integer required')
             if invalid_task_seed or invalid_torch_seed:
                 continue
-            if mode == 'run' and experiment is not None:
-                arrival = experiment['task_arrivals']
-                if job['split_id'] != arrival['split_id'] or job['task_seed'] != arrival['task_seed']:
-                    issues.append(f'{prefix}: development run must use the registered frozen split and task seed')
-                elif window[0] != split['start_time_s']:
-                    issues.append(f'{prefix}.window_time_s: frozen replay must start at the registered first slot')
             # 同一个完整区间的省略写法与显式写法使用同一身份。
             if list(window) == [split['start_time_s'], split['end_time_s']]:
                 job.pop('window_time_s', None)
@@ -949,7 +943,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                         node_ids=node_ids, uav_ids=uav_ids,
                         trajectory_inputs=trajectory_inputs,
                         sizes=dict(env.cache_service_sizes_bit), capacities={n.node_id: n.cache_capacity_bit for n in env.edge_nodes})
-        if experiment is not None and mode in ('ga', 'run'):
+        if experiment is not None and mode == 'ga':
             try:
                 archive, fingerprints = validate_arrival_archive(
                     root, experiment['task_arrivals'], manifest, manifest_path, docs['baseline'], topology)
@@ -1023,7 +1017,7 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                            'training_environment_sha256': environment_digest}
     policy_path = policy_meta = policy_networks = None
     policy_inputs = {}
-    if mode in ('run', 'evaluate'):
+    if mode == 'evaluate':
         try:
             policy_path = resolved_path(root, system.get('policy', {}).get('checkpoint_path'))
             if network is None or 'node_ids' not in prepared or 'splits' not in prepared:
