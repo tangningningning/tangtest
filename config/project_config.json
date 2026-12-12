@@ -446,11 +446,12 @@
     },
     "ppo": {
       "clip_epsilon": 0.2,
-      "actor_learning_rate": 0.0003,
+      "actor_learning_rate": 0.0001,
       "critic_learning_rate": 0.0003,
       "epochs": 10,
       "lambda_gae": 1.0,
-      "gradient_clip_norm": 0.5
+      "gradient_clip_norm": 0.5,
+      "target_kl": 0.02
     },
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
@@ -467,7 +468,9 @@
       ]
     },
     "torch_random_seed": 20261204,
-    "complete_episodes_per_batch": 8,
+    "complete_episodes_per_batch": 4,
+    "checkpoint_interval_episodes": 8,
+    "selection_interval_episodes": 128,
     "training_semantics": "node_service_unmet_demand_event_gae_v1",
     "training_schedule": {
       "max_episodes": 500

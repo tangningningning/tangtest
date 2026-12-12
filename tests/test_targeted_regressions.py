@@ -145,19 +145,18 @@ class SolverRegression(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'No settled hit rates for slot 2'):
             collector.settled_hit_rates(2)
 
-    def test_terminal_training_checkpoint_cannot_republish_formal_policy(self):
+    def test_unsupported_training_checkpoint_stage_is_rejected(self):
         from core.system_configuration import ConfigurationError
         from experiments.training import train_complete_batches
 
-        system = SimpleNamespace(settings={'jobs': [{}], 'training_schedule': SimpleNamespace(evaluation_interval_episodes=1)},
+        system = SimpleNamespace(settings={'jobs': [{}]},
                                  make_trainer=Mock())
         log = Mock()
-        for stage in ('completed', 'early_stopped'):
-            with patch('experiments.training.restore_training_checkpoint', return_value=SimpleNamespace(stage=stage)), \
-                    patch('experiments.training.publish_selected_policy') as publish:
-                with self.assertRaisesRegex(ConfigurationError, 'terminal training checkpoint'):
-                    train_complete_batches(system, log, {'batch_size': 1}, resume_train_checkpoint=Path('unused.pt'))
-                publish.assert_not_called()
+        with patch('experiments.training.restore_training_checkpoint', return_value=SimpleNamespace(stage='early_stopped')):
+            with self.assertRaisesRegex(ConfigurationError, 'terminal training checkpoint'):
+                train_complete_batches(system, log,
+                    {'batch_size': 1, 'checkpoint_interval_episodes': 1, 'selection_interval_episodes': 1},
+                    resume_train_checkpoint=Path('unused.pt'))
         log.write.assert_not_called()
 
     def test_ga_population_unique_cloud_and_greedy(self):

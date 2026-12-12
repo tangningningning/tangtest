@@ -15,7 +15,7 @@ from experiments.artifacts import ExperimentLog, configuration_snapshot
 from experiments.episode import EpisodeOutcome, run_complete_episode
 from experiments.system import IntegratedSystem
 from experiments.training import train_complete_batches
-from training.batch_results import ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, committed_batches, selected_checkpoint
+from training.batch_results import ATOMIC_BATCH_LAYOUT, COMMIT_NAME, committed_batches, latest_checkpoint, selected_checkpoint
 from training.cache_mappo_training import FrozenCollectionBatch
 from training.mappo_checkpoint import training_identity
 from core.run_diagnostics import failure_details, write_failure
@@ -140,9 +140,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
         write_failure(log, error, failure_details(log, error, 'schedule', worker_exit_status='not_applicable'))
         checkpoint = resume_train_checkpoint
         try:
-            batches = committed_batches(log.directory)
-            if batches:
-                checkpoint = batches[-1][0]/CHECKPOINT_NAME
+            checkpoint = latest_checkpoint(log.directory) or checkpoint
         except Exception as checkpoint_error:
             error.add_note(f'Could not inspect committed batches: {checkpoint_error!r}')
         failure = {'status': 'interrupted', 'mode': system.mode, 'output_directory': str(log.directory),

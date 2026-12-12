@@ -15,9 +15,9 @@ conda activate adaptive_cache_mec
 python -B -u -X utf8 simulation_runner.py train --config config/project_config.json --rollout-workers 2
 ```
 
-以上命令从冻结计划的第一回合初始化。正式训练执行 496 个 TRAIN 回合，每 8 回合完成一个批次，调用一次现有 PPO 更新并保存完整的 `batches/batch-XXXXXX/training_checkpoint.pt`，共 62 个批次。批次无有效缓存经验时仍保存完整恢复检查点。训练期不执行 DEV 评价。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
+以上命令从冻结计划的第一回合初始化。正式训练执行 496 个 TRAIN 回合，每 4 回合采集同一版本策略的经验并调用一次现有 PPO 更新，共 124 次更新机会；每 8 回合保存完整的 `batches/batch-XXXXXX/training_checkpoint.pt`，共 62 个周期性检查点。无有效缓存经验时跳过梯度更新，但周期检查点仍保存完整状态。各 4 回合批次日志独立提交；中断恢复从最近的 8 回合检查点进入新运行目录，中间已提交但无检查点的批次不进入续训谱系。每 128 个 TRAIN 回合及最终回合，使用冻结的 20 个 DEV 回合确定性评价，以平均归一化时延选出最佳策略；该评价不更新网络，也不使用独立 EVALUATE 数据。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
 
-训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。完成全部训练后保存 `mappo_formal/cache_policy_final.pt`，并自动生成训练曲线；绘图失败不会影响已保存的模型和检查点。`--auto-plot` 可额外在每个已提交批次后刷新曲线。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。也可独立运行 `plot-training-results --run-dir results/model2/A1_10h/<run_id>`。图保存于运行目录的 `figures/`，原始值、尾随算术平均及窗口说明保存于 `plot_data/`；默认窗口为 20 个 Episode 和 5 次实际 PPO 更新。
+训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。最佳 DEV 策略保存在 `mappo_selection/best-episode-*/cache_policy_best.pt`，`mappo_selection/best.json` 指向当前最优；完成全部训练后仍保存 `mappo_formal/cache_policy_final.pt`，并自动生成训练曲线。绘图失败不会影响已保存的模型和检查点。`--auto-plot` 可额外在每个已提交批次后刷新曲线。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。也可独立运行 `plot-training-results --run-dir results/model2/A1_10h/<run_id>`。图保存于运行目录的 `figures/`，原始值、尾随算术平均及窗口说明保存于 `plot_data/`；默认窗口为 20 个 Episode 和 5 次实际 PPO 更新。
 
 ### 开发回放与独立评价
 
@@ -28,11 +28,11 @@ python -B -X utf8 simulation_runner.py validate --for-mode run
 python -B -X utf8 simulation_runner.py validate --for-mode evaluate --policy-checkpoint results/model2/A1_10h/<run_id>/mappo_formal/cache_policy_final.pt
 ```
 
-独立评价需明确指定最终策略。当前 `runtime.policy.checkpoint_path` 为空；`evaluate` 可用 `--policy-checkpoint` 指向已完成训练运行的 `mappo_formal/cache_policy_final.pt`。最终策略配有同目录的 `metadata.json`。开发回放 `run` 使用正式配置中的策略路径。
+独立评价需明确指定策略。当前 `runtime.policy.checkpoint_path` 为空；`evaluate` 可用 `--policy-checkpoint` 指向已完成训练运行的最终策略，或 `mappo_selection/best.json` 所指的最佳 DEV 策略。两者均配有同目录的 `metadata.json`。开发回放 `run` 使用正式配置中的策略路径。
 
 正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径和开发回合时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
 
-`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的前 60 秒（22201–22260 s），任务和 Torch 种子均登记为 20261203。冻结计划中的历史 selection 记录保留在数据文件中，正式训练不读取。独立最终评价使用 `evaluate` 的 20 个回合。两种回放默认保留任务分配、通信与计算时延、CPU 分配和命中率，均可用 `--diagnostics` 完整记录。
+`run` 从 `runtime.execution.episodes_by_mode.run` 读取冻结开发任务归档的前 60 秒（22201–22260 s），任务和 Torch 种子均登记为 20261203。冻结计划中的 `selection` 20 个回合仅用于训练期间的固定 DEV 选模；独立最终评价使用 `evaluate` 的 20 个回合。两种回放默认保留任务分配、通信与计算时延、CPU 分配和命中率，均可用 `--diagnostics` 完整记录。
 
 对应预检显示 `ready=true` 后，使用以下命令。
 
@@ -88,7 +88,7 @@ python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 
 当前前瞻求解模式为 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 
-新运行把已结算日志和训练检查点发布到 `batches/batch-<累计训练回合数>/`。该目录的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线只读取这些批次，历史运行按完整训练回合统计。续训可把新运行目录或具体批次内的 `training_checkpoint.pt` 传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，不作为续训入口。
+新运行每 4 回合把已结算日志发布到 `batches/batch-<累计训练回合数>/`，每第 2 个批次再写入完整检查点。目录中的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线读取已提交批次；续训从最近完整检查点恢复，可把运行目录或该检查点路径传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，不作为续训入口。
 
 `reports/archive/checkpoint_compat/` 中的文件记录历史实验的一次性迁移，仅供追溯。当前续训要求检查点身份与本次训练身份一致。
 

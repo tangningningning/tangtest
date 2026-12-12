@@ -182,16 +182,16 @@ def ppo_metrics(metrics, completed_episodes):
     actor, critic = [], []
     for epoch in epochs:
         losses = epoch.get('actor_losses') if isinstance(epoch, dict) else None
-        if not isinstance(losses, dict) or not losses:
+        if not isinstance(losses, dict):
             return None
         values = [_finite(value) for value in losses.values()]
         value = _finite(epoch.get('critic_loss'))
         if value is None or any(item is None for item in values):
             return None
-        actor.append(math.fsum(values) / len(values))
+        actor.append(math.fsum(values) / len(values) if values else None)
         critic.append(value)
     return {'ppo_update': number, 'completed_episodes': completed_episodes,
-            'actor_loss': math.fsum(actor) / len(actor),
+            'actor_loss': _mean(item for item in actor if item is not None),
             'critic_loss': math.fsum(critic) / len(critic)}
 
 

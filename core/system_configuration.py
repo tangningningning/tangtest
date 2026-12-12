@@ -97,8 +97,8 @@ def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_fo
     if not training or any(i not in splits or splits[i]['role'] != 'train' for i in training):
         raise ConfigurationError('Policy training split provenance is missing or incompatible')
     if require_formal:
-        if meta.get('artifact_scope') != 'formal_final':
-            raise ConfigurationError('Formal execution requires the final trained policy')
+        if meta.get('artifact_scope') not in ('formal_final', 'formal_best_dev'):
+            raise ConfigurationError('Formal execution requires a final or fixed-DEV selected policy')
         sidecar = json.loads(path.with_name('metadata.json').read_text(encoding='utf-8-sig'))
         if (sidecar.get('checkpoint_sha256') != file_hash(path) or sidecar.get('metadata') != meta):
             raise ConfigurationError('Formal policy and its metadata sidecar do not match')
@@ -120,9 +120,11 @@ def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_fo
                 or type(meta.get('batch_size')) is not int or meta['batch_size'] < 1
                 or meta['ppo_updates'] > (meta['completed_episodes'] + meta['batch_size'] - 1) // meta['batch_size']):
             raise ConfigurationError('Final policy training progress is invalid')
-        if (expected_training_episodes is not None
-                and meta['completed_episodes'] != expected_training_episodes):
-            raise ConfigurationError('Final policy does not cover the complete frozen TRAIN plan')
+        if expected_training_episodes is not None:
+            if (meta['completed_episodes'] != expected_training_episodes
+                    if meta['artifact_scope'] == 'formal_final'
+                    else meta['completed_episodes'] > expected_training_episodes):
+                raise ConfigurationError('Policy training progress differs from the frozen TRAIN plan')
     networks.load_state_dict(checkpoint['state_dict'], strict=True)
     if meta.get('policy_fingerprint') != networks.fingerprint():
         raise ConfigurationError('Policy fingerprint does not match stored weights')
@@ -191,14 +193,15 @@ def load_mappo_episode_plan(path, *, dataset_id, split_manifest_sha256, master_s
     raw = path.read_bytes()
     plan = json.loads(raw.decode('utf-8-sig'))
     if (plan.get('schema_version') != 1 or plan.get('dataset_id') != dataset_id
+            or plan.get('split_manifest_sha256') != split_manifest_sha256
             or plan.get('master_seed') != master_seed):
         raise ConfigurationError('MAPPO episode plan differs from the declared dataset or training seed')
     episodes = plan.get('episodes_by_mode')
-    if (not isinstance(episodes, dict) or not {'train', 'evaluate'} <= set(episodes)
+    if (not isinstance(episodes, dict) or not {'train', 'selection', 'evaluate'} <= set(episodes)
             or any(not isinstance(episodes[key], list) or not episodes[key]
-                   for key in ('train', 'evaluate'))):
-        raise ConfigurationError('MAPPO episode plan requires train and evaluate lists')
-    return {key: episodes[key] for key in ('train', 'evaluate')}, hashlib.sha256(raw).hexdigest()
+                   for key in ('train', 'selection', 'evaluate'))):
+        raise ConfigurationError('MAPPO episode plan requires train, fixed selection and evaluate lists')
+    return {key: episodes[key] for key in ('train', 'selection', 'evaluate')}, hashlib.sha256(raw).hexdigest()
 
 
 def cache_statistics_windows(system, splits, protocol=None):
@@ -658,6 +661,16 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
     batch_size = cache.get('complete_episodes_per_batch')
     if mode == 'train' and (isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1):
         issues.append('cache.complete_episodes_per_batch: positive integer required')
+    checkpoint_interval = cache.get('checkpoint_interval_episodes')
+    if mode == 'train' and (type(checkpoint_interval) is not int or checkpoint_interval < 1
+                            or type(batch_size) is not int or batch_size < 1
+                            or checkpoint_interval % batch_size):
+        issues.append('cache.checkpoint_interval_episodes: positive multiple of batch size required')
+    selection_interval = cache.get('selection_interval_episodes')
+    if mode == 'train' and (type(selection_interval) is not int or selection_interval < 1
+                            or type(checkpoint_interval) is not int or checkpoint_interval < 1
+                            or selection_interval % checkpoint_interval):
+        issues.append('cache.selection_interval_episodes: positive multiple of checkpoint interval required')
     forward = uav.get('forward_evaluation', {})
     for key in ('solver_mode', 'joint_trial_solver_mode'):
         value = forward.get(key)
@@ -841,8 +854,8 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
                     master_seed=seed)
                 planned_training_episodes = len(jobs_from_plan['train'])
                 inline = execution.get('episodes_by_mode', {})
-                if any(inline.get(key) is not None for key in ('train', 'evaluate')):
-                    raise ConfigurationError('Frozen episode plan is the only source for train and evaluate jobs')
+                if any(inline.get(key) is not None for key in ('train', 'selection', 'evaluate')):
+                    raise ConfigurationError('Frozen episode plan is the only source for train, selection and evaluate jobs')
                 if mode in ('train', 'evaluate'):
                     execution = dict(execution, episodes_by_mode={**inline, **jobs_from_plan})
                     episode_plan = plan_path
@@ -936,9 +949,26 @@ def validate_configuration(root, config_path=None, mode='run', *, train_episodes
         if mode == 'train' and schedule is not None:
             if len(jobs) > schedule.max_episodes:
                 issues.append('train episode list exceeds the configured training budget')
+        selection_jobs = jobs_from_plan['selection'] if mode == 'train' and episode_plan is not None else []
+        if mode == 'train':
+            for index, job in enumerate(selection_jobs):
+                split = splits.get(job.get('split_id')) if isinstance(job, dict) else None
+                if split is None or split['role'] != 'development':
+                    issues.append(f'episode_plan.selection[{index}]: development split required')
+                    continue
+                try:
+                    episode_window(job, split)
+                    episode_history_floor(job, split)
+                except ConfigurationError as error:
+                    issues.append(f'episode_plan.selection[{index}]: {error}')
+                if type(job.get('task_seed')) is not int or type(job.get('torch_seed')) is not int:
+                    issues.append(f'episode_plan.selection[{index}]: fixed task and Torch seeds required')
+            if {job.get('split_id') for job in selection_jobs if isinstance(job, dict)} & {
+                    job.get('split_id') for job in jobs if isinstance(job, dict)}:
+                issues.append('Fixed DEV selection and TRAIN splits overlap')
         prepared.update(environment_kwargs=kwargs, motion=motion, metadata=metadata,
                         metadata_path=metadata_path, manifest=manifest, manifest_path=manifest_path,
-                        splits=splits, jobs=jobs, episode_plan_path=episode_plan,
+                        splits=splits, jobs=jobs, selection_jobs=selection_jobs, episode_plan_path=episode_plan,
                         train_episodes_override=train_episodes,
                         node_ids=node_ids, uav_ids=uav_ids,
                         trajectory_inputs=trajectory_inputs,

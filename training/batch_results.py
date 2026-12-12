@@ -42,11 +42,18 @@ def _commit(directory):
         raise ValueError(f'Published training batch has no commit marker: {directory}')
     record = json.loads(path.read_text(encoding='utf-8'))
     files = record['files']
+    checkpoint_saved = record.get('checkpoint_saved', True)
+    interval = record.get('checkpoint_interval_episodes')
     if (record['layout'] != ATOMIC_BATCH_LAYOUT
             or record['run_id'] != directory.parent.parent.name
             or batch_directory(directory.parent.parent, record['completed_episodes']) != directory
             or record['completed_episodes'] <= record['start_episode']
-            or not {'episodes.jsonl', 'training.jsonl', CHECKPOINT_NAME} <= files.keys()
+            or not {'episodes.jsonl', 'training.jsonl'} <= files.keys()
+            or type(checkpoint_saved) is not bool
+            or checkpoint_saved != (CHECKPOINT_NAME in files)
+            or (interval is not None and (type(interval) is not int or interval < 1
+                or checkpoint_saved != (record['completed_episodes'] % interval == 0
+                                        or record['stage'] == 'completed')))
             or any(Path(name).name != name or not (directory / name).is_file()
                    or (directory / name).stat().st_size != entry['size_bytes']
                    for name, entry in files.items())):
@@ -62,16 +69,34 @@ def committed_batches(run):
     batches = [(path, _commit(path)) for path in sorted(directory.iterdir())
                if path.is_dir() and _BATCH.fullmatch(path.name)]
     for (_, previous), (path, record) in zip(batches, batches[1:]):
-        if record['start_episode'] != previous['completed_episodes']:
+        if (record['start_episode'] != previous['completed_episodes']
+                or record['ppo_updates'] not in (previous['ppo_updates'], previous['ppo_updates'] + 1)
+                or (record.get('ppo_update_opportunity') is not None
+                    and previous.get('ppo_update_opportunity') is not None
+                    and record['ppo_update_opportunity'] != previous['ppo_update_opportunity'] + 1)):
             raise ValueError(f'Noncontiguous committed training batches: {path}')
     return batches
 
 
+def latest_checkpoint(run):
+    """每个更新批次均提交日志，仅周期边界具有可恢复权重。"""
+    for directory, record in reversed(committed_batches(run)):
+        if record.get('checkpoint_saved', True):
+            return directory / CHECKPOINT_NAME
+    return None
+
+
 def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint, episode_ids,
-                  snapshot_count, task_count, task_sha256):
+                  snapshot_count, task_count, task_sha256, checkpoint_saved, checkpoint_interval,
+                  ppo_update_opportunity):
     """关闭日志和权重文件后发布同卷目录。批次目录名与其中的提交记录共同界定可见性。"""
     checkpoint = stage / CHECKPOINT_NAME
-    if destination.exists() or not checkpoint.is_file():
+    if (destination.exists() or type(checkpoint_saved) is not bool
+            or type(checkpoint_interval) is not int or checkpoint_interval < 1
+            or type(ppo_update_opportunity) is not int or ppo_update_opportunity < 1
+            or checkpoint_saved != (progress.completed_episodes % checkpoint_interval == 0
+                                    or progress.stage == 'completed')
+            or checkpoint.is_file() != checkpoint_saved):
         raise ValueError(f'Training batch cannot be published: {destination}')
     files = {}
     for path in sorted(stage.iterdir()):
@@ -102,6 +127,9 @@ def publish_batch(stage, destination, progress, *, start, batch_id, fingerprint,
                    'batch_id': batch_id, 'start_episode': start,
                    'completed_episodes': progress.completed_episodes,
                    'ppo_updates': progress.ppo_updates,
+                   'ppo_update_opportunity': ppo_update_opportunity,
+                   'checkpoint_saved': checkpoint_saved,
+                   'checkpoint_interval_episodes': checkpoint_interval,
                    'stage': progress.stage, 'policy_fingerprint': fingerprint,
                    'snapshot_count': snapshot_count, 'task_count': task_count, 'task_sha256': task_sha256,
                    'file_count': len(files), 'files': files}, stream, ensure_ascii=False, allow_nan=False)
@@ -147,18 +175,18 @@ def selected_checkpoint(path):
     path = Path(path).resolve()
     if path.parent.parent.name == 'batches' and _BATCH.fullmatch(path.parent.name):
         run = path.parent.parent.parent
-        batches = committed_batches(run)
-        if not batches or path != batches[-1][0] / CHECKPOINT_NAME:
+        current = latest_checkpoint(run)
+        if current is None or path != current:
             raise ValueError(f'Only the latest committed training checkpoint may be resumed: {path}')
         return path
     run = path if path.is_dir() else path.parent
     if run_snapshot(run).get('training_result_layout') == ATOMIC_BATCH_LAYOUT:
-        batches = committed_batches(run)
-        if not batches:
-            raise ValueError(f'No committed training batch: {run}')
+        current = latest_checkpoint(run)
+        if current is None:
+            raise ValueError(f'No complete training checkpoint yet: {run}')
         if path != run and path.name != CHECKPOINT_NAME:
             raise ValueError(f'Invalid training checkpoint path: {path}')
-        return batches[-1][0] / CHECKPOINT_NAME
+        return current
     return path
 
 
@@ -168,6 +196,13 @@ def checkpoint_commit(path):
     if directory.parent.name != 'batches' or not _BATCH.fullmatch(directory.name):
         raise ValueError(f'Training checkpoint is outside a committed batch: {path}')
     record = _commit(directory)
-    if path.name != CHECKPOINT_NAME or sha256_file(path) != record['files'][CHECKPOINT_NAME]['sha256']:
+    if (path.name != CHECKPOINT_NAME or not record.get('checkpoint_saved', True)
+            or sha256_file(path) != record['files'][CHECKPOINT_NAME]['sha256']):
         raise ValueError(f'Training checkpoint digest mismatch: {path}')
+    for batch, entry in committed_batches(directory.parent.parent):
+        if entry['completed_episodes'] > record['completed_episodes']:
+            break
+        for name in ('episodes.jsonl', 'training.jsonl'):
+            if sha256_file(batch / name) != entry['files'][name]['sha256']:
+                raise ValueError(f'Committed training log digest mismatch: {batch / name}')
     return record

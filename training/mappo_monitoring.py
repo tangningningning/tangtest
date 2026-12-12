@@ -19,22 +19,37 @@ def episode_monitoring(rows, collector, record, motion):
     previous_change = {}
     counts = Counter()
     dwell = []
+    added_per_change, removed_per_change = [], []
+    service_frequency = Counter()
+    configurations = {node: Counter() for node in before}
+    for row in rows:
+        for node, cache in row['cache_by_node'].items():
+            active = tuple(service for service in TASK_TYPES if cache[service])
+            configurations[node][','.join(map(str, active))] += 1
+            service_frequency.update(active)
     for row in rows[1:]:
         slot = row['slot']
         for node in row['cache_changed_nodes']:
             dwell.append(slot-config_started[node])
             config_started[node] = slot
             counts['node_changes'] += 1
+            added_here = removed_here = 0
             for service in TASK_TYPES:
                 old, new = before[node][service], row['cache_by_node'][node][service]
                 if old == new:
                     continue
                 counts['added' if new else 'removed'] += 1
+                if new:
+                    added_here += 1
+                else:
+                    removed_here += 1
                 previous = previous_change.get((node, service))
                 if previous is not None:
                     counts['reverse_within_8s'] += slot-previous <= 8
                     counts['reverse_within_20s'] += slot-previous <= 20
                 previous_change[node, service] = slot
+            added_per_change.append(added_here)
+            removed_per_change.append(removed_here)
         before = row['cache_by_node']
 
     probabilities = {False: [], True: []}
@@ -73,12 +88,24 @@ def episode_monitoring(rows, collector, record, motion):
         'cache': dict({key: counts[key] for key in ('node_changes','added','removed','reverse_within_8s','reverse_within_20s')},
             global_events=len(record.events), completed_dwell_count=len(dwell),
             completed_dwell_median_s=median(dwell) if dwell else None,
+            service_deployment_node_slots={str(service): service_frequency[service] for service in TASK_TYPES},
+            node_configuration_slots={node: dict(histogram) for node, histogram in configurations.items()},
+            added_services_per_node_change=added_per_change,
+            removed_services_per_node_change=removed_per_change,
+            candidate_outcomes=dict(Counter(row['cache_signal']['outcome'] for row in rows
+                                            if row.get('cache_signal'))),
             terminal_censored_dwell_s_by_node={node: rows[-1]['slot']+1-start for node,start in config_started.items()},
             service_cache_probability={('local_request' if flag else 'no_local_request'): {
                 'observations': len(values), 'mean': math.fsum(values)/len(values) if values else None}
                 for flag, values in probabilities.items()}),
         'uav': {
             'movement_intervals': len(moves), 'total_fleet_distance_m': math.fsum(moves),
+            'forecast_status_counts': dict(Counter(row['prediction_status'] for row in rows
+                                                   if row['uav_lookahead'] is not None)),
+            'control_status_counts': dict(Counter(row['uav_control_status'] for row in rows
+                                                  if row['uav_lookahead'] is not None)),
+            'lookaheads_without_effective_forecast': sum(not row['uav_lookahead']['effective'] for row in rows
+                                                         if row['uav_lookahead'] is not None),
             'mean_fleet_distance_per_movement_interval_m': math.fsum(moves)/len(moves) if moves else None,
             'total_movement_cost': math.fsum(row['previous_actual_movement_cost'] for row in rows),
             'actual_next_slot_utility_deltas': following_utility_delta,
@@ -154,9 +181,9 @@ def print_ppo(number, total, metrics):
         print_progress(f'{heading} | Skipped: {reason} | Applied Updates: {metrics["ppo_update_count"]}')
         return
     last = metrics['epochs'][-1]
-    policy_loss = mean(last['actor_losses'].values())
+    policy_losses = list(last['actor_losses'].values())
     actor_norms = [norm for norm in last['actor_gradient_norms'].values() if norm is not None]
-    print_progress(f'{heading} | Actor Loss: {policy_loss:.4f}'
+    print_progress(f'{heading} | Actor Loss: {_number(mean(policy_losses) if policy_losses else None, ".4f")}'
                    f' | Critic Loss: {last["critic_loss"]:.4f}'
                    f' | Entropy: {last["entropy"]:.4f}'
                    f' | ApproxKL: {last["approximate_kl"]:.6f}'
