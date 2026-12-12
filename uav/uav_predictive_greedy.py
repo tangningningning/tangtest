@@ -23,6 +23,7 @@ class GreedyWork:
     edge_link_recomputations: int = 0
     edge_rate_cache_hits: int = 0
     exact_target_cache_hits: int = 0
+    exact_step_cache_hits: int = 0
     complete_kkt_evaluations: int = 0
     warm_selected: int = 0
 
@@ -156,9 +157,12 @@ class GreedyForwardEvaluator(ForwardEvaluator):
         self.prepared_tasks = {}
         self.predictive_step_inputs = {}
         self.task_terms = {}
+        self.step_results = {}
         self.expected_hit_cache = {}
         self.screening_proxy = None
         self.evaluation_details = None
+        # Compact diagnostic totals only; never read by scoring, bounds or selection.
+        self.diagnostic_scores = {}
 
     def prepare(self):
         super().prepare()
@@ -278,15 +282,32 @@ class GreedyForwardEvaluator(ForwardEvaluator):
         p = self.parameters
         warm = [dict(self.previous_labels) for _ in range(p.scenario_count)]
         score = 0.
+        totals = dict(status='partial', completed_steps=0, expected_hit=0., normalized_delay=0.,
+                      distance_m=0., movement_energy_j=0., movement_cost=0.,
+                      weighted_hit=0., weighted_delay=0., weighted_movement_cost=0.)
+        self.diagnostic_scores[key] = totals
         detail = [] if self.evaluation_details is not None else None
         for step in range(1, self.demand.horizon + 1):
             geometry = self.state(path, step, ())
-            prepared = prepare_lookahead_geometry(geometry, p.communication_model,
-                geometry_cache=self.geometry_cache, gain_cache=self.gain_cache)
+            positions = tuple((u.node_id, u.position_xy_m) for u in geometry.uavs)
+            prepared = None
             delays = []
             completion_seconds = []
             for scenario in range(p.scenario_count):
                 tasks = self.tasks[(scenario, step)]
+                # The evaluator fixes demand, references, cache and radio inputs.
+                # Greedy KKT uses current-task labels, not motion metadata.
+                key_step = (step, scenario, positions,
+                            tuple(warm[scenario].get(t.vehicle_id) for t in tasks))
+                cached_step = self.step_results.get(key_step)
+                if cached_step is not None and observe is None and detail is None:
+                    delay, warm[scenario] = cached_step
+                    delays.append(delay)
+                    self.greedy_work.exact_step_cache_hits += 1
+                    continue
+                if prepared is None:
+                    prepared = prepare_lookahead_geometry(geometry, p.communication_model,
+                        geometry_cache=self.geometry_cache, gain_cache=self.gain_cache)
                 snapshot, result = self._solve_step(
                     geometry, step, scenario, tasks, warm[scenario], path, velocities, targets,
                     prepared_geometry=prepared)
@@ -294,20 +315,29 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                 if detail is not None:
                     completion_seconds.append(result.mean_completion_delay_s)
                 warm[scenario] = {t.vehicle_id: result.assignments[t.task_id] for t in tasks}
+                self.step_results[key_step] = result.objective_value, warm[scenario]
                 if observe is not None:
                     observe(step, scenario, snapshot, result)
             expected, interval_cost, hit_term, move_term = self._nondelay_terms(
                 geometry, step, velocities[step - 1], prepared)
-            delay_term = p.utility_weights.alpha_delay * sum(delays) / p.scenario_count
+            total_delay = sum(delays)
+            delay_term = p.utility_weights.alpha_delay * total_delay / p.scenario_count
             if not math.isfinite(delay_term) or delay_term < 0:
                 raise EvaluationUnavailable(('invalid_normalized_delay_cost',))
             score += (hit_term - delay_term - move_term)
+            distances = {n: math.dist(path[step-1][n], point) for n, point in path[step].items()}
+            energy = math.fsum(self.motion.energy_j_per_meter_by_node[n]*distance
+                               for n, distance in distances.items() if distance)
+            normalized_delay = total_delay / p.scenario_count
+            for name, value in dict(expected_hit=expected, normalized_delay=normalized_delay,
+                    distance_m=math.fsum(distances.values()), movement_energy_j=energy, movement_cost=interval_cost,
+                    weighted_hit=hit_term, weighted_delay=delay_term, weighted_movement_cost=move_term).items():
+                totals[name] += value
+            totals.update(completed_steps=step, utility=score)
             if observe_step is not None:
                 observe_step(step, score)
             if detail is not None:
-                energy = math.fsum(self.motion.energy_j_per_meter_by_node[node]*math.dist(path[step-1][node], point)
-                                   for node, point in path[step].items() if point != path[step-1][node])
-                detail.append(dict(step=step, expected_hit=expected, normalized_delay=sum(delays)/p.scenario_count,
+                detail.append(dict(step=step, expected_hit=expected, normalized_delay=normalized_delay,
                     scenario_utilities=[hit_term - p.utility_weights.alpha_delay*delay - move_term for delay in delays],
                     forecast_completion_delay_s=sum(completion_seconds)/p.scenario_count,
                     weighted_hit=hit_term, weighted_delay=delay_term, weighted_cache_cost=0.,
@@ -322,5 +352,6 @@ class GreedyForwardEvaluator(ForwardEvaluator):
                 weighted_hit=math.fsum(row['weighted_hit'] for row in detail),
                 weighted_delay=math.fsum(row['weighted_delay'] for row in detail),
                 weighted_cache_cost=0., weighted_movement_cost=math.fsum(row['weighted_movement_cost'] for row in detail))
+        totals.update(status='complete', zero_movement_cost_utility=score+totals['weighted_movement_cost'])
         self.cache[key] = score
         return score

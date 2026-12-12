@@ -199,6 +199,27 @@ def select_adaptive_targets(optimizer, slot, forecast, old_targets):
                 stats['exact_seconds'] += elapsed
 
     def finish(targets, status, score, reason):
+        baseline_key = _joint_target_key(positions if old_score is None or position_score is not None
+                                         and position_score >= old_score else old_targets)
+        baseline_terms = evaluator.diagnostic_scores.get(baseline_key)
+        baseline_keys = {_joint_target_key(positions)}
+        if old_targets is not None:
+            baseline_keys.add(_joint_target_key(old_targets))
+        zero_cost_baseline = max((v['zero_movement_cost_utility']
+            for k, v in evaluator.diagnostic_scores.items() if k in baseline_keys and v['status'] == 'complete'), default=None)
+        candidate_scores = []
+        for key, terms in evaluator.diagnostic_scores.items():
+            item = dict(targets=dict(key), **terms)
+            item['is_current_position'] = key == _joint_target_key(positions)
+            item['is_previous_target'] = old_targets is not None and key == _joint_target_key(old_targets)
+            item['is_selected'] = key == _joint_target_key(targets)
+            if terms['status'] == 'complete' and baseline_terms and baseline_terms['status'] == 'complete':
+                item.update(predicted_hit_improvement=terms['expected_hit']-baseline_terms['expected_hit'],
+                    predicted_delay_improvement=baseline_terms['normalized_delay']-terms['normalized_delay'],
+                    net_gain=terms['utility']-baseline_terms['utility'],
+                    gain_before_movement_cost=terms['zero_movement_cost_utility']-zero_cost_baseline,
+                    incremental_movement_cost=terms['movement_cost']-baseline_terms['movement_cost'])
+            candidate_scores.append(item)
         active = [row for row in attempts if not row['superseded']]
         for row in attempts:
             unseen = sum(row['planned_by_order'].values())-sum(row['generated_by_order'].values())
@@ -242,6 +263,18 @@ def select_adaptive_targets(optimizer, slot, forecast, old_targets):
             trajectory_cache_hits=getattr(evaluator, 'trajectory_cache_hits', 0),
             current_position_utility=position_score, previous_target_utility=old_score,
             selected_target_utility=score,
+            best_evaluated_candidate_utility=max((r['utility'] for r in candidate_scores
+                                                if r['status'] == 'complete'), default=None),
+            score_baseline_targets=dict(baseline_key),
+            zero_cost_baseline_utility=zero_cost_baseline,
+            candidate_scores=candidate_scores,
+            candidate_search_started=bool(attempts),
+            best_zero_cost_evaluated_utility=max((r['zero_movement_cost_utility'] for r in candidate_scores
+                                                if r['status'] == 'complete'), default=None),
+            diagnostic_scope='evaluated_targets_only_partial_prefixes_have_no_full_gain',
+            search_iterations=len(attempts),
+            settled_rounds=len(settled),
+            ungenerated_planned_candidates=count('ungenerated_candidates'),
             comparison_scope='same_frozen_forecast_scenarios_not_actual_counterfactual',
             forecast_gain=score-max(x for x in (position_score, old_score) if x is not None) if score is not None else None,
             rounds=attempts, upper_bound_validation_error=proof_error, upper_bound_setup_error=proxy_setup_error)

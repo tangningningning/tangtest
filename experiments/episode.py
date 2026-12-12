@@ -9,6 +9,7 @@ from time import perf_counter
 from informer.informer_predictor import extract_histories
 from experiments.joint_slot import run_joint_slot
 from core.run_diagnostics import failure_details, slot_monitoring, write_failure
+from core.uav_diagnostics import search_diagnostic
 from uav.uav_mobility_controller import movement_cost
 
 
@@ -109,6 +110,7 @@ class SlotTrace:
             'status': 'completed', 'active_vehicle_count': len(slot.active_vehicle_ids),
             'predicted_vehicle_count': len(current_forecast.positions_by_vehicle) if current_forecast else None,
             'prediction_status': motion.forecast_status, 'task_count': len(slot.tasks),
+            'cloud_task_count': sum(node == slot.cloud.node_id for node in result.best_assignments.values()),
             'cache_event': cache['triggered'], 'cache_update_applied': bool(changed), 'cache_changed_nodes': changed,
             **({'cache_signal': cache['signal']} if cache.get('signal') is not None else {}),
             'uav_event': motion.triggered, 'uav_control_status': motion.status,
@@ -150,6 +152,12 @@ class SlotTrace:
             'task_assignments': result.best_assignments, 'task_results': tasks,
             'cpu_by_task': result.evaluation.cpu_by_task, 'system_utility': utility,
             'anomalies': slot.coordinate_anomalies, 'completed_phases': list(self.payloads)}
+        row['uav_trigger'] = motion.trigger_diagnostic
+        row['uav_search'] = search_diagnostic(motion)
+        if row['uav_lookahead'] and row['uav_lookahead'].get('search_summary'):
+            # Candidate scalars are serialized once, under uav_search.
+            row['uav_lookahead']['search_summary'] = {
+                k: v for k, v in row['uav_lookahead']['search_summary'].items() if k != 'candidate_scores'}
         if getattr(self.log, 'training_monitoring', False) or profile in ('evaluation', 'diagnostic'):
             try:
                 bandwidth = self.components.communication.parameters.edge_bandwidth_hz_by_node or {}
@@ -164,11 +172,12 @@ class SlotTrace:
         if profile == 'training':
             # 汇总仍使用完整的内存结算值；落盘供绘图和定位任务摘要。
             slot_fields = ('topology_id', 'episode_id', 'slot', 'source_time_s', 'status', 'task_count',
-                           'system_utility', 'mean_completion_delay_s', 'normalized_mean_delay',
+                           'system_utility', 'mean_completion_delay_s', 'normalized_mean_delay', 'cloud_task_count',
                            'expected_hit_rate', 'actual_hit_rate', 'cache_event', 'cache_update_applied', 'uav_event',
                            'cache_update_cost', 'previous_actual_movement_cost', 'interval_displacements',
                            'snapshot_content_hash', 'seconds_by_stage', 'previous_actual_node_loads',
-                           'uav_current_positions', 'uav_targets')
+                           'uav_current_positions', 'uav_targets', 'node_loads',
+                           'uav_trigger', 'uav_search')
             if motion.lookahead:
                 summary = motion.lookahead.get('search_summary') or {}
                 row['uav_comparison'] = {key: summary.get(key) for key in (
@@ -279,8 +288,7 @@ def run_complete_episode(components, log, episode_id):
             'mean_node_loads': {n: math.fsum(r['node_loads'][n] for r in rows)/len(rows) for n in rows[0]['node_loads']},
             'tasks_arrived': sum(r['task_count'] for r in rows),
             'tasks_evaluated': len(task_delays),
-            'cloud_tasks': sum(node == 'Cloud' or str(node).startswith('Cloud:')
-                               for r in rows for node in r['task_assignments'].values()),
+            'cloud_tasks': sum(r['cloud_task_count'] for r in rows),
             'task_semantics': 'Independent static per-slot completion delays; no queue/deadline or carried task',
             'ppo_metrics': None}
         motion_metrics = None

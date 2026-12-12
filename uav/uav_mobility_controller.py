@@ -1,4 +1,5 @@
 """模型2式(7)—(13)、(43)—(44)、(116)—(117)、(128)：目标跟踪。"""
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from itertools import combinations
 import math
@@ -171,6 +172,7 @@ class MotionDecision:
     lookahead_ga_calls: int = 0
     lookahead_ga_seconds: float = 0.
     lookahead: dict | None = None
+    trigger_diagnostic: dict | None = None
 
 
 class UAVMobilityController:
@@ -183,13 +185,33 @@ class UAVMobilityController:
     def decide(self,slot,previous_actual_loads,predictor,optimizer):
         if slot.slot!=self.last_slot+1:raise MotionUnavailable('UAV controller slots must be sequential')
         positions={u.node_id:u.position_xy_m for u in slot.uavs};self.parameters.validate(positions)
+        previous_targets = None if self.targets is None else dict(self.targets)
+        node_ids = {n.node_id for n in (*slot.rsus, *slot.uavs)}
+        recorded_loads = dict(previous_actual_loads) if isinstance(previous_actual_loads, Mapping) else None
+        valid_loads = (recorded_loads is not None and set(recorded_loads) == node_ids and bool(node_ids)
+                       and all(isinstance(v, (int, float)) and math.isfinite(v) and v >= 0
+                               for v in recorded_loads.values()))
+        values = list(recorded_loads.values()) if valid_loads else []
+        imbalance = max(values)-sum(values)/len(values) if values else None
+        diagnostic = dict(load_source_slot=slot.slot-1 if slot.slot > 1 else None,
+            previous_actual_node_loads=recorded_loads,
+            load_status=('initial_state_not_previous_actual' if slot.slot == 1 else
+                         'previous_actual' if valid_loads else 'unavailable_loads'),
+            maximum_node_load=max(values) if values else None,
+            mean_node_load=sum(values)/len(values) if values else None, load_imbalance=imbalance,
+            threshold=self.threshold, load_condition_met=(imbalance > self.threshold
+                if imbalance is not None and self.threshold is not None else None),
+            search_requested=False, search_started=False, source=None, not_triggered_reason=None,
+            eligible_for_load_trigger=bool(positions) and 1 < slot.slot < self.total_slots,
+            event_triggered=False, load_event_triggered=False, previous_targets=previous_targets)
         if self.parameters.bounds_xy_m!=slot.region_bounds_xy_m or not math.isclose(self.parameters.slot_duration_s,1.,rel_tol=0,abs_tol=1e-12):
             raise MotionUnavailable('Motion must use the existing flight bounds and one-second base slot')
         if not positions:
             # 空UAV集合不调用预测或搜索，也不产生移动成本。
             self.last_slot=slot.slot;self.targets={};self.expected_positions={};self.previous_velocities={}
             return MotionDecision(slot.slot,{},None if slot.slot==self.total_slots else {},{},0.,{},
-                'no_active_uavs',False,'not_requested',{}, {})
+                'no_active_uavs',False,'not_requested',{}, {},
+                trigger_diagnostic=diagnostic | dict(not_triggered_reason='no_active_uavs'))
         for u in slot.uavs:
             height=positive(u.fixed_altitude_m,f'H[{u.node_id}]')
             if positive(u.max_3d_communication_distance_m,f'dcom[{u.node_id}]')<=height:
@@ -204,14 +226,20 @@ class UAVMobilityController:
         if slot.slot==self.total_slots:
             decision=MotionDecision(slot.slot,dict(self.targets or positions),None,positions,previous_cost,
                 {n:math.dist(positions[n],(self.targets or positions)[n]) for n in positions},'terminal_no_control',False,'not_requested',
-                dict(positions),{})
+                dict(positions),{}, trigger_diagnostic=diagnostic | dict(not_triggered_reason='terminal_no_control'))
             self.last_slot=slot.slot;return decision
-        triggered=slot.slot>1 and load_imbalance(previous_actual_loads,[n.node_id for n in (*slot.rsus,*slot.uavs)])>self.threshold
+        triggered = slot.slot > 1 and load_imbalance(previous_actual_loads, node_ids) > self.threshold
+        diagnostic.update(event_triggered=triggered, load_event_triggered=triggered)
         forecast_status='not_requested';status='target_held'
-        horizon=min(8,self.total_slots-slot.slot)
+        horizon = min(8, self.total_slots-slot.slot)
         lookahead_ga_calls,lookahead_ga_seconds=0,0.
         lookahead = None
-        if slot.slot==1 or triggered:
+        search_requested = slot.slot == 1 or triggered
+        source = 'initial_search' if slot.slot == 1 else 'load_trigger' if triggered else None
+        diagnostic.update(source=source, search_requested=search_requested,
+            not_triggered_reason=None if search_requested else 'load_not_above_threshold')
+        if search_requested:
+            diagnostic['search_started'] = True
             started = perf_counter()
             try:
                 forecast=predictor.predict(slot,self.total_slots)
@@ -250,4 +278,4 @@ class UAVMobilityController:
         return MotionDecision(slot.slot,dict(targets),dict(vel[0]),dict(path[1]),previous_cost,
             {n:math.dist(positions[n],targets[n]) for n in positions},status,triggered,forecast_status,
             dict(positions),{n:tuple(path[1][n][i]-positions[n][i] for i in (0,1)) for n in positions},
-            lookahead_ga_calls,lookahead_ga_seconds,lookahead)
+            lookahead_ga_calls,lookahead_ga_seconds,lookahead,diagnostic)
