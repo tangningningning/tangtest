@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import torch
 
 from core.parameter_initialization import TaskReferenceProvider
-from network.communication_model import CommunicationModel, CommunicationParameters, LinkCalculationError
+from network.communication_model import CommunicationModel, CommunicationParameters
 from optimization.offloading_ga import SolverWork, solve_task_offloading_ga
 from optimization.offloading_inputs import GAParameters, GARandomness, build_legal_node_sets, ga_snapshot_identity
 from optimization.solve_snapshot import build_solve_snapshot
@@ -27,12 +27,9 @@ from simulation.simulation_environment import (
 )
 from simulation.cache_manager import observe_local_unmet_demand
 from simulation.task_generation import TASK_TYPES, Task
-from training.cache_lstm_mappo import UtilityWeights, feasible_cache_actions, system_utility
+from training.cache_lstm_mappo import feasible_cache_actions, task_weighted_delay_reward
 from training.cache_mappo_training import CacheEpisodeRunner, TriggerParameters, eligible_unmet_demand_services
-from uav import uav_candidate_screening as screening
 from uav.uav_mobility_controller import MotionParameters, MotionUnavailable, joint_trajectory, movement_cost
-from uav.uav_predictive_greedy import GreedyForwardEvaluator, GreedyWork
-from uav.uav_screening_proxy import CertifiedUtilityBound, UtilityBound, _ProxyStep
 from uav.uav_target_optimizer import EvaluationUnavailable, ForwardEvaluationParameters, ForwardEvaluator, PredictedDemand
 
 
@@ -60,7 +57,7 @@ def evaluation_case(reference_s=2.):
         vehicle_transmit_power_w=.2, noise_power_spectral_density_w_per_hz=5e-21))
     params = ForwardEvaluationParameters(
         communication_model=model, ga_parameters=GAParameters(4, 2, .8, .02, 0., 1, 1, 1, 10, 42),
-        utility_weights=UtilityWeights(.5, .5, .005, .1), scenario_count=1, random_seed=42,
+        scenario_count=1, random_seed=42,
         ga_randomness=GARandomness(),
         reference_provider=TaskReferenceProvider({'mode': 'by_service',
             'by_service_s': dict.fromkeys(TASK_TYPES, reference_s)}),
@@ -71,9 +68,8 @@ def evaluation_case(reference_s=2.):
         evaluator.tasks = {(0, tau): tuple(Task(f't{tau}-{v}', v, f, 100000, 1000000, tau+1)
             for v, f in zip(points, (1, 1, 10), strict=True))
             for tau, points in enumerate(demand.inside_by_step, 1)}
-    evaluator = GreedyForwardEvaluator(slot, demand, motion, 3, params, {}, None)
-    with patch.object(ForwardEvaluator, 'prepare', prepare):
-        evaluator.prepare()
+    evaluator = ForwardEvaluator(slot, demand, motion, 3, params, {}, None)
+    prepare(evaluator)
     return evaluator, positions
 
 
@@ -93,12 +89,11 @@ class SolverRegression(unittest.TestCase):
         for provider in (None, uniform):
             with self.assertRaisesRegex(MotionUnavailable, 'by_service'):
                 run_joint_slot(*args, reference_provider=provider)
-            for evaluator_type in (ForwardEvaluator, GreedyForwardEvaluator):
-                params = replace(base.parameters, reference_provider=provider)
-                evaluator = evaluator_type(base.slot, base.demand, base.motion, base.total_slots, params, {}, None)
-                with self.assertRaisesRegex(EvaluationUnavailable, 'by_service'):
-                    evaluator.prepare()
-                self.assertEqual(evaluator.tasks, {})
+            params = replace(base.parameters, reference_provider=provider)
+            evaluator = ForwardEvaluator(base.slot, base.demand, base.motion, base.total_slots, params, {}, None)
+            with self.assertRaisesRegex(EvaluationUnavailable, 'by_service'):
+                evaluator.prepare()
+            self.assertEqual(evaluator.tasks, {})
         environment.step.assert_not_called()
         evaluator = ForwardEvaluator(base.slot, base.demand, base.motion, base.total_slots, base.parameters, {}, None)
         evaluator.prepare()
@@ -110,12 +105,13 @@ class SolverRegression(unittest.TestCase):
 
         slot, _, _, _ = fixture()
         slot = replace(slot, tasks=(Task('actual-task', 'v1', 1, 100000, 1000000, 1),))
-        weights = UtilityWeights(.5, .5, .005, .1)
         collector = object.__new__(CacheEpisodeRunner)
         collector.pending = (slot, 0., None)
         collector.record = SimpleNamespace(terminal=False, rewards=[])
         collector.loads = {'RSU:R0': 0.}
-        collector.weights = weights
+        collector.episode_task_total = 1
+        collector.completed_task_count = 0
+        collector.communication = None
         collector.ema = None
         collector.trigger = SimpleNamespace(ema_delta=.8, supply_gap_threshold=None)
         collector._settled_hit_rates = None
@@ -123,7 +119,8 @@ class SolverRegression(unittest.TestCase):
             collector.settled_hit_rates(1)
 
         result = Mock(work=SolverWork(), best_fitness=.4, effective_random_seed=None)
-        result.evaluation.task_delays = {'actual-task': {'completion_delay_s': .8}}
+        result.best_assignments = {}
+        result.evaluation.task_delays = {'actual-task': {'completion_delay_s': .8, 'normalized_completion_delay': .4}}
         log = Mock(training_monitoring=False)
         components = SimpleNamespace(collector=collector, environment=Mock(),
                                      predictor=SimpleNamespace(last_forecast=None, last_slot=None))
@@ -131,16 +128,19 @@ class SolverRegression(unittest.TestCase):
         trace.payloads = {'environment': {'snapshot': slot},
                           'cache': {'triggered': False, 'cost': 0., 'previous_loads': {}, 'previous_velocities': {}},
                           'ga_completed': {'loads': {}}, 'committed': {'seconds_by_stage': {}}}
-        with patch('training.cache_lstm_mappo.hit_rates', return_value=(.7, .5)) as hit_rates:
-            default = system_utility(slot, .4, 0., 0., weights)
-            self.assertEqual(default, (.5 * .7 - .5 * .4, .5))
+        with patch('training.cache_mappo_training.hit_rates', return_value=(.7, .5)) as hit_rates:
+            default = task_weighted_delay_reward(.4, 1, 1)
+            self.assertEqual(default, -.4)
             hit_rates.reset_mock()
-            utility = collector.finish_slot(.4, 0., {'RSU:R0': .3})
+            reward = collector.finish_slot(.4, 0., {'RSU:R0': .3})
+            motion = Mock(lookahead=None, interval_displacements={}, interval_velocities={},
+                          next_positions={}, remaining_distance_by_node={}, targets={},
+                          current_positions={}, velocities={}, trigger_diagnostic={})
             with patch('experiments.episode.extract_histories', return_value=((), {})):
-                row = trace.complete(slot, Mock(lookahead=None), result, utility)
+                row = trace.complete(slot, motion, result, reward)
             hit_rates.assert_called_once()
         self.assertEqual((row['expected_hit_rate'], row['actual_hit_rate']), (.7, .5))
-        self.assertEqual((row['system_utility'], collector.ema, collector.record.rewards), (default[0], .5, [utility]))
+        self.assertEqual((row['delay_reward'], collector.ema, collector.record.rewards), (default, .5, [reward]))
         log.write.assert_called_once_with('slots', row)
         with self.assertRaisesRegex(ValueError, 'No settled hit rates for slot 2'):
             collector.settled_hit_rates(2)
@@ -159,11 +159,11 @@ class SolverRegression(unittest.TestCase):
                     resume_train_checkpoint=Path('unused.pt'))
         log.write.assert_not_called()
 
-    def test_ga_population_unique_cloud_and_greedy(self):
+    def test_ga_population_unique_cloud_and_exact_lookahead(self):
         evaluator, positions = evaluation_case()
         future = evaluator.state((positions, positions), 1, evaluator.tasks[(0, 1)])
         params = evaluator.parameters
-        def solve(slot, mode='lookahead'):
+        def solve(slot, mode='lookahead', *, reuse=True):
             snapshot = build_solve_snapshot(slot, params.communication_model, mode=mode,
                 reference_provider=params.reference_provider, provenance=params.snapshot_provenance,
                 identity=ga_snapshot_identity(slot, params.ga_identity_context),
@@ -171,13 +171,21 @@ class SolverRegression(unittest.TestCase):
                 cache_before=slot.cache_state, cache_update_cost=0.,
                 uav_motion={'previous_velocities_m_per_s': dict.fromkeys(positions, (0., 0.))})
             self.assertTrue(snapshot.ready_for_solve, snapshot.readiness_issues)
-            return solve_task_offloading_ga(snapshot)
+            return solve_task_offloading_ga(snapshot, reuse_actual_evaluations=reuse)
         ga = solve(future)
+        baseline = solve(future, reuse=False)
+        self.assertEqual((ga.effective_random_seed, ga.best_assignments, ga.evaluation.task_delays,
+                          ga.next_by_vehicle, ga.objective_history, ga.iterations),
+                         (baseline.effective_random_seed, baseline.best_assignments, baseline.evaluation.task_delays,
+                          baseline.next_by_vehicle, baseline.objective_history, baseline.iterations))
         self.assertEqual(len(ga.legal_sets.variable_task_ids), 2)
         self.assertEqual(ga.legal_sets.nodes_by_task['t1-v3'], (future.cloud.node_id,))
         self.assertNotIn(future.cloud.node_id, ga.legal_sets.nodes_by_task['t1-v1'])
         self.assertEqual(ga.iterations, 2)
-        self.assertEqual(ga.work, SolverWork(1, 1, 10, 10, 0))
+        self.assertEqual(baseline.work, SolverWork(1, 1, 10, 10, 0))
+        self.assertEqual(ga.work.ga_population_evaluations + ga.work.ga_population_cache_hits, 10)
+        self.assertGreater(ga.work.ga_population_cache_hits, 0)
+        self.assertEqual(ga.work.kkt_evaluations, 1)
         actual = solve(future, 'dynamic_joint')
         self.assertEqual(actual.best_assignments, ga.best_assignments)
         self.assertEqual(actual.work.ga_population_evaluations + actual.work.ga_population_cache_hits, 10)
@@ -189,9 +197,11 @@ class SolverRegression(unittest.TestCase):
         self.assertEqual(len(unique.legal_sets.fixed_cloud_tasks), 3)
         self.assertEqual(unique.work, SolverWork(1, 0, 0, 1, 1))
         self.assertTrue(math.isfinite(evaluator.evaluate(positions)))
-        self.assertEqual(evaluator.work, SolverWork(kkt_evaluations=2))
+        self.assertEqual(evaluator.work.ga_solver_entry_calls, 2)
+        kkt_after_first = evaluator.work.kkt_evaluations
+        self.assertGreater(kkt_after_first, 0)
         evaluator.evaluate(positions)
-        self.assertEqual(evaluator.work.kkt_evaluations, 2)
+        self.assertEqual(evaluator.work.kkt_evaluations, kkt_after_first)
 
     def test_cloud_subset_with_optional_member(self):
         # 假设模型允许边缘可达任务改走云，固定成员的独占池最低成本仍是云成本下界。
@@ -199,24 +209,6 @@ class SolverRegression(unittest.TestCase):
         with_optional = (1.+2.)**2 + (2.+3.)**2
         self.assertLessEqual(lower, with_optional)
         self.assertGreater(lower+100., with_optional)
-
-    def test_certificate_against_complete_candidate(self):
-        for reference in (2., 1e-140, 1e140):
-            with self.subTest(reference=reference):
-                evaluator, positions = evaluation_case(reference)
-                target = {n: (x, y+1.) for n, (x, y) in positions.items()}
-                ok, reason, path, velocities = evaluator.trajectory(target)
-                self.assertTrue(ok, reason)
-                certificate = evaluator.certified_bound(path, velocities)
-                prefixes = []
-                value = evaluator.evaluate(target, observe_step=lambda step, score: prefixes.append(score))
-                self.assertLessEqual(value, certificate.score)
-                for step, score in enumerate(prefixes, 1):
-                    self.assertLessEqual(value, certificate.remaining_from(step, score))
-                self.assertAlmostEqual(movement_cost(velocities[0], evaluator.motion), .06)
-        critical = CertifiedUtilityBound((1., math.ulp(1.)/2, math.ulp(1.)/2))
-        self.assertEqual(critical.score, 1.)
-        self.assertLess(critical.score, math.nextafter(1., math.inf))
 
     def test_three_uav_continuous_geometry_and_commit(self):
         slot, motion, positions, _ = fixture()
@@ -375,7 +367,7 @@ class CacheTriggerRegression(unittest.TestCase):
         runner.loads = dict.fromkeys(nodes, 0.)
         runner.statistics = {edge: {} for edge in nodes}
         runner.trigger = TriggerParameters(.8, 'node_service', 'node_service_unmet_demand_ema_v1')
-        runner.weights = UtilityWeights(.5, .5, .005, .1)
+        runner.episode_task_total = 1
         runner.rate = 1e9
         runner.cost_references = {node: 1.}
         runner.local_unmet_ema = {}
@@ -431,94 +423,6 @@ class TrainingArtifactRegression(unittest.TestCase):
             (batch / 'training.jsonl').write_bytes(b'{"score":2}\n')
             with self.assertRaisesRegex(ValueError, 'Committed training result digest mismatch'):
                 list(training_result_records(run, 'training.jsonl', 8))
-
-
-class ScreeningRegression(unittest.TestCase):
-    def test_spectral_cap_cannot_hide_nonfinite_snr(self):
-        step = object.__new__(_ProxyStep)
-        step.model = SimpleNamespace(parameters=SimpleNamespace(max_spectral_efficiency_bps_hz=10.))
-        for invalid in (math.inf, math.nan, -1., 1e308):
-            with self.subTest(snr=invalid), self.assertRaises(EvaluationUnavailable):
-                step._rate(invalid, 2e7, 10)
-
-    def test_invalid_proxy_falls_back_and_triples_are_unique(self):
-        slot, motion, positions, demand = fixture()
-        candidates = {n: ((x, y+1.), (x, y+2.)) for n, (x, y) in positions.items()}
-        state = SimpleNamespace(slot=slot, motion=motion, demand=demand,
-            trajectory=lambda targets, diagnostic=None: joint_trajectory(positions, targets, 3, 1, motion, None, 2,
-                                                                            diagnostic=diagnostic))
-        for invalid in (math.nan, math.inf, 'snr', 'dual'):
-            with self.subTest(invalid=invalid):
-                if invalid == 'snr':
-                    proxy = lambda *args: (_ for _ in ()).throw(LinkCalculationError('invalid SNR'))
-                elif invalid == 'dual':
-                    proxy = lambda *args: (_ for _ in ()).throw(OverflowError('dual price overflow'))
-                else:
-                    proxy = lambda *args: UtilityBound((1., invalid), 1., 1., 1.)
-                state.screening_proxy = SimpleNamespace(bound=proxy)
-                stats = screening._round_stats(candidates)
-                rows = list(screening._screen_round(state, positions, candidates, stats, certify=True))
-                keys = [screening._joint_target_key(row.targets) for row in rows]
-                self.assertEqual(len(keys), len(set(keys)))
-                self.assertGreater(stats['feasible_by_order']['triple'], 0)
-                self.assertEqual(stats['generated_by_order']['triple'], stats['feasible_by_order']['triple'])
-                self.assertTrue(all(row.bound is None for row in rows))
-                self.assertEqual(stats['uncertified_bounds'], len(rows))
-
-    def test_contradiction_restores_whole_and_prefix_prunes(self):
-        slot, motion, positions, demand = fixture()
-        node = next(iter(positions))
-        whole, prefix, contradiction = (positions | {node: (0., y)} for y in (1., 2., 3.))
-        bad = CertifiedUtilityBound((-.5, 1.))
-        low = CertifiedUtilityBound((-9., 0.))
-        cut = CertifiedUtilityBound((0., 0.))
-        order = ((whole, low), (prefix, cut), (contradiction, bad))
-        truth = {screening._joint_target_key(t): (first, final) for t, first, final in
-                 ((positions, 0., 0.), (whole, .1, 1.), (prefix, -1., .6), (contradiction, 0., .7))}
-        evaluations = []
-
-        class Evaluator:
-            def __init__(self, *args):
-                self.tasks, self.cache, self.work = {}, {}, SolverWork()
-                self.greedy_work, self.ga_seconds, self.screening_proxy = GreedyWork(), 0., None
-
-            def prepare(self):
-                pass
-
-            def trajectory(self, targets):
-                return True, None, (), ()
-
-            def evaluate(self, targets, *, observe_step=None, **kwargs):
-                key = screening._joint_target_key(targets)
-                if key in self.cache:
-                    return self.cache[key]
-                first, final = truth[key]
-                if observe_step:
-                    observe_step(1, first)
-                    observe_step(2, final)
-                evaluations.append(key)
-                self.cache[key] = final
-                return final
-
-        def stream(evaluator, current, candidates, stats, *, certify):
-            for targets, bound in order:
-                stats['feasible_by_order']['single'] += 1
-                stats['generated_by_order']['single'] += 1
-                yield screening.ScreenedTarget(targets, bound if certify else None)
-
-        optimizer = screening.AdaptiveGreedyUAVTargetOptimizer(motion, 3, None, 1)
-        with (patch.object(screening, 'predicted_demand', return_value=demand),
-              patch.object(screening, 'GreedyForwardEvaluator', Evaluator),
-              patch.object(screening, 'candidate_targets', return_value={node: tuple(t[node] for t, _ in order)}),
-              patch.object(screening, 'PreparedProxy', return_value=SimpleNamespace(bound_cache_hits=0)),
-              patch.object(screening, '_screen_round', stream)):
-            result = optimizer.select(slot, None, None)
-        self.assertEqual(result.targets, whole)
-        self.assertEqual(result.search_summary['rollback_count'], 1)
-        self.assertEqual(result.search_summary['restored_pruned_targets'], 2)
-        self.assertEqual(result.search_summary['unrestored_pruned_targets'], 0)
-        self.assertTrue(result.search_summary['representative_candidates_processed'])
-        self.assertTrue(all(screening._joint_target_key(t) in evaluations for t, _ in order))
 
 
 class CalibrationFingerprintRegression(unittest.TestCase):

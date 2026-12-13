@@ -84,43 +84,6 @@
 
 ### 4.1 本轮范围正式配置、原始数据、冻结制品及配套证据（35 个）
 
-| 项目相对路径 | 用途 | 数据身份或登记角色 | SHA256 | 使用方 |
-| --- | --- | --- | --- | --- |
-| `config/project_config.json` | 统一运行配置及当前拓扑、划分和回合登记 | 当前项目配置 | `81932dcddd20f8c949ac1afef680e26f8ec971f2dbcec2300005a97cec94c44a` | simulation_runner.py、core、network、准备工具 |
-| `data/sumo/scenario_A_3x3/config/network_config.json` | 原始网格设计、坐标平移、1 秒时隙 | 冻结网格来源 | `45f01fd41fda28ea89ffc9c1150afab845a3d354464fd3fcf67f570444d3a38c` | generate_network.py、network_topology.py、simulation_environment.py、task_generation.py |
-| `data/sumo/scenario_A_3x3/config/rsu_config.json` | 原场景的 9 个 RSU 及坐标 | 冻结来源 | `dc43afc44d382f73783df8378c0fc5908511f26c848b923080505e2a7f697ed7` | generate_A1_10h.py 派生 300 m 配置 |
-| `data/sumo/scenario_A_3x3/config/uav_config.json` | 原场景 UAV 来源登记 | 冻结来源 | `de8079e19fc8c4148feee4695a6572d0488cb0b74f46892facbbf9696a089b9c` | A1_10h 来源预检 |
-| `data/sumo/scenario_A_3x3/network/scenario_A.nod.xml` | 9 个路口的输入 | 冻结路网来源 | `c88bd6c84e0be274ae8f697a4800b0fb4c22f471dda6b90965ba3ae335c21319` | netconvert、A1_10h 来源预检 |
-| `data/sumo/scenario_A_3x3/network/scenario_A.edg.xml` | 24 条有向边的输入 | 冻结路网来源 | `1275bbfef739cc377249dc92dff8068751cf5ed60017f4ebccfb2bc3b655b949` | netconvert、A1_10h 来源预检 |
-| `data/sumo/scenario_A_3x3/network/scenario_A.net.xml` | 唯一正式 SUMO 路网 | scenario_A_3x3 | `cd1de8768bab170b1187321f9466ebfb98387982b0956c6c05a2888769ad63ed` | 两份 A 场景 SUMO 配置、duarouter、verify_a1.py |
-| `data/sumo/scenario_A_3x3/traffic/A1_stable/config/A1_traffic_config.json` | 稳定流交通参数及候选记录 | 冻结来源 | `58df463041a101033f161979bf6c03911ba2a961029d31ddac45a3918932f83b` | A1 需求库、A1_10h 来源预检 |
-| `data/sumo/scenario_A_3x3/traffic/A1_stable/config/A1.sumocfg` | 稳定流预览入口 | 冻结来源 | `d01c90fc76a437b03559167623ca6cdb851d0b3c94e719c33092fc0e742a0b65` | 稳定流生成器、A1_10h 来源预检 |
-| `data/sumo/scenario_A_3x3/traffic/A1_stable/preview/A1_od_summary.csv` | 唯一 OD 输入，132 对与自由流距离/时间 | 冻结来源 | `4e0dec8de2108731b13fe9bc926f9edbb961438f3a32ebea32dcfd69f3bcf933` | 稳定流生成器、A1_10h required_inputs |
-| `data/sumo/scenario_A_3x3/traffic/A1_stable/routes/A1_preview.rou.xml` | 稳定流来源预览路线 | 冻结来源 | `9cf110084e21d42bcabb0e6c7df64e99855a4d7d81c29d973e44be80c6e0e89b` | A1.sumocfg、A1_10h 来源预检 |
-| `data/sumo/scenario_A_3x3/traffic/A1_stable/diagnostics/A1_0p309093_full_trace/diagnostic_config.json` | 短时试验种子、工具及 OD/路网摘要 | 冻结来源 | `496d7287de996c7879ab80d008c71189a89160412bc4367f3d48a15042c267ec` | A1_10h required_inputs |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/config/A1_10h.sumocfg` | 10 小时实际 SUMO 配置 | A1_10h 冻结采集 | `3118e81fe731471cb28c079daa1ffba7755d84cfc81339c4ede22e04f7fad80f` | SUMO、generate_A1_10h.py |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/config/A1_10h_traffic_config.json` | 10 小时生成配置快照 | A1_10h 冻结采集 | `a5249c2f9c762667e281096ff2b22ef6aa33344f3cf5fd1fd9917b42ffb56cfc` | run_metadata.json 哈希追溯 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/config/rsu_config_10h.json` | 采集分析的 9 个 RSU 与 300 m 半径 | A1_10h 冻结采集 | `85005cae525ef2e85396ab85d95a10f17679015f248e8e7522c5253ae1092370` | 生成报告、几何覆盖分析、元数据哈希 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/demand/vehicle_demand_10h.trips.xml` | 11,355 个原始 trips | A1_10h 冻结需求 | `9f7cb87665dc594962bd60ac152c06d65079fb3874830f2da9b1d4ce1bf21a36` | duarouter、10 小时生成器 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/routes/vehicle_routes_10h.rou.xml` | 11,355 条路线，正式 SUMO 直接需求输入 | A1_10h 冻结需求 | `e564e161408c74f8f63af3a1fb8d3afd161e207d7c9f87523e23860989ae93a3` | A1_10h.sumocfg、10 小时生成器 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv` | 977,602 行位置和运动状态 | 冻结数据集主输入 | `82002f2542ad72cfaaf47d0de41f6bf590cdbd4329fcdad7c74229ead49a8e65` | 回放、Informer、任务、校准、质量核验 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_second.csv` | 唯一正式逐秒车辆数，含预热和观测 | 冻结数据集主计数 | `48be549d15cca7f5fbc34055f442000dfef4477e3667598a69df6d8c0a055aac` | 回放、Informer、任务、verify_a1.py |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_events.csv` | 生成、插入、离场、末帧事件 | 同批采集配套 | `a6850c8750c39baee2b0569c3eb6b901031ba5f3ccabfdfb1a3f543c8ddcb6db` | verify_a1.py、采集质量追溯 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/run_metadata.json` | 唯一采集运行元数据，记录来源和成品 | 由划分及冻结包绑定 | `ab3034ab5ba6925fd06f183a81036569585b9708c54ddbb75f275f0e4c0693b0` | 预检、回放、Informer、任务及质量核验 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/tripinfo.xml` | 实际行程与离场边界 | 同批采集证据 | `37714d4b2655bfe0814a0aa6a871d786070d692c9d0834be8639fc92ce758d13` | 生成器质量检查、采集报告 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehroute.xml` | 实际行驶路线与离开时间 | 同批采集证据 | `a799eef99c23222e52d048b4fcb925862aadad95c39fa02d052c3cbdaf1ed732` | 生成器质量检查、采集报告 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/simulation_summary.json` | 仿真计数及行程汇总 | 同批质量证据 | `585c34ebc51e51f9a7ceb6becbdf6e7eef1eaced593f6daa7b1f608153430f7c` | 采集报告、事件和轨迹交叉核验 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/entry_statistics_per_second.csv` | 逐入口每秒流量和排队 | 同批质量证据 | `cdf06e9444bb72b23f70fe14626a1575a849fe03fdb17fdc8317988968aa6247` | 生成器验证、采集报告 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/vehicle_count_per_hour.csv` | 10 小时汇总，含排队、速度及停车 | 同批质量证据 | `305c16a17cdcb42f6e7df0dabc970e4f5ddeaeb73e3e6f822c34cb1905ae8eb7` | 采集报告 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/edge_statistics_per_hour.csv` | 道路分小时流量和停车 | 同批质量证据 | `57128aa01dc59c395f8b205aeed8e18dcdc39f49b5547bcf539ad535109160d6` | 生成器道路报告 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/edge_statistics_summary.csv` | 全窗逐道路汇总 | 同批质量证据 | `bcbe68a22ccafc15fe33ccbd69e75e8929550c9b5a2d0eedeae61f93b63b2906` | 生成器道路报告 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/od_statistics.csv` | 逐 OD 的仿真实际到达 | 同批质量证据 | `54b76e89f4252bc92009c9f922048b1b71735d52cecf34fb04092addbca5174e` | 采集验收报告 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/od_route_statistics.csv` | 逐 OD 的路由制备统计 | 同批质量证据 | `077ee5a04cfd9aa4c0b565925a9cf11ea614cadd3c72cd950469096538b177a0` | 路线生成证据 |
-| `data/sumo/scenario_A_3x3/traffic/A1_10h/statistics/hourly_active_vehicle_count.png` | 质量报告的逐小时图 | 同批质量证据 | `5b2991b306f8fe7c230bc36e6bb388bbefab6eb782bed828a647ce2fb009b183` | A1_10h 采集核验报告 |
-| `data/model2_preparation/A1_10h_stage6/split_manifest.json` | 唯一四角色时序划分，绑定轨迹、计数、元数据及 Informer 样本 | 冻结数据集 | `aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797` | 正式预检、校准、任务、Informer、回合计划 |
-| `results/model2/A1_10h/mappo/episode_plan.json` | 唯一 TRAIN、DEV 选模、独立评价计划 | 冻结数据集、划分 SHA、主种子 20261204 | `b887210f6433d7eb76f1919f00de492924667ad8090e01c3597e9710aabc85df` | system_configuration.py、训练、评价、策略身份 |
-| `data/a1_10h_frozen_bundle_manifest.json` | 唯一 A1 冻结包身份及分发登记 | A1 数据集 ID、轨迹 SHA，准入待审批 | `79aea08da1934b7315059568b7d4f643890315e0471de371c1b94fdb45d75a7b` | 正式预检和 README 恢复制品 |
-| `data/artifact_inventory.json` | 跨制品版本、大小与哈希目录 | 冻结包登记成员 | `b98639bf8b9603dfbbe6725d984171408ea64613fef6cd2730c358200bfd4a4d` | 数据恢复与制品核验 |
 
 ### 4.2 本轮保留的生成、核验和共享读取脚本（12 个）
 
@@ -223,4 +186,3 @@
 | 阻塞 | 仍缺精确历史源码与正式研究准入，以及现有预检列出的校准发布、统计和策略条件。清理没有增加运行依赖缺口。 |
 
 本轮未重新生成 10 小时轨迹或冻结划分，未修改研究算法、参数或数据身份，未运行训练、大规模 GA 或正式仿真。未创建分支、提交或上传。本轮产生的路网核对临时目录已清除，数据检查脚本通过标准输入执行。
-

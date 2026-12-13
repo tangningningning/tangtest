@@ -3,9 +3,9 @@
   "files": [
     {
       "path": "模型2.pdf",
-      "size_bytes": 1062298,
-      "sha256": "d26db3bc0c5a9aa914cad492872f4898caac6f1c99213ee7bed0da7260c6dd66",
-      "version": "2026-12-02"
+      "size_bytes": 1550716,
+      "sha256": "fb324648b75596eddca2a284f519baf85ee812ecb23cf3c11b328ecb009edb6d",
+      "version": "2026-12-12"
     },
     {
       "path": "data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv",

@@ -18,14 +18,54 @@ from experiments.system import IntegratedSystem
 from experiments.training import train_complete_batches
 from training.batch_results import ATOMIC_BATCH_LAYOUT, COMMIT_NAME, committed_batches, latest_checkpoint, result_jsonl, selected_checkpoint
 from training.cache_mappo_training import FrozenCollectionBatch
-from training.mappo_checkpoint import training_identity
+from training.cache_lstm_mappo import policy_state_fingerprint
+from training.mappo_checkpoint import training_identity, critic_initialization_from, load_critic_initialization
 from core.run_diagnostics import failure_details, write_failure
 
 
+def prepare_warm_start(validation, path, *, diagnostics=False):
+    """Use the same strict loading path for read-only admission and the subsequent new run."""
+    try:
+        warm = load_critic_initialization(path, validation)
+    except (ValueError, KeyError, TypeError) as error:
+        raise ConfigurationError(f'Warm-start admission failed: {error}') from error
+    manifest = warm['manifest']
+    init = critic_initialization_from(manifest)
+    system = IntegratedSystem(validation, diagnostics=diagnostics, critic_initialization=init)
+    nets = system.networks
+    nets.load_state_dict(warm['networks'], strict=True)
+    if (nets.actor_fingerprint() != init['source_actor_fingerprint']
+            or nets.fingerprint() != manifest['policy_fingerprint']):
+        raise ConfigurationError('Warm-start weights do not match the initialization')
+    if 'warm_start' in init:
+        critic_id = policy_state_fingerprint(nets.critic.state_dict(), nets.topology_id)
+        trainer = system.make_trainer()
+        if (critic_id != init['warm_start']['critic_fingerprint']
+                or warm['critic_optimizer'] != trainer.critic_optimizer.state_dict()
+                or warm['actor_optimizers'] != {n: opt.state_dict() for n, opt in trainer.actor_optimizers.items()}):
+            raise ConfigurationError('Fitted Critic fingerprint or fresh optimizer state mismatch')
+    return system
+
+
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
+                   warm_start_checkpoint=None,
                    auto_plot=False, diagnostics=False, rollout_workers=1, command_line_arguments=None):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
-    system = IntegratedSystem(validation, joint_trial=joint_trial, diagnostics=diagnostics)
+    init = {}
+    if warm_start_checkpoint is not None:
+        if resume_train_checkpoint is not None or joint_trial or validation.mode != 'train':
+            raise ConfigurationError('Warm start requires a separate new TRAIN run')
+        system = prepare_warm_start(validation, warm_start_checkpoint, diagnostics=diagnostics)
+    elif resume_train_checkpoint is not None:
+        resume_train_checkpoint = selected_checkpoint(resume_train_checkpoint)
+        saved = torch.load(resume_train_checkpoint, map_location='cpu', weights_only=True)
+        init = critic_initialization_from(saved['identity'])
+        del saved
+    elif validation.mode == 'evaluate':
+        init = critic_initialization_from(validation.require_ready()['policy_metadata'])
+    if warm_start_checkpoint is None:
+        system = IntegratedSystem(validation, joint_trial=joint_trial, diagnostics=diagnostics,
+                                  critic_initialization=init)
     p = system.settings
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     snapshot = configuration_snapshot(system)
@@ -34,8 +74,6 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     environment_digest = p['runtime_environment_sha256']
     if command_line_arguments is not None:
         snapshot['command_line_arguments'] = command_line_arguments
-    if resume_train_checkpoint is not None:
-        resume_train_checkpoint = selected_checkpoint(resume_train_checkpoint)
     snapshot['resume_training_checkpoint'] = resume_train_checkpoint
     if system.mode == 'train':
         snapshot['training_result_layout'] = ATOMIC_BATCH_LAYOUT
@@ -132,8 +170,10 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                     for row, resource in zip(records, resources))/slots
                 summary['performance'] = {
                     'slots': slots, 'tasks': tasks,
-                    'mean_normalized_task_delay': math.fsum(row['mean_normalized_delay'] * row['slots']
-                                                            for row in records) / slots,
+                    'mean_slot_weighted_normalized_delay': math.fsum(row['mean_slot_weighted_normalized_delay'] * row['slots']
+                                                                    for row in records) / slots,
+                    'mean_task_weighted_normalized_delay': math.fsum(row['mean_task_weighted_normalized_delay'] * row['tasks_evaluated']
+                                                                    for row in records) / tasks,
                     'mean_slot_completion_delay_s': math.fsum(row['mean_completion_delay_s']*row['slots']
                                                                for row in records)/slots,
                     'mean_task_completion_delay_s': math.fsum(row['mean_task_weighted_completion_delay_s']
@@ -145,12 +185,14 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                                                        for row in records) / slots,
                     'expected_cache_hit_rate': math.fsum(row['mean_expected_hit_rate'] * row['slots']
                                                          for row in records) / slots,
-                    'system_utility': math.fsum(row['cumulative_utility'] for row in records),
+                    'cumulative_reward': math.fsum(row['cumulative_reward'] for row in records),
                     'cache_configuration_changes': sum(row['cache_configuration_changes'] for row in records),
                     'uav_control_events': sum(row['uav_events'] for row in records),
                     'uav_motion_intervals': sum(row['nonzero_motion_intervals'] for row in records),
                     'uav_total_distance_m': math.fsum(row['uav_total_distance_m'] for row in records),
                     'uav_movement_cost': math.fsum(row['mean_uav_movement_cost']*row['slots']
+                                                   for row in records),
+                    'cache_update_cost': math.fsum(row['mean_cache_update_cost']*row['slots']
                                                    for row in records),
                     'mean_resource_utilization': mean_resources,
                     'cloud_tasks': cloud_tasks, 'cloud_task_ratio': cloud_tasks / tasks,

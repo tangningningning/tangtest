@@ -21,7 +21,6 @@
 | 数据划分 SHA256 | `aceb79151f8336e6471a0d46015ade60b6f6974cb111db156c5fafc382735797` |
 | 校验 | v5 的 26 项输入指纹均匹配。三个聚合的 30 个参考时延均为有限正数。候选写入后文件 SHA256 与序列化字节一致。 |
 
-v4 使用 9 RSU、3 UAV，拓扑 ID 为 `af02d0bbeb9e7579b095a51113ac3c3f7d009cd71b0a02ad9cd6f7af09cc4442`，内部 schema 3，候选 SHA256 为 `152003bf9013f2ae4429ab748ab3ee75789a5ae3c1453e15edfb863d89733334`。v5 使用同一冻结任务批次，聚合口径仍选 `system_vehicle_weighted_s`。表格单位为秒，两个附列保留原流程输出的另外两种聚合。校准分母的逐服务向量与 v4 一致。 [历史候选 v4](../results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v4.json)
 
 | 服务 | v4 车辆加权 | v5 车辆加权 | 变化 v5−v4 | v5 任务池化 | v5 非空槽等权 |
 |---:|---:|---:|---:|---:|---:|
@@ -64,11 +63,9 @@ v5 仍待人工审批。后续发布授权需明确绑定完整 SHA256 `6dde50a7
 
 ## C. 正式校准发布结果
 
-尚未执行正式发布。正式配置仍保留原关联，原发布清单绑定旧 `A1_10h_development_candidate_82002f2542ad_reference_candidate_d4aa0a4ed73b4327` 及其候选 SHA256。`publication_configuration.json` 的活动节点为 9 RSU 和 3 UAV。旧发布、参考表、统计、冻结清单及回合计划等 12 个受保护路径的文件摘要在计算前后相同。阶段二需用正式发布器生成独立版本，原目录已有同名冻结发布文件。 [旧发布清单](../results/model2/A1_10h/calibration/calibration_manifest.json) · [旧发布快照](../results/model2/A1_10h/calibration/publication_configuration.json)
 
 ## D. 8 节点 MAPPO 统计重建结果
 
-尚未重新采集或登记。当前 v4 统计仍有 12 个边缘节点，其中包括 R10、R11、R12 和 U2。配置及旧统计实际登记的 `train_6h` 采集种子为 **`3403151411569678705`**，以两者的精确整数为准。采集窗口为 601–22200 s，共 21,600 槽，几何口径为 `fixed_initial_topology`。阶段三须在新校准正式发布后才能执行。 [旧训练统计](../results/model2/A1_10h/calibration/training_feature_statistics_10_8_v4.json)
 
 ## E. TRAIN 准入检查结果
 

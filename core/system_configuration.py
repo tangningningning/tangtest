@@ -11,7 +11,7 @@ import torch
 
 from core.parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
 from core.project_configuration import (
-    ADAPTIVE_UAV_SOLVER, DEFAULT_PROJECT_CONFIG, ConfigurationError, calibration_basis_sha256,
+    DEFAULT_PROJECT_CONFIG, ConfigurationError, calibration_basis_sha256,
     configuration_documents, file_hash, load_configuration, read_project_config, resolved_path,
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
@@ -21,7 +21,7 @@ from simulation.task_generation import TASK_TYPES
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
-from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, UtilityWeights, CACHE_TRAINING_SEMANTICS
+from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import TriggerParameters, PPOParameters, TrainingSchedule
 from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256
 from informer.informer_predictor import InformerParameters, InformerPredictor
@@ -83,6 +83,9 @@ def load_policy(networks, path, statistics_id, splits, dataset_id, *, require_fo
     """严格核对策略制品的节点、网络、统计来源和训练样本标识。"""
     checkpoint = torch.load(path, map_location='cpu', weights_only=True)
     meta = checkpoint.get('metadata', {})
+    features = networks.critic_features
+    if meta.get('critic_features') != (features.metadata if features is not None else None):
+        raise ConfigurationError('Policy Critic feature metadata mismatch')
     if not networks.topology_id:
         raise ConfigurationError('Policy loading requires an explicit topology identity')
     expected = {'topology_id': networks.topology_id, 'model_family': 'model2_cache_lstm_mappo_gae_v2', 'training_semantics': CACHE_TRAINING_SEMANTICS,
@@ -571,10 +574,21 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         root = Path(root).resolve()
         if root != Path(__file__).resolve().parents[1]:
             raise ConfigurationError('Formal project root must match the checkout that supplies the running source')
-        if (root / config_path).resolve() != root / DEFAULT_PROJECT_CONFIG:
-            raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG}')
+        regional_variant = 'config/model2_region_shortlist_v1.json'
+        selected_path = (root / config_path).resolve()
+        if selected_path not in (root / DEFAULT_PROJECT_CONFIG, root / regional_variant):
+            raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG} or {regional_variant}')
         config_hashes = {}
         root, project, project_path = read_project_config(root, config_path, fingerprints=config_hashes)
+        if selected_path == root / regional_variant:
+            if standalone:
+                raise ConfigurationError('The UAV shortlist configuration does not apply to standalone GA')
+            _, baseline_project, _ = read_project_config(root)
+            expected = baseline_project
+            expected['uav_control']['control']['search_strategy'] = 'region_shortlist_v1'
+            expected['runtime']['execution']['output_directory'] = 'results/model2/A1_10h_region_shortlist_v1'
+            if project != expected:
+                raise ConfigurationError('The UAV shortlist may only differ from the baseline in search strategy and output directory')
         if policy_checkpoint is not None:
             project['runtime']['policy']['checkpoint_path'] = str(policy_checkpoint)
         _, docs, paths = configuration_documents(root, project, project_path, fingerprints=config_hashes)
@@ -645,7 +659,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
     network = None if standalone else construct(NetworkParameters, cache.get('network'), 'cache.network')
     trigger = None if standalone else construct(TriggerParameters,cache.get('trigger'),'cache.trigger',
                                                 optional=('supply_gap_threshold','rising_edge_only'))
-    weights = construct(UtilityWeights, cache.get('utility'), 'cache.utility')
     seed = cache.get('torch_random_seed')
     fresh_training = mode == 'train'
     if (fresh_training or (not standalone and seed is not None)) and (
@@ -665,12 +678,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                             or checkpoint_interval % batch_size):
         issues.append('cache.checkpoint_interval_episodes: positive multiple of batch size required')
     forward = uav.get('forward_evaluation', {})
-    for key in ('solver_mode', 'joint_trial_solver_mode'):
-        value = forward.get(key)
-        if value not in ('full_ga', ADAPTIVE_UAV_SOLVER):
-            issues.append(f'uav.forward_evaluation.{key}: choose full_ga or {ADAPTIVE_UAV_SOLVER}')
-    if mode == 'train' and has_uavs and forward.get('solver_mode') != ADAPTIVE_UAV_SOLVER:
-        issues.append(f'Formal training with UAVs requires {ADAPTIVE_UAV_SOLVER}')
     try:
         ga_reference_policy = load_ga_reference_policy(forward)
     except (ConfigurationError, TypeError, ValueError) as error:
@@ -698,12 +705,17 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
             if isinstance(v, bool) or not isinstance(v, int) or (name == 'scenario_count' and v < 1):
                 issues.append(f'uav.forward_evaluation.{name}: explicit valid integer required')
         positive(uav.get('control', {}).get('load_imbalance_threshold'), 'uav.control.load_imbalance_threshold', True)
+        search_strategy = uav.get('control', {}).get('search_strategy', 'full')
+        if search_strategy not in ('full', 'region_shortlist_v1'):
+            issues.append('uav.control.search_strategy: expected full or region_shortlist_v1')
         rounds = uav.get('control', {}).get('coordination_rounds')
         if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
             issues.append('uav.control.coordination_rounds: positive integer required')
-        if ADAPTIVE_UAV_SOLVER in (forward.get('solver_mode'), forward.get('joint_trial_solver_mode')):
-            if forward.get('scenario_count') != 3 or rounds != 2:
-                issues.append(f'{ADAPTIVE_UAV_SOLVER} requires the frozen three scenes and two coordination rounds')
+        if forward.get('scenario_count') != 3 or rounds != 2:
+            issues.append('uav.forward_evaluation: formal GA-B lookahead requires the frozen three scenes and two coordination rounds')
+        if mode == 'train':
+            positive(forward.get('decision_compute_budget_s'),
+                     'uav.forward_evaluation.decision_compute_budget_s: approved full GA-B candidate-search budget required')
     communication = None
 
     data = system.get('data', {})
@@ -731,7 +743,7 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
     plan_digest = None
     reference_fingerprints = {}
     prepared = {'root': root, 'mode': mode, 'documents': docs, 'paths': paths, 'network': network,
-                'trigger': trigger, 'weights': weights, 'ppo': ppo, 'training_schedule': schedule, 'ga': ga,
+                'trigger': trigger, 'ppo': ppo, 'training_schedule': schedule, 'ga': ga,
                 'reference_artifacts': (),
                 'ga_reference_policy': ga_reference_policy,
                 'reference_provider': reference_provider,
@@ -773,6 +785,7 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         scenario = root/'data'/'sumo'/kwargs['scenario_name']
         scenario_network = scenario/'config'/'network_config.json'
         traffic = scenario/'traffic'/kwargs['traffic_name']
+        prepared['vehicle_counts_path'] = traffic/'statistics/vehicle_count_per_second.csv'
         metadata_path = traffic/'run_metadata.json'
         metadata_bytes = metadata_path.read_bytes()
         metadata = json.loads(metadata_bytes)
@@ -1018,7 +1031,9 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
             policy_metadata_path = policy_path.with_name('metadata.json')
             policy_inputs = {path: file_hash(path) for path in (policy_path, policy_metadata_path)}
             with torch.random.fork_rng():
-                nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'])
+                metadata = json.loads(policy_metadata_path.read_text(encoding='utf-8-sig'))['metadata']
+                nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'],
+                                     critic_features=metadata.get('critic_features'))
                 policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'],
                                           data.get('dataset_id'), require_formal=True,
                                           policy_identity=policy_identity,

@@ -24,6 +24,9 @@ SCRIPT = Path(__file__).resolve()
 OUT = SCRIPT.parents[1]
 SCENARIO = OUT.parents[1]
 PROJECT = SCENARIO.parents[2]
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+from network.network_topology import project_rsu_geometry
 STABLE = SCENARIO / "traffic" / "A1_stable"
 
 NETWORK_DIR = SCENARIO / "network"
@@ -237,7 +240,7 @@ def required_inputs(stable_dir):
         "network_nodes": NETWORK_DIR / "scenario_A.nod.xml",
         "network_edges": NETWORK_DIR / "scenario_A.edg.xml",
         "network_config": SCENARIO_CONFIG / "network_config.json",
-        "rsu_config": SCENARIO_CONFIG / "rsu_config.json",
+        "rsu_config": PROJECT / "config" / "project_config.json",
         "uav_config": SCENARIO_CONFIG / "uav_config.json",
         "a1_traffic_config": stable / "config" / "A1_traffic_config.json",
         "a1_sumocfg": stable / "config" / "A1.sumocfg",
@@ -325,7 +328,7 @@ def load_context(stable_dir=STABLE, *, check_only=False):
         base = import_source_generator(input_paths["source_generator"])
         generator_rate, generator_seed = base.DIAGNOSTIC_RATE_TOTAL, base.DIAGNOSTIC_SUMO_SEED
     network_cfg = read_json(SCENARIO_CONFIG / "network_config.json")
-    rsu_cfg = read_json(SCENARIO_CONFIG / "rsu_config.json")
+    rsu_cfg = project_rsu_geometry(PROJECT)
     uav_cfg = read_json(SCENARIO_CONFIG / "uav_config.json")
     diag_cfg = read_json(input_paths["diagnostic_config"])
 
@@ -413,8 +416,8 @@ def load_context(stable_dir=STABLE, *, check_only=False):
     if old_step is None or float(old_step.get("value")) != STEP_LENGTH_S:
         raise RuntimeError("Existing A1.sumocfg does not use the required 1-second step.")
 
-    if len(rsu_cfg.get("rsus", [])) != 9 or rsu_cfg.get("sumo_to_model2_coordinate_shift_xy_m") != [3.5, 3.5]:
-        raise RuntimeError("The original nine-RSU coordinates or coordinate shift are missing.")
+    if len(rsu_cfg.get("rsus", [])) != 6 or rsu_cfg.get("communication_radius_m") != 300.:
+        raise RuntimeError("The formal six-RSU / 300 m configuration is required.")
     if int(uav_cfg.get("count", -1)) != 3:
         raise RuntimeError("The existing three-UAV configuration is missing or changed.")
 
@@ -574,10 +577,10 @@ def write_run_configs(ctx):
     write_json(CONFIG_DIR / "A1_10h_traffic_config.json", traffic_cfg)
 
     rsu = dict(ctx["rsu_source"])
-    rsu["source_config_path"] = str(SCENARIO_CONFIG / "rsu_config.json")
+    rsu["source_config_path"] = str(PROJECT / "config" / "project_config.json")
     rsu["source_communication_radius_m"] = ctx["rsu_source"].get("communication_radius_m")
     rsu["communication_radius_m"] = RSU_RADIUS_10H_M
-    rsu["radius_source"] = "scenario A1_10h task instruction; copied coordinates unchanged"
+    rsu["radius_source"] = "config/project_config.json authoritative RSU geometry"
     write_json(CONFIG_DIR / "rsu_config_10h.json", rsu)
     build_sumocfg()
 
@@ -1112,7 +1115,7 @@ def save_report(summary, metadata, hourly_rows, entry_summary, edge_summary):
         f"- 车辆需求：{metadata.get('generated_vehicle_count')}辆；12个入口，132个有效OD。",
         f"- 正式观测：{WARMUP_S + 1}–{TOTAL_S} s，共{OBSERVATION_S}个1秒样本；预热600步不写入轨迹。",
         "- 轨迹位置为SUMO步进后的瞬时位置；x/y为SUMO平面坐标，另存x_model2/y_model2，均按原有+3.5 m平移。",
-        f"- A1_10h独立RSU配置半径：{RSU_RADIUS_10H_M:g} m；9个RSU原坐标未变。",
+        f"- RSU配置来自config/project_config.json：6站，半径{RSU_RADIUS_10H_M:g} m。",
         "- 历史A1_stable配置未改；其formal_10h_ready仍为false，正式最终到达率仍未确认。",
         "",
         "## 2. 仿真和轨迹完整性",

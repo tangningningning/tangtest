@@ -1,11 +1,11 @@
 """Assemble validated experiment settings and fresh episode components."""
 
+import csv
 from copy import deepcopy
 from pathlib import Path
 
 import torch
 
-from core.project_configuration import ADAPTIVE_UAV_SOLVER
 from core.system_configuration import (
     ConfigurationError, ValidationResult, episode_history_floor, episode_identity, episode_window,
     verify_configuration_fingerprints,
@@ -16,7 +16,6 @@ from simulation.simulation_environment import Model2Environment
 from training.cache_lstm_mappo import CacheNetworks
 from training.cache_mappo_training import CachePPOTrainer
 from training.mappo_monitoring import episode_monitoring
-from uav.uav_candidate_screening import AdaptiveGreedyUAVTargetOptimizer
 from uav.uav_mobility_controller import UAVMobilityController
 from uav.uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
 
@@ -31,29 +30,55 @@ def _validated_settings(validation):
     return prepared
 
 
+def _episode_task_total(counts_path, window):
+    """回合开始前固定的任务总数：冻结轨迹逐秒活动车辆数在窗口内求和。"""
+    counts = {}
+    with open(counts_path, encoding='utf-8-sig', newline='') as stream:
+        for row in csv.DictReader(stream):
+            t = int(row['time'])
+            if window[0] <= t <= window[1]:
+                if t in counts:
+                    raise ConfigurationError('Duplicate frozen vehicle-count slot')
+                counts[t] = int(row['active_vehicle_count'])
+    if set(counts) != set(range(window[0], window[1]+1)):
+        raise ConfigurationError('Frozen vehicle counts do not cover the complete episode window')
+    total = sum(counts.values())
+    if total < 1:
+        raise ConfigurationError('Episode task total from frozen vehicle counts must be positive')
+    return total
+
+
 class IntegratedSystem:
     """统一网络与工厂；每个新回合重新创建环境、历史和控制状态。"""
-    def __init__(self, validation, *, joint_trial=False, diagnostics=False):
+    def __init__(self, validation, *, joint_trial=False, diagnostics=False, critic_initialization=None):
         if not isinstance(validation, ValidationResult):
             raise ConfigurationError('Integrated system requires a ready ValidationResult')
         if validation.mode == 'ga':
             raise ConfigurationError('Use solve_ga_snapshot for standalone validation')
-        self.settings = _validated_settings(validation)
+        self.settings = dict(_validated_settings(validation))
+        self.settings['critic_initialization'] = critic_initialization or {}
         self.mode = 'joint-trial' if joint_trial else validation.mode
         if diagnostics or joint_trial:
             self.log_profile = 'diagnostic'
         else:
             self.log_profile = 'training' if self.mode == 'train' else 'evaluation'
         p = self.settings
-        forward = p['documents']['uav']['forward_evaluation']
-        self.uav_solver_mode = forward['solver_mode']
+        if critic_initialization:
+            source = critic_initialization['critic_features']['source']
+            if (source['dataset_id'] != p['documents']['system']['data']['dataset_id']
+                    or source['topology_id'] != p['topology_id']
+                    or source['actor_sha256'] != critic_initialization['source_actor_fingerprint']
+                    or source['checkpoint_sha256'] != critic_initialization['source_checkpoint_sha256']
+                    or source['plan_sha256'] != p['policy_identity']['episode_plan_sha256']
+                    or not source['jobs']
+                    or any(p['splits'][job['split_id']]['role'] != 'train' for job in source['jobs'])):
+                raise ConfigurationError('Critic statistics do not match the frozen TRAIN source')
+        # 唯一正式 UAV 求解算法：GA-B + KKT（与实际任务卸载完全一致）。
+        self.uav_solver_mode = 'ga_b_kkt'
         if joint_trial:
             if (validation.mode != 'train' or p['episode_plan_path'] is None or not p['jobs']
                     or p['policy_path'] is not None):
                 raise ConfigurationError('Joint trial requires the frozen training plan and original fresh policy')
-            self.uav_solver_mode = forward.get('joint_trial_solver_mode')
-            if self.uav_solver_mode != ADAPTIVE_UAV_SOLVER:
-                raise ConfigurationError(f'Joint trial explicitly requires {ADAPTIVE_UAV_SOLVER} in the project configuration')
         if validation.mode == 'evaluate':
             policy = p['policy_networks']
             if (policy is None or p['policy_metadata'] is None
@@ -63,7 +88,8 @@ class IntegratedSystem:
         else:
             with torch.random.fork_rng():
                 torch.manual_seed(p['documents']['cache']['torch_random_seed'])
-                self.networks = CacheNetworks(p['node_ids'], p['uav_ids'], p['network'], topology_id=p['topology_id'])
+                self.networks = CacheNetworks(p['node_ids'], p['uav_ids'], p['network'], topology_id=p['topology_id'],
+                    critic_features=p['critic_initialization'].get('critic_features'))
 
     def new_episode(self, batch, job):
         """加载给定完整数据窗口，首槽仍使用原基准c(0)。"""
@@ -85,8 +111,9 @@ class IntegratedSystem:
             **deepcopy(p['environment_kwargs']))
         try:
             cache, uav = p['documents']['cache'], p['documents']['uav']
+            episode_total = _episode_task_total(p['vehicle_counts_path'], window)
             collector = batch.episode(env, p['sizes'], cache['training_feature_statistics_by_node'],
-                p['trigger'], p['weights'], cache['cache_cost']['backhaul_rate_bps'],
+                p['trigger'], episode_total, cache['cache_cost']['backhaul_rate_bps'],
                 p['topology'].cache_reference_times_s_by_node, communication=p['communication'],
                 service_references=p['reference_provider'].service_reference_times_s)
             forward = uav['forward_evaluation']
@@ -96,16 +123,14 @@ class IntegratedSystem:
                 'episode_id': episode_identity(job)}
             evaluation = ForwardEvaluationParameters(
                 communication_model=p['communication'], ga_parameters=p['ga'],
-                utility_weights=p['weights'], scenario_count=forward['scenario_count'],
+                scenario_count=forward['scenario_count'],
                 random_seed=forward['random_seed'], reference_provider=p['reference_provider'],
                 reference_policy=p['ga_reference_policy'], ga_randomness=p['ga_randomness'],
                 ga_identity_context=identity_context, snapshot_provenance=provenance)
-            optimizer_type = (AdaptiveGreedyUAVTargetOptimizer if self.uav_solver_mode == ADAPTIVE_UAV_SOLVER
-                              else UAVTargetOptimizer)
             motion = motion_for_scene(p['motion'], env.uavs, urban)
-            optimizer = optimizer_type(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'])
-            if isinstance(optimizer, AdaptiveGreedyUAVTargetOptimizer):
-                optimizer.record_diagnostics = self.log_profile == 'diagnostic'
+            optimizer = UAVTargetOptimizer(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'],
+                                           search_strategy=uav['control'].get('search_strategy', 'full'))
+            optimizer.record_diagnostics = self.log_profile == 'diagnostic'
             controller = UAVMobilityController(motion, uav['control']['load_imbalance_threshold'], env.num_slots)
             return EpisodeComponents(
                 environment=env, collector=collector, controller=controller,

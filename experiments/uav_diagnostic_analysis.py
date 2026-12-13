@@ -128,18 +128,23 @@ def analyze(directory):
             changed_unmoved += bool(search.get('target_changed_without_displacement'))
             for candidate in search.get('candidate_scores', []):
                 candidate_counts[candidate['status']] += 1
-                if 'net_gain' in candidate:
+                if all(key in candidate for key in ('net_gain', 'gain_before_movement_cost',
+                                                    'predicted_hit_improvement', 'predicted_delay_improvement')):
                     candidate_counts['cost_eliminated_positive_candidate'] += (candidate['gain_before_movement_cost'] > 1e-12
                                                                                and candidate['net_gain'] <= 1e-12)
                     candidate_counts['hit_up_delay_worse'] += (candidate['predicted_hit_improvement'] > 1e-12
                                                                and candidate['predicted_delay_improvement'] < -1e-12)
                     candidate_counts['delay_up_hit_worse'] += (candidate['predicted_delay_improvement'] > 1e-12
                                                                and candidate['predicted_hit_improvement'] < -1e-12)
+                elif 'normalized_delay' in candidate and 'net_gain' in candidate:
+                    candidate_counts['delay_objective_exact_candidates'] += 1
+                    candidate_counts['delay_objective_positive_improvement'] += candidate['net_gain'] > 0
         summary = next((e for e in episodes if e['episode_id'] == eid), {})
         episode_checks.append(dict(episode_id=eid, contiguous=contiguous, positions_reconstructed=positions is not None,
             final_positions=positions, distance_matches_summary=math.isclose(ep_distance,
                 summary.get('uav_total_distance_m', float('nan')), abs_tol=1e-7)))
-    gains = [g for e in episodes for g in e.get('training_monitoring', {}).get('uav', {}).get('accepted_forecast_utility_gains', [])]
+    gains = [g for e in episodes for g in e.get('training_monitoring', {}).get('uav', {}).get(
+        'predicted_delay_improvements', e.get('training_monitoring', {}).get('uav', {}).get('accepted_forecast_utility_gains', []))]
     if not gains:
         gains = [g for rows in grouped.values() for row in rows
                  if (g := (row.get('uav_search') or {}).get('forecast_gain')) is not None]

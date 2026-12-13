@@ -37,11 +37,11 @@ def _verify_worker_identity(root, config_path, threads, train_episodes, input_fi
     return validation
 
 
-def _initialize(identity, diagnostics, system_factory, log_factory, run_episode):
+def _initialize(identity, diagnostics, system_factory, log_factory, run_episode, critic_initialization):
     global _system, _log_factory, _run_episode, _startup_error
     try:
         validation = _verify_worker_identity(*identity)
-        _system = system_factory(validation, diagnostics=diagnostics)
+        _system = system_factory(validation, diagnostics=diagnostics, critic_initialization=critic_initialization)
         _log_factory, _run_episode = log_factory, run_episode
     except Exception as error:
         # A raised initializer exception reaches the parent only as BrokenProcessPool.
@@ -131,7 +131,8 @@ class EpisodeWorkers:
                     environment_sha256)
         self.outcome_factory = outcome_factory
         self.pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
-            initializer=_initialize, initargs=(identity, diagnostics, system_factory, log_factory, run_episode))
+            initializer=_initialize, initargs=(identity, diagnostics, system_factory, log_factory, run_episode,
+                                                settings.get('critic_initialization')))
 
     def collect(self, system, jobs, episode_ids, log, phase, *, keep_record, on_episode=None,
                 evaluation_policy=None):

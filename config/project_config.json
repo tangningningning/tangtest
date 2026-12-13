@@ -424,12 +424,6 @@
       "supply_gap_threshold": null,
       "rising_edge_only": false
     },
-    "utility": {
-      "alpha_hit": 0.5,
-      "alpha_delay": 0.5,
-      "beta_cache": 0.005,
-      "beta_movement": 0.1
-    },
     "cache_cost": {
       "backhaul_rate_bps": 1000000000
     },
@@ -459,7 +453,7 @@
     "torch_random_seed": 20261204,
     "complete_episodes_per_batch": 4,
     "checkpoint_interval_episodes": 8,
-    "training_semantics": "node_service_unmet_demand_event_gae_v1",
+    "training_semantics": "node_service_unmet_demand_event_gae_delay_reward_v1",
     "training_schedule": {
       "max_episodes": 500
     },
@@ -503,8 +497,7 @@
       "coordination_rounds": 2
     },
     "forward_evaluation": {
-      "solver_mode": "adaptive_greedy_kkt",
-      "joint_trial_solver_mode": "adaptive_greedy_kkt",
+      "decision_compute_budget_s": 900,
       "scenario_count": 3,
       "random_seed": 20261205,
       "reference_time_s": null,

@@ -153,8 +153,6 @@
       1600.0,
       1600.0
     ],
-    "planned_rsu_count": 9,
-    "planned_rsu_communication_radius_m": 300,
     "rsu_deployment_created": false
   },
   "crop_result": {

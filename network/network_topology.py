@@ -14,6 +14,26 @@ class TopologyConfigurationError(ValueError):
     """拓扑错误包含可定位的配置字段。"""
 
 
+def project_rsu_geometry(root):
+    """交通制备复用唯一正式拓扑；返回兼容轨迹坐标转换的几何视图。"""
+    _, project, _ = read_project_config(root)
+    group = project['network']['node_groups']['rsu']
+    nodes = [node for node in group['nodes'] if node.get('enabled', True)]
+    if group['count'] != 6 or len(nodes) != 6 or any(
+            node['communication']['coverage_radius_m'] != 300 for node in nodes):
+        raise TopologyConfigurationError('Traffic preparation requires the formal six RSUs at 300 m')
+    return {
+        'count': len(nodes), 'coordinate_unit': 'm',
+        'communication_radius_m': nodes[0]['communication']['coverage_radius_m'],
+        'sumo_to_model2_coordinate_shift_xy_m': [3.5, 3.5],
+        'source_config_path': str(Path(root) / DEFAULT_PROJECT_CONFIG),
+        'rsus': [dict(id=n['id'].split(':')[-1], junction_id='J'+n['id'].split(':')[-1][1:],
+                      x_m=n['position']['x_m']-3.5, y_m=n['position']['y_m']-3.5,
+                      model2_x_m=n['position']['x_m'], model2_y_m=n['position']['y_m'])
+                 for n in nodes],
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class RSUConfig:
     node_id: str

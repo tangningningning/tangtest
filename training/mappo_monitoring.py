@@ -81,7 +81,7 @@ def episode_monitoring(rows, collector, record, motion):
                                        for distances in displacement for node, distance in distances.items() if distance),
     }
     moves = [x for x in distance_by_slot if x > 0.]
-    following_utility_delta = [rows[i+1]['system_utility']-rows[i]['system_utility']
+    following_reward_delta = [rows[i+1]['delay_reward']-rows[i]['delay_reward']
                                for i, d in enumerate(distance_by_slot[:-1]) if d > 0.]
     forecast_gains = [row['uav_lookahead']['predicted_gain'] for row in rows
                       if row['uav_lookahead'] and row['uav_lookahead'].get('predicted_gain') is not None]
@@ -126,8 +126,8 @@ def episode_monitoring(rows, collector, record, motion):
                                                          if row['uav_lookahead'] is not None),
             'mean_fleet_distance_per_movement_interval_m': math.fsum(moves)/len(moves) if moves else None,
             'total_movement_cost': math.fsum(row['previous_actual_movement_cost'] for row in rows),
-            'actual_next_slot_utility_deltas': following_utility_delta,
-            'accepted_forecast_utility_gains': forecast_gains,
+            'actual_next_slot_reward_deltas': following_reward_delta,
+            'predicted_delay_improvements': forecast_gains,
             'exact_comparisons': sum(m['uav_exact_comparisons'] for m in metrics),
             'positive_exact_comparisons': sum(m['uav_positive_exact_comparisons'] for m in metrics),
         },
@@ -154,9 +154,9 @@ def print_episode(number, total, summary):
         reason = ' '.join(str(summary.get('reason', 'see diagnostics.jsonl')).splitlines())
         print_progress(f'{heading} | {summary["status"]} | {reason}')
         return
-    print_progress(f'{heading} | Reward: {summary["cumulative_utility"]:.3f}'
+    print_progress(f'{heading} | Reward: {summary["cumulative_reward"]:.3f}'
                    f' | Delay: {summary["mean_completion_delay_s"]:.3f}s'
-                   f' | NormDelay: {summary["mean_normalized_delay"]:.3f}'
+                   f' | NormDelay: {summary["mean_task_weighted_normalized_delay"]:.3f}'
                    f' | Hit: {summary["mean_actual_hit_rate"]:.2%}'
                    f' | Cache: {summary["cache_configuration_changes"]}'
                    f' | UAV: {summary["uav_events"]}'

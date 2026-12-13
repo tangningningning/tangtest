@@ -129,7 +129,6 @@ runner.finish_slot(actual_normalized_mean_delay, actual_previous_movement_cost, 
 # trainer.update([episode, ...])  # 显式训练入口，采集不会自动启动训练。
 ```
 
-示例展示接口顺序，不是本次已执行的真实训练脚本。工厂保持9个RSU、3架UAV及服务1—10，基准c(0)仍由原背包生成。torch随机种子须由训练调用方在网络初始化/采样前明确设置，配置文件未给生产默认值。
 
 当前采集器要求完整声明的环境回合，`end_episode()`会拒绝少于`environment.num_slots`的截断前缀；没有擅自把当前10小时窗口切成训练回合。后续若使用较短回合，应先明确独立训练/评价数据划分并构造对应完整环境观察期，再进行训练，不能用删失的半回合假冒终止。
 

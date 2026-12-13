@@ -91,13 +91,6 @@ Git 能区分 HEAD、索引与工作区，但无法为已有未跟踪文件确�
 
 ## 五、其他修复
 
-| 项目 | 源码审查结论 |
-| --- | --- |
-| 正式 RSU 半径 300 m | simulation_runner 先通过 validate_configuration 加载指定配置，从其网络配置建立正式拓扑。load_topology 对每个 RSU 的覆盖字段要求数值 300 m，偏差进入配置错误路径。正式配置两份均含 9 个 300 m 节点，正式 A1_10h 场景节点亦为 300 m。环境以 NodeState 中的半径判二维覆盖，离开该集合的任务不能加入合法边缘集合。历史场景模板的 260 m 与正式入口不同，候选搜索的区域覆盖边界也读取正式 NodeState 的值。 [CLI](../simulation_runner.py#L1140) · [配置合流](../core/system_configuration.py#L511) · [建拓扑](../core/parameter_initialization.py#L250) · [正式半径](../network/network_topology.py#L242) · [正式配置](../config/project_config.final_candidate.json#L102) · [A1_10h 场景](../data/sumo/scenario_A_3x3/traffic/A1_10h/config/rsu_config_10h.json) · [覆盖](../simulation/simulation_environment.py#L717) |
-| FutureRSUAssociationWeights | 正式环境继续推进 RSU 服务流行度，取消无未来关联权重的诊断调用；类型和诊断接口仍可显式使用。前瞻真实路径根据预测车辆坐标的最近 RSU 分区和原服务请求概率求区域需求及中心，和《模型2》PDF 第 30–31 页相符。此结论只涉及需求分区，PDF 中原有前瞻求解器描述与后续三机、贪心实现仍有同步项。 [模型2](../模型2.pdf) · [候选需求](../uav/uav_target_optimizer.py#L35) · [环境调用](../simulation/simulation_environment.py#L994) · [保留的诊断](../simulation/rsu_service_popularity.py#L278) |
-| A1 --check-inputs | CLI 检查分支使用 mmap 只读查看工具版本标记，未进入 traci.start、路线生成或正式输出流程，并在检查期间禁写 Python 字节码。**范围限制**。load_context 仍用 spec.loader.exec_module 导入所选 A1_stable 输入目录的生成器，执行该 Python 文件的顶层语句，且发生在后续受保护输入哈希核对前。现存正式生成器采用入口保护，审阅的顶层逻辑未发现写入；对任意外部 --a1-stable-dir，禁写字节码无法约束外部代码其他副作用，故不应对该路径承诺强制只读。内嵌版本识别也不等于运行兼容性验证。 [导入](../data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py#L164) · [工具静态检查](../data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py#L215) · [加载上下文](../data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py#L255) · [生成器入口保护](../data/sumo/scenario_A_3x3/traffic/A1_stable/scripts/generate_A1_demand.py#L1217) · [只读 CLI](../data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py#L2150) |
-| 检查点指纹 | training_identity 绑定输入哈希、关键源码哈希、训练/选择清单、批次、调度和运行环境。源码清单含 cloud_kkt.py。普通恢复在加载网络前严格比较完整身份，之后严格加载结构和权重指纹，再恢复优化器和随机状态。现有显式诊断迁移要求源版本、源运行、回合、权重指纹及逐文件前后哈希全部匹配，变换后的完整身份仍须相等。本轮差异只细化定位不一致的报错。 [源码清单](../simulation_runner.py#L646) · [身份](../training/mappo_checkpoint.py#L29) · [迁移与恢复](../training/mappo_checkpoint.py#L97) |
-| 实际 GA-B 与前瞻贪心 KKT | 正式模式 adaptive_greedy_kkt 在预测任务上运行贪心＋KKT，并标记近似，预测 GA 调用计数为 0。run_joint_slot 对当槽真实任务调用 solve_task_offloading_ga，检查两者共用通信与参考时延提供者，并独立记录实际与前瞻统计。**历史离线完整前瞻的字段命名存在限定**。used_full_ga_b 由 ga_calls>0 推出，而离线 ForwardEvaluator 对求解入口计数；没有可变基因时该入口可直接评价唯一指派，未启动迭代种群。该字段能证明离线调用 GA-B 求解入口，无法单独证明运行了遗传迭代。正式贪心分支的零调用结论成立。 [正式模式](../config/project_config.final_candidate.json#L649) · [诊断及实际任务链](../uav/uav_mobility_controller.py#L235) · [离线 GA 调用计数](../uav/uav_target_optimizer.py#L271) · [无可变基因短路](../optimization/offloading_ga.py#L823) · [日志落盘](../simulation_runner.py#L375) |
 
 ## 六、结论和待验证事项
 

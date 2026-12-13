@@ -10,7 +10,7 @@ from optimization.offloading_inputs import (
 )
 from optimization.cpu_kkt import reference_context
 from optimization.solve_snapshot import build_solve_snapshot
-from training.cache_lstm_mappo import node_demand_loads, system_utility
+from training.cache_lstm_mappo import node_demand_loads, delay_utility
 from uav.uav_target_optimizer import EvaluationUnavailable
 
 
@@ -77,13 +77,12 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
             raise EvaluationUnavailable(error.issues) from error
 
     def score_cache(slot, cost, observation_rates):
-        # 当前 UAV 坐标已确定；上一个运动区间成本是两方案相同的常数。
+        # 缓存提案只按当前时隙归一化平均任务时延比较；任务集合相同，N_t 相消，
+        # 缓存更新成本按模型式（3）-（4）不计入任务时延，仅作诊断。
         snapshot = current_snapshot(slot, slot is not raw, cost,
                                     {'previous_velocities_m_per_s': previous_velocity})
         delay = normalized_delay(snapshot, solve_task_offloading_ga(snapshot))
-        utility, _ = system_utility(slot, delay, cost, 0., cache_runner.weights,
-                                    potential_rates=observation_rates)
-        return utility
+        return delay_utility(delay)
 
     effective,cache_triggered,cache_cost=cache_runner.begin_slot(raw,previous_velocity,score_cache)
     timings['cache']=perf_counter()-started
@@ -116,8 +115,8 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     normalized_actual_delay=normalized_delay(snapshot,actual)
     loads=node_demand_loads(effective,actual.best_assignments,environment.step_length_s)
     emit('ga_completed', result=actual, loads=loads, **binding)
-    utility=cache_runner.finish_slot(normalized_actual_delay,decision.previous_interval_cost,loads)
-    emit('slot_settled', utility=utility, **binding)
+    reward=cache_runner.finish_slot(normalized_actual_delay,decision.previous_interval_cost,loads)
+    emit('slot_settled', reward=reward, **binding)
     if decision.velocities is not None:environment.commit_uav_motion(effective,decision.next_positions)
     emit('committed', terminal=decision.velocities is None, seconds_by_stage=timings)
-    return effective,decision,actual,utility
+    return effective,decision,actual,reward

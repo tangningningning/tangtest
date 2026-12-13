@@ -4,15 +4,6 @@
 
 ## 实际发现和修复
 
-| 检查项 | 代码证据与处理 |
-| --- | --- |
-| 配置入口 | [系统配置](../core/system_configuration.py#L351) 按运行模式选择默认配置。正式训练默认读取 `project_config.final_candidate.json`，显式 `--config` 继续优先。离线及其他模式的原默认入口保留。修改 `core/project_configuration.py`、`core/system_configuration.py`、`simulation_runner.py` 和 `README.md`。 |
-| RSU 覆盖 | [拓扑加载](../network/network_topology.py#L108) 原先读取 JSON 后拒绝非 300 m 并重新写入常量。现直接使用校验后的配置值。`simulation/simulation_environment.py` 删除无引用的半径常量。可达性统一进入上报关联、服务资格与卸载合法域。正式配置中的九个 RSU 仍为 300 m。 |
-| 候选与提交约束 | [轨迹检查](../uav/uav_mobility_controller.py#L52) 的区间最小间距原来只由双机候选筛选额外检查，实际提交只验端点。现由单机、双机、旧目标和实际[位置提交](../simulation/simulation_environment.py#L1021)共享同一航段安全距离判断。速度、建筑净空、区域边界、移动能耗和参数沿用原值。原实现可通过的相交航段现在会被拒绝。 |
-| 上界与精评复用 | [自适应求解](../uav/uav_candidate_screening.py#L183) 优先复用已完成的精评结果并核查上界矛盾。旧目标与原位重合时直接复用基线。保留有效上界剪枝、NaN 和矛盾回退、严格正增益采纳，以及多方向、三档距离和代表性双机搜索。未改变生成范围、提前停止容差或求解预算。 |
-| 求解器标识 | 两份跟踪的项目 JSON 仅将 `solver_mode` 和 `joint_trial_solver_mode` 改名为 `adaptive_greedy_kkt`。配置加载保留历史字符串读取兼容，日志和训练记录使用新名称。`full_ga` 保留作独立比较，带 UAV 的正式训练要求自适应求解器。 |
-| 检查点 | [配置快照](../simulation_runner.py#L638) 原先漏掉实际参与计算的 `optimization/cloud_kkt.py`。现纳入 28 个关键源码指纹。已有检查点会按照原规则比较完整代码、配置、输入、训练计划和网络状态，检查点格式保持原样。 |
-| SUMO 输入 | [A1 生成入口](../data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py#L170) 动态加载 Git 忽略的 `A1_stable` 需求脚本。新增 `--a1-stable-dir` 和只读 `--check-inputs`。统一核对源脚本、配置、OD 与路线预览、诊断记录、场景网络，并验证来源网络一致。沿用防覆盖和 SUMO 版本核验。 |
 
 ## 已核实的模型语义与待确认项
 

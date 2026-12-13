@@ -247,7 +247,10 @@ class UAVMobilityController:
             except PredictionUnavailable as error:
                 forecast=None;forecast_status=str(error)
             prediction_seconds = perf_counter()-started
-            result=optimizer.select(slot,forecast,self.targets)
+            if getattr(optimizer, 'search_strategy', 'full') == 'region_shortlist_v1':
+                result = optimizer.select(slot, forecast, self.targets, previous_loads=previous_actual_loads)
+            else:
+                result=optimizer.select(slot,forecast,self.targets)
             targets,status=result.targets,result.status
             lookahead_ga_calls,lookahead_ga_seconds=result.ga_calls,result.ga_seconds
             summary = result.search_summary or {}
@@ -257,7 +260,7 @@ class UAVMobilityController:
                 'effective': result.predicted_utility is not None, 'horizon': horizon,
                 'forecast_history_count': len(forecast.history_vehicle_ids) if forecast else 0,
                 'actual_task_offloading_method': 'ga_b_kkt', 'evaluation_method': result.evaluation_method,
-                'evaluation_is_approximate': result.evaluation_method == 'greedy_kkt',
+                'evaluation_is_approximate': result.evaluation_method != 'ga_b_kkt',
                 # 旧调用计数仅作入口次数的兼容别名。
                 'used_full_ga_b': result.solver_work.ga_evolution_runs > 0, 'ga_calls': result.ga_calls,
                 'solver_work': asdict(result.solver_work),
@@ -265,7 +268,7 @@ class UAVMobilityController:
                     first_source_time_s=slot.source_time_s+(window[0]-slot.slot)*self.parameters.slot_duration_s,
                     last_source_time_s=slot.source_time_s+(window[1]-slot.slot)*self.parameters.slot_duration_s,
                     scenarios=optimizer.forward_parameters.scenario_count) if window else None,
-                'screening_seconds': summary.get('proxy_seconds', 0.),
+                'screening_seconds': summary.get('search_seconds', 0.),
                 'predicted_gain': summary.get('forecast_gain'), 'predicted_utility': result.predicted_utility,
                 'search_summary': result.search_summary,
             }

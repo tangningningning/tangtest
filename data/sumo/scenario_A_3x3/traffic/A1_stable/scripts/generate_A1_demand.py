@@ -7,6 +7,10 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve()
 A1 = SCRIPT.parents[1]
 SCENARIO = A1.parents[1]
+PROJECT = SCENARIO.parents[2]
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+from network.network_topology import project_rsu_geometry
 CFG_PATH = A1 / 'config' / 'A1_traffic_config.json'
 SUMOCFG = A1 / 'config' / 'A1.sumocfg'
 ROUTES = A1 / 'routes'
@@ -248,10 +252,10 @@ def main():
     sumolib,traci,sumo,duarouter,sumo_ver,duarouter_ver=load_tools()
     netpath=(SCENARIO/'network'/'scenario_A.net.xml').resolve()
     edgpath=SCENARIO/'network'/'scenario_A.edg.xml'; nodpath=SCENARIO/'network'/'scenario_A.nod.xml'
-    rsupath=SCENARIO/'config'/'rsu_config.json'; netcfgpath=SCENARIO/'config'/'network_config.json'
+    rsupath=PROJECT/'config'/'project_config.json'; netcfgpath=SCENARIO/'config'/'network_config.json'
     protected=[netpath,edgpath.resolve(),nodpath.resolve(),rsupath.resolve(),netcfgpath.resolve()]
     hashes={str(p):sha(p) for p in protected}
-    nc=json.loads(netcfgpath.read_text(encoding='utf-8-sig')); rc=json.loads(rsupath.read_text(encoding='utf-8-sig'))
+    nc=json.loads(netcfgpath.read_text(encoding='utf-8-sig')); rc=project_rsu_geometry(PROJECT)
     entries=nc['roads']['vehicle_entry_edges']; edges=ET.parse(edgpath).getroot().findall('edge')
     endpoint={(e.get('from'),e.get('to')):e.get('id') for e in edges}
     edata={e.get('id'):e.attrib for e in edges}

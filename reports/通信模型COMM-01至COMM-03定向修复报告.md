@@ -66,7 +66,6 @@ rate = bandwidth * (math.log1p(sinr) / math.log(2.0))
 | parameter_provenance.coverage.nature | model2_defined | existing_baseline_assumption |
 | source | 模型2 RSU 300m；UAV距离和固定高度仍待配置 | 明确模型2定义覆盖半径符号及覆盖判定，300 m来自已确定项目场景基准，不是模型明确给定数值；UAV通信距离和固定高度仍待配置 |
 
-9个RSU的coverage_radius_m全部仍为300。未修改network_topology.py的半径校验、通信覆盖判断、场景坐标或节点初始化流程。
 
 ## 5. 四项验证与结果
 
@@ -157,4 +156,3 @@ c016b27275eb32c5b230979ef4211aca8642230e3faa7f4aa45e20b5a051f4a5
 COMM-01至COMM-03均可关闭，本轮通信代码核查的已发现问题已解决。正式物理参数、模型制品和启动条件仍按后续参数准备流程补齐，本次没有启动正式仿真或训练。
 
 完成代码、四项验证和本报告后停止，等待下一步指令。
-

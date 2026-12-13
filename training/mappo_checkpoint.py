@@ -16,7 +16,10 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 import torch
 
-from training.batch_results import ATOMIC_BATCH_LAYOUT, checkpoint_commit, result_jsonl, run_snapshot, selected_checkpoint
+from training.batch_results import ATOMIC_BATCH_LAYOUT, checkpoint_commit, result_jsonl, run_snapshot, selected_checkpoint, sha256_file
+
+
+CRITIC_WARM_START = 'critic_warm_start_20step'
 
 
 def training_source_paths(root):
@@ -26,16 +29,15 @@ def training_source_paths(root):
         'experiments/artifacts.py', 'experiments/episode.py', 'experiments/execution.py',
         'experiments/system.py', 'experiments/training.py',
         'experiments/joint_slot.py',
-        'core/geometry.py', 'core/prediction.py', 'core/task_records.py', 'core/run_diagnostics.py',
+        'core/geometry.py', 'core/prediction.py', 'core/task_records.py', 'core/run_diagnostics.py', 'core/uav_diagnostics.py',
         'simulation/trajectory_replay.py', 'simulation/cache_manager.py',
         'simulation/simulation_environment.py', 'training/cache_lstm_mappo.py',
-        'training/cache_mappo_training.py', 'training/mappo_checkpoint.py',
+        'training/cache_mappo_training.py', 'training/mappo_checkpoint.py', 'training/critic_features.py',
         'training/mappo_monitoring.py', 'training/training_rollout_workers.py', 'training/batch_results.py',
         'optimization/offloading_ga.py', 'optimization/offloading_inputs.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
         'network/communication_model.py', 'simulation/task_generation.py',
         'uav/uav_mobility_controller.py', 'uav/uav_target_optimizer.py',
-        'uav/uav_candidate_screening.py', 'uav/uav_predictive_greedy.py',
-        'uav/uav_screening_proxy.py', 'informer/informer_predictor.py',
+        'informer/informer_predictor.py',
         'network/network_topology.py', 'simulation/rsu_service_popularity.py',
         'core/parameter_initialization.py', 'preparation/prepare_task_arrivals.py',
         'core/project_configuration.py', 'optimization/solve_snapshot.py',
@@ -93,6 +95,7 @@ def _training_configuration(documents):
 def training_identity(settings, source_files, rollout_workers):
     root = settings['root']
     return {
+        **settings.get('critic_initialization', {}),
         'inputs': {path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path): digest
                    for path, digest in settings['input_fingerprints'].items()},
         'code': {key: item['sha256'] for key, item in source_files.items() if key.startswith('code:')},
@@ -113,6 +116,106 @@ def _random_state():
     return {'python': random.getstate(), 'numpy': (kind, keys.tolist(), cursor, has_gauss, cached),
             'torch_cpu': torch.get_rng_state(),
             'torch_cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else []}
+
+
+def create_critic_initialization(validation, source, features, directory):
+    """Create a separate, zero-progress initialization from a committed Actor only."""
+    from experiments.system import IntegratedSystem
+    from training.cache_lstm_mappo import policy_state_fingerprint
+    p = validation.require_ready()
+    source = Path(source).resolve()
+    commit = checkpoint_commit(source)
+    old = torch.load(source, map_location='cpu', weights_only=True)
+    identity = training_identity(p, {}, 1)
+    if (validation.mode != 'train' or old['kind'] != 'model2_mappo_training_boundary'
+            or old['identity']['inputs'] != identity['inputs']
+            or any(old['progress'][k] != commit[k] for k in ('completed_episodes', 'ppo_updates', 'stage'))
+            or old['policy_fingerprint'] != commit['policy_fingerprint']
+            or policy_state_fingerprint(old['networks'], p['topology_id']) != old['policy_fingerprint']):
+        raise ValueError('Actor source does not match committed training identity')
+    actors = {k.removeprefix('actors.'): v for k, v in old['networks'].items() if k.startswith('actors.')}
+    actor_id = policy_state_fingerprint(actors, p['topology_id'])
+    calibration = features['source']
+    if (calibration['actor_sha256'] != actor_id or calibration['checkpoint_sha256'] != sha256_file(source)
+            or not calibration['jobs'] or any(job not in p['jobs'] or p['splits'][job['split_id']]['role'] != 'train'
+                                              for job in calibration['jobs'])):
+        raise ValueError('Critic calibration Actor or TRAIN provenance mismatch')
+    init = dict(critic_features=features, warm_start_from_episode=commit['completed_episodes'],
+                source_actor_fingerprint=actor_id, source_checkpoint_sha256=sha256_file(source))
+    system = IntegratedSystem(validation, critic_initialization=init)
+    system.networks.actors.load_state_dict(actors, strict=True)
+    if system.networks.actor_fingerprint() != actor_id:
+        raise ValueError('Warm-start Actor fingerprint mismatch')
+    seed = p['documents']['cache']['torch_random_seed']
+    random.seed(seed)
+    np.random.seed(seed % (2**32))
+    torch.manual_seed(seed)
+    trainer = system.make_trainer()
+    manifest = dict(**init, inputs=identity['inputs'], topology_id=p['topology_id'],
+                    source_policy_fingerprint=old['policy_fingerprint'], fresh_training_seed=seed,
+                    progress=vars(TrainingProgress()), policy_fingerprint=system.networks.fingerprint(),
+                    ppo=vars(p['ppo']), batch_size=identity['batch_size'],
+                    checkpoint_interval_episodes=identity['checkpoint_interval_episodes'])
+    directory = Path(directory).resolve()
+    if directory.is_relative_to(source.parents[2]):
+        raise ValueError('Initialization requires an independent output directory')
+    directory.mkdir(parents=True, exist_ok=False)
+    path = directory / 'critic_initialization.pt'
+    _atomic_save(path, dict(kind='cache_critic_initialization_v1', manifest=manifest,
+                            networks=system.networks.state_dict(), random_state=_random_state(),
+                            actor_optimizers={k: opt.state_dict() for k, opt in trainer.actor_optimizers.items()},
+                            critic_optimizer=trainer.critic_optimizer.state_dict()))
+    with (directory / 'configuration_snapshot.json').open('x', encoding='utf-8') as stream:
+        json.dump(dict(**manifest, checkpoint_sha256=sha256_file(path)), stream, indent=2, allow_nan=False)
+    return path
+
+
+def critic_initialization_from(metadata):
+    if 'critic_features' not in metadata:
+        return {}
+    init = {key: metadata[key] for key in ('critic_features', 'warm_start_from_episode',
+                                          'source_actor_fingerprint', 'source_checkpoint_sha256')}
+    if 'warm_start' in metadata:
+        init['warm_start'] = metadata['warm_start']
+    return init
+
+
+def warm_start_sources(settings):
+    """Pin the runtime sources and verify the two frozen CSV files behind the episode inputs."""
+    root = settings['root']
+    counts = settings['vehicle_counts_path']
+    trajectory = counts.parents[1] / 'trajectories' / 'vehicle_trajectories_10h.csv'
+    for key, path in (('vehicle_count', counts), ('trajectory', trajectory)):
+        if sha256_file(path) != settings['manifest']['source_files_sha256'][key]:
+            raise ValueError(f'Frozen TRAIN source differs from the manifest: {key}')
+    return {path.relative_to(root).as_posix(): sha256_file(path)
+            for path in training_source_paths(root).values()}
+
+
+def load_critic_initialization(path, validation):
+    path = Path(path).resolve()
+    data = torch.load(path, map_location='cpu', weights_only=True)
+    snapshot = run_snapshot(path.parent)
+    p = validation.require_ready()
+    if (data.get('kind') not in ('cache_critic_initialization_v1', CRITIC_WARM_START) or validation.mode != 'train'
+            or snapshot.get('batch_size') != p['documents']['cache']['complete_episodes_per_batch']
+            or snapshot.get('checkpoint_interval_episodes') != p['documents']['cache']['checkpoint_interval_episodes']
+            or snapshot.pop('checkpoint_sha256', None) != sha256_file(path)
+            or snapshot != data['manifest'] or snapshot['progress'] != vars(TrainingProgress())
+            or snapshot['inputs'] != training_identity(p, {}, 1)['inputs']
+            or snapshot['topology_id'] != p['topology_id'] or snapshot['ppo'] != vars(p['ppo'])
+            or snapshot['fresh_training_seed'] != p['documents']['cache']['torch_random_seed']):
+        raise ValueError('Invalid or incompatible Critic initialization')
+    if data['kind'] == CRITIC_WARM_START:
+        warm = snapshot['warm_start']
+        if (warm['kind'] != CRITIC_WARM_START or warm['critic_steps'] != 20
+                or warm['episodes'] != len(p['jobs']) or snapshot['jobs'] != p['jobs']
+                or snapshot['configurations'] != p['documents']
+                or warm['effective_configuration_sha256'] != p['effective_configuration_sha256']
+                or warm['environment_sha256'] != p['runtime_environment_sha256']
+                or warm['python_sha256'] != warm_start_sources(p)):
+            raise ValueError('Fitted Critic requires its pinned TRAIN plan, configuration, environment and source')
+    return data
 
 
 def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=None):
@@ -189,6 +292,8 @@ def restore_training_checkpoint(path, identity, trainer):
     if payload.get('schema_version') != 2:
         raise ValueError('Unsupported training checkpoint schema version')
     saved_identity = payload.get('identity')
+    if critic_initialization_from(saved_identity) != critic_initialization_from(identity):
+        raise ValueError('Training checkpoint Critic statistics or Actor provenance mismatch')
     if saved_identity != identity:
         # 历史检查点仅在训练任务、模型配置及必要输入仍一致时允许恢复。
         saved_jobs = saved_identity.get('jobs') if isinstance(saved_identity, Mapping) else None

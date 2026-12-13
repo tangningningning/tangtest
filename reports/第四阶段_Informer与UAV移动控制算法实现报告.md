@@ -149,7 +149,6 @@ environment.step(): 当前实际q(t)、任务与历史
 
 初始化仍须先调用`build_baseline_environment_kwargs(root)`，将其缓存、服务大小和预算映射传给原`Model2Environment.from_project()`。经批准的物理参数通过原`node_parameter_overrides`和`cloud_parameters`补入，不能覆盖已存在且冲突的场景值。随后构造原`CacheNetworks`、`FrozenCollectionBatch(...).episode(...)`，再构造本次三类组件。
 
-因此9个RSU、3架UAV、服务1—10和原背包初值保持不变。没有编辑第三阶段工厂/采集器；未知物理量未由新接口代填。`config/uav_control_parameters.json`是显式参数清单，调用方读取并构造数据类，不会在import时加载网络、开始仿真或训练。
 
 ## 9. 实际确定性检查
 

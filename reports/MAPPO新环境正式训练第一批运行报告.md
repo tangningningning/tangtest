@@ -6,7 +6,6 @@
 
 在 Conda 环境 `adaptive_cache_mec` 下，显式以 `--config config/project_config.final_candidate.json --max-train-batches 1 --rollout-workers 2` 启动正式训练入口。配置快照确认实际使用城市通信最终候选和原冻结种子。运行目录为 `20261205T085614Z-f666ad03`，北京时间 2026-12-05 16:56 启动，到训练暂停记录落盘用时约 **562.0 s**。运行代码基线为 `c18c1a5`。 [运行配置快照](../results/model2/A1_10h/20261205T085614Z-f666ad03/configuration_snapshot.json) · [终态记录](../results/model2/A1_10h/20261205T085614Z-f666ad03/run.jsonl)
 
-从冻结计划第一个窗口 601–660 s 开始。初始边界检查点记录 0 回合和 0 次更新，Actor、Critic 和优化器均按正式方式重新初始化。9 个 RSU 各缓存服务 1–6，3 架 UAV 各缓存服务 1–5，Cloud 可执行全部 10 种服务。496 个正式回合由冻结清单确定，配置字段 500 是原预算上限。保留 60 槽回合、8 回合批次、128 维 LSTM、0.2 裁剪、1.0 GAE 和两类学习率 0.0003。开发选择和独立测试各有 20 个隔离的固定回合，本次只使用训练与开发划分。
 
 A1 的 `formal_10h_ready_in_source_config=false` 标记按原数据保留。旧环境的训练目录与 8 回合检查点仍保留。
 

@@ -11,7 +11,7 @@ import math
 import torch
 
 from training.cache_lstm_mappo import (cache_action_distribution, feasible_cache_actions, slot_local_inputs,
-                              global_features, cache_update_cost, system_utility, positive)
+                              global_features, cache_update_cost, hit_rates, task_weighted_delay_reward, positive)
 from training.cache_lstm_mappo import CACHE_TRAINING_SEMANTICS
 from simulation.cache_manager import observe_local_unmet_demand
 from simulation.task_generation import TASK_TYPES
@@ -85,15 +85,15 @@ class FrozenCollectionBatch:
         for parameter in self.networks.parameters():
             parameter.requires_grad_(False)
 
-    def episode(self, environment, service_sizes_bit, statistics, trigger, weights,
+    def episode(self, environment, service_sizes_bit, statistics, trigger, episode_task_total,
                 backhaul_rate_bps, cache_reference_times_s, *, communication=None, service_references=None):
         return CacheEpisodeRunner(self, environment, service_sizes_bit, statistics,
-                                  trigger, weights, backhaul_rate_bps, cache_reference_times_s,
+                                  trigger, episode_task_total, backhaul_rate_bps, cache_reference_times_s,
                                   communication=communication,service_references=service_references)
 
 
 class CacheEpisodeRunner:
-    def __init__(self, batch, environment, sizes, statistics, trigger, weights, rate, cost_references,
+    def __init__(self, batch, environment, sizes, statistics, trigger, episode_task_total, rate, cost_references,
                  *, communication=None, service_references=None):
         self.batch, self.environment = batch, environment
         self.networks = batch.networks
@@ -103,7 +103,11 @@ class CacheEpisodeRunner:
         self.statistics = deepcopy(statistics)
         if not isinstance(statistics, Mapping):
             raise ValueError('Fixed training-set feature statistics must be explicitly configured')
-        self.trigger, self.weights, self.rate = trigger, weights, rate
+        self.trigger, self.episode_task_total, self.rate = trigger, episode_task_total, rate
+        self.completed_task_count = 0
+        if (isinstance(episode_task_total, bool) or not isinstance(episode_task_total, int)
+                or episode_task_total < 1):
+            raise ValueError('Episode reward requires a fixed positive task total known before the episode')
         self.cost_references = dict(cost_references or {})
         if set(sizes) != set(TASK_TYPES) or any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in sizes.values()):
             raise ValueError('Need explicit positive integer service sizes for IDs 1..10')
@@ -159,7 +163,10 @@ class CacheEpisodeRunner:
         self.cache_signal = None
         cost = 0.
         if triggered:
-            global_state = global_features(slot, self.networks, self.loads, self.ema, previous_uav_velocities)
+            global_state = global_features(
+                slot, self.networks, self.loads, self.ema, previous_uav_velocities,
+                unmet_ema=self.local_unmet_ema, triggered_services=triggered_services,
+                total_slots=self.environment.num_slots)
             actions, logps, masks = {}, {}, {}
             previous_cache = {node: tuple(slot.cache_state[node].service_instances[f] for f in TASK_TYPES)
                               for node in self.networks.node_ids}
@@ -210,21 +217,21 @@ class CacheEpisodeRunner:
         return slot, triggered, cost
 
     def finish_slot(self, normalized_mean_delay, normalized_previous_movement_cost, node_loads):
-        """实际G(t)仅记录一次，再更新实际命中率EMA及历史负载。"""
+        """实际奖励 r_t = -(N_t * mean_d) / N_ep；命中率仅作诊断，移动成本只记录。"""
         if self.pending is None or self.record.terminal:
             raise ValueError('No unfinished current slot')
         if set(node_loads) != set(self.loads) or any(v is None or not math.isfinite(float(v)) or v < 0 for v in node_loads.values()):
             raise ValueError('Need actual finite nonnegative demand loads for every node')
         slot, cost, potential = self.pending
-        utility, expected_hit, actual_hit = system_utility(
-            slot, normalized_mean_delay, cost, normalized_previous_movement_cost,
-            self.weights, potential_rates=potential, return_hit_rates=True)
-        self.record.rewards.append(float(utility))
+        expected_hit, actual_hit = hit_rates(slot, communication=self.communication, potential_rates=potential)
+        reward = task_weighted_delay_reward(normalized_mean_delay, len(slot.tasks), self.episode_task_total)
+        self.completed_task_count += len(slot.tasks)
+        self.record.rewards.append(float(reward))
         self.ema = actual_hit if self.ema is None else self.trigger.ema_delta * self.ema + (1-self.trigger.ema_delta)*actual_hit
         self.loads = dict(node_loads)
         self.pending = None
         self._settled_hit_rates = (slot.slot, expected_hit, actual_hit)
-        return utility
+        return reward
 
     def settled_hit_rates(self, slot):
         if self._settled_hit_rates is None or self._settled_hit_rates[0] != slot:
@@ -236,6 +243,8 @@ class CacheEpisodeRunner:
             raise ValueError('Finish each slot before terminating a nonempty episode')
         if len(self.record.rewards) != self.environment.num_slots:
             raise ValueError('PPO requires complete declared episodes, not truncated prefixes')
+        if self.completed_task_count != self.episode_task_total:
+            raise ValueError('Completed episode tasks differ from the frozen reward denominator')
         events, rewards = self.record.events, self.record.rewards
         first = events[0].slot if events else len(rewards)+1
         self.record.initial_reward = math.fsum(rewards[:first-1])
@@ -357,6 +366,21 @@ class TrainingSchedule:
     def __post_init__(self):
         if any(type(value) is not int or value < 1 for value in vars(self).values()):
             raise ValueError('Training schedule requires explicit positive integer counts')
+
+
+def value_statistics(values, targets):
+    """Paired scalar team values, one per event. Constant returns have undefined EV."""
+    values, targets = values.detach().double(), targets.detach().double()
+    if (values.ndim != 1 or values.shape != targets.shape or not values.numel()
+            or not torch.isfinite(values).all() or not torch.isfinite(targets).all()):
+        raise ValueError('Expected finite scalar value and target for each event')
+    variance = targets.var(unbiased=False)
+    residual = targets - values
+    return {'mse': float(residual.square().mean()),
+            'explained_variance': (float(1 - residual.var(unbiased=False) / variance)
+                                   if float(variance) > 1e-12 else None),
+            'prediction_mean': float(values.mean()), 'prediction_std': float(values.std(unbiased=False)),
+            'target_mean': float(targets.mean()), 'target_std': float(targets.std(unbiased=False))}
 
 
 class CachePPOTrainer:
@@ -493,21 +517,7 @@ class CachePPOTrainer:
                 optimizer.step()
                 actor_steps[node] += 1
                 actor_losses[node] = float(loss.detach())
-            errors = []
-            for episode, episode_targets in zip(episodes,targets):
-                for event, target in zip(episode.events,episode_targets):
-                    value = self.networks.critic(event.global_state)
-                    errors.append((value - value.new_tensor(target.value_target)).square())
-            critic_loss = torch.stack(errors).sum() / (2 * count)
-            if not bool(torch.isfinite(critic_loss)):
-                raise ValueError('Non-finite Critic loss')
-            self.critic_optimizer.zero_grad()
-            critic_loss.backward()
-            critic_norm = float(torch.nn.utils.clip_grad_norm_(self.networks.critic.parameters(),
-                                                              self.parameters.gradient_clip_norm))
-            if not math.isfinite(critic_norm):
-                raise ValueError('Non-finite Critic gradient')
-            self.critic_optimizer.step()
+            critic_loss, critic_norm = self.critic_step(episodes, targets)
             ratio_max_by_node, ratio_p95_by_node, episode_kl_by_node = {}, {}, {}
             with torch.no_grad():
                 post_replayed = [replay_episode(self.networks, episode, self.sizes, self.capacities, nodes=active_nodes)
@@ -537,13 +547,7 @@ class CachePPOTrainer:
                     final_actor_stats.setdefault(node, {})['kl_standard_error'] = (
                         float((ratios-1-log_ratios).std(unbiased=True)/math.sqrt(len(ratios)))
                         if len(ratios) > 1 else None)
-                values = torch.stack([self.networks.critic(event.global_state).detach()
-                                      for episode in episodes for event in episode.events]).float()
-                value_targets = values.new_tensor([target.value_target for episode_targets in targets
-                                                   for target in episode_targets])
-                target_variance = torch.var(value_targets, unbiased=False)
-                explained_variance = (float(1-torch.var(values-value_targets, unbiased=False)/target_variance)
-                                      if float(target_variance) > 1e-12 else None)
+                explained_variance = self._critic_statistics(episodes, targets)['explained_variance']
             entropy_by_node = {node: (math.fsum(values)/len(values) if values else
                                      final_actor_stats.get(node, {}).get('entropy', 0.))
                                for node, values in entropies.items()}
@@ -602,16 +606,29 @@ class CachePPOTrainer:
                 'actor_gradient_steps_by_node': actor_steps,
                 'critic_gradient_steps': len(summaries), 'epochs': summaries}
 
+    def critic_step(self, episodes, targets):
+        """One original half-MSE update on the fixed event targets, without touching Actors."""
+        errors = []
+        for episode, row in zip(episodes, targets, strict=True):
+            for event, target in zip(episode.events, row, strict=True):
+                value = self.networks.critic(event.global_state)
+                errors.append((value - value.new_tensor(target.value_target)).square())
+        loss = torch.stack(errors).sum() / (2 * len(errors))
+        if not bool(torch.isfinite(loss)):
+            raise ValueError('Non-finite Critic loss')
+        self.critic_optimizer.zero_grad()
+        loss.backward()
+        norm = float(torch.nn.utils.clip_grad_norm_(self.networks.critic.parameters(),
+                                                   self.parameters.gradient_clip_norm))
+        if not math.isfinite(norm):
+            raise ValueError('Non-finite Critic gradient')
+        self.critic_optimizer.step()
+        return loss, norm
+
     def _critic_statistics(self, episodes, targets):
         with torch.no_grad():
-            values = torch.stack([self.networks.critic(event.global_state).detach()
-                                  for episode in episodes for event in episode.events]).double()
-            expected = values.new_tensor([t.value_target for row in targets for t in row])
-            variance = expected.var(unbiased=False)
-            return {'mse': float((values-expected).square().mean()),
-                    'explained_variance': (float(1-(values-expected).var(unbiased=False)/variance)
-                                           if float(variance) > 1e-12 else None),
-                    'prediction_mean': float(values.mean()),
-                    'prediction_std': float(values.std(unbiased=False)),
-                    'target_mean': float(expected.mean()),
-                    'target_std': float(expected.std(unbiased=False))}
+            pairs = [(self.networks.critic(event.global_state), target.value_target)
+                     for episode, row in zip(episodes, targets, strict=True)
+                     for event, target in zip(episode.events, row, strict=True)]
+            values, expected = zip(*pairs)
+            return value_statistics(torch.stack(values), torch.tensor(expected, dtype=torch.float64))

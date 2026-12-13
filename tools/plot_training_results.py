@@ -13,16 +13,18 @@ from tempfile import NamedTemporaryFile
 from training.batch_results import ATOMIC_BATCH_LAYOUT, committed_batches, training_result_records
 
 
-EPISODE_FIELDS = ('episode', 'reward', 'mean_task_delay_s', 'mean_normalized_delay',
+EPISODE_FIELDS = ('episode', 'reward', 'mean_task_delay_s', 'mean_task_weighted_normalized_delay',
+                  'mean_slot_weighted_normalized_delay',
                   'actual_cache_hit_rate', 'cache_configuration_changes',
-                  'uav_distance_m', 'cloud_offload_ratio')
+                  'uav_distance_m', 'cloud_offload_ratio', 'p95_task_delay_s',
+                  'uav_movement_cost', 'cache_update_cost', 'completed_tasks')
 PPO_FIELDS = ('ppo_update', 'completed_episodes', 'actor_loss', 'critic_loss',
               'approx_kl', 'clip_fraction', 'entropy', 'actor_valid_samples',
               'actual_ppo_epochs', 'explained_variance')
 EPISODE_FIGURES = (
     ('01_reward', 'reward', 'Episode Reward', False),
     ('02_task_delay', 'mean_task_delay_s', 'Mean Task Delay (s)', False),
-    ('03_normalized_delay', 'mean_normalized_delay', 'Mean Normalized Task Delay', False),
+    ('03_normalized_delay', 'mean_task_weighted_normalized_delay', 'Mean Task-Weighted Normalized Delay', False),
     ('04_cache_hit_rate', 'actual_cache_hit_rate', 'Actual Cache Hit Rate (%)', True),
     ('05_cache_updates', 'cache_configuration_changes', 'Cache Configuration Changes', False),
     ('06_uav_distance', 'uav_distance_m', 'UAV Travel Distance (m)', False),
@@ -82,9 +84,9 @@ def episode_metrics(episode, summary, slot_rows):
     if not _complete(summary):
         raise ValueError('Training curve requires a completed, fully settled episode')
     complete_rows = slot_rows if _complete_slots(slot_rows, summary['slots']) else ()
-    reward = _finite(summary.get('cumulative_utility'))
+    reward = _finite(summary.get('cumulative_reward', summary.get('cumulative_utility')))
     if reward is None and complete_rows:
-        values = [_finite(row.get('system_utility')) for row in complete_rows]
+        values = [_finite(row.get('delay_reward', row.get('system_utility'))) for row in complete_rows]
         reward = math.fsum(values) if all(value is not None for value in values) else None
     delay = _finite(summary.get('mean_task_weighted_completion_delay_s'))
     if delay is None and complete_rows and all(
@@ -92,11 +94,21 @@ def episode_metrics(episode, summary, slot_rows):
             for row in complete_rows):
         delay = _mean(_finite(task.get('completion_delay_s'))
                       for row in complete_rows for task in row['task_results'].values())
-    normalized = _finite(summary.get('mean_normalized_delay'))
+    normalized = _finite(summary.get('mean_task_weighted_normalized_delay'))
+    slot_normalized = _finite(summary.get('mean_slot_weighted_normalized_delay', summary.get('mean_normalized_delay')))
     hit = _finite(summary.get('mean_actual_hit_rate'))
     if complete_rows:
-        if normalized is None:
-            normalized = _mean(_finite(row.get('normalized_mean_delay')) for row in complete_rows)
+        if normalized is None and all(isinstance(row.get('task_results'), dict) for row in complete_rows):
+            normalized = _mean(_finite(task.get('normalized_completion_delay'))
+                               for row in complete_rows for task in row['task_results'].values()
+                               if isinstance(task, dict))
+        if slot_normalized is None:
+            slot_normalized = _mean(_finite(row.get('normalized_mean_delay')) for row in complete_rows)
+        if normalized is None and all(
+                type(row.get('task_count')) is int and row['task_count'] > 0
+                and _finite(row.get('normalized_mean_delay')) is not None for row in complete_rows):
+            total_tasks = sum(row['task_count'] for row in complete_rows)
+            normalized = math.fsum(row['normalized_mean_delay']*row['task_count'] for row in complete_rows)/total_tasks
         if hit is None:
             hit = _mean(_finite(row.get('actual_hit_rate')) for row in complete_rows)
     changes = _finite(summary.get('cache_configuration_changes'))
@@ -111,11 +123,19 @@ def episode_metrics(episode, summary, slot_rows):
     if ratio is None and complete_rows and all(isinstance(row.get('task_assignments'), dict) for row in complete_rows):
         assigned = [node for row in complete_rows for node in row['task_assignments'].values()]
         if assigned:
-            ratio = sum(node == 'Cloud' or str(node).startswith('Cloud:') for node in assigned) / len(assigned)
+            ratio = sum(str(node).upper() == 'CLOUD' or str(node).upper().startswith('CLOUD:') for node in assigned) / len(assigned)
     return {'episode': episode, 'reward': reward, 'mean_task_delay_s': delay,
-            'mean_normalized_delay': normalized, 'actual_cache_hit_rate': hit,
+            'mean_task_weighted_normalized_delay': normalized,
+            'mean_slot_weighted_normalized_delay': slot_normalized,
+            'actual_cache_hit_rate': hit,
             'cache_configuration_changes': changes, 'uav_distance_m': distance,
-            'cloud_offload_ratio': ratio}
+            'cloud_offload_ratio': ratio,
+            'p95_task_delay_s': _finite(summary.get('p95_static_task_delay_s')),
+            'uav_movement_cost': (summary['mean_uav_movement_cost']*summary['slots']
+                                  if _finite(summary.get('mean_uav_movement_cost')) is not None else None),
+            'cache_update_cost': (summary['mean_cache_update_cost']*summary['slots']
+                                  if _finite(summary.get('mean_cache_update_cost')) is not None else None),
+            'completed_tasks': _finite(summary.get('tasks_evaluated'))}
 
 
 def _resume_directory(run_dir, checkpoint):
@@ -219,8 +239,9 @@ def read_training_curves(run_dir, notice=print):
         return [], []
     train, ppo = [], []
     seen_updates = set()
-    summary_fields = ('cumulative_utility', 'mean_task_weighted_completion_delay_s',
-                      'mean_normalized_delay', 'mean_actual_hit_rate',
+    summary_fields = ('cumulative_reward', 'mean_task_weighted_completion_delay_s',
+                      'mean_task_weighted_normalized_delay', 'mean_slot_weighted_normalized_delay',
+                      'mean_actual_hit_rate',
                       'cache_configuration_changes', 'uav_total_distance_m',
                       'cloud_tasks', 'tasks_evaluated')
 

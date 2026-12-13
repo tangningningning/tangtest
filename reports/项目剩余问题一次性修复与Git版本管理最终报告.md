@@ -97,7 +97,6 @@ Cloud 链路直接连接车辆与 Cloud，独立于边缘同节点干扰。计�
 
 45 维本地 Actor 输入校验与 LSTM、集中 Critic 的全局输入、式（60）的逐节点请求报告、事件触发与区间奖励、GAE/裁剪更新和 Checkpoint 保存/加载均有真实入口。加载会验证训练制品和数据来源 ID。未改网络结构、奖励或训练超参数。[模型及特征](../cache_lstm_mappo.py#L37) · [事件收集](../cache_mappo_training.py#L71) · [PPO 更新](../cache_mappo_training.py#L258) · [保存](../simulation_runner.py#L596) · [加载](../system_configuration.py#L102)
 
-本次扫描 development_1h 的全部 95,268 条冻结任务，按真实坐标、RSU 覆盖及初始缓存生成每节点、每槽、每服务的可达状态、可达请求数、总输入 bit、总 CPU cycle 和缓存命中后的合法请求数，共 3,600×9×10=324,000 个分组。一个请求可对多个能覆盖它的节点形成观测。实例 RSU:R11 有 79,330 次可达请求和 63,126 次缓存合法请求，合计 2,334,457,856,000 bit、189,867,622,400,000 cycle。结果属于开发集诊断；清单明确训练不合格及 UAV 待正式三维参数。正式统计入口按经批准的训练划分、窗口、协议和哈希验证，Informer 的 XY 统计未用于此处。[RSU 统计脚本](../rsu_demand_statistics.py#L15) · [数据制品清单](../results/model2/A1_10h/rsu_development_diagnostic.manifest.json) · [正式采集入口](../prepare_run_inputs.py#L287)
 
 ## 7. A1 十小时轨迹质量验收
 

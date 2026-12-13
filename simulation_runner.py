@@ -11,14 +11,14 @@ import torch
 from core.project_configuration import DEFAULT_PROJECT_CONFIG
 from core.system_configuration import ConfigurationError, validate_configuration
 from experiments.artifacts import experiment_version, json_value
-from experiments.execution import execute_system
+from experiments.execution import execute_system, prepare_warm_start
 from experiments.system import _validated_settings, snapshot_provenance
 from optimization.offloading_ga import normalized_fitness_for_system, solve_task_offloading_ga
 from optimization.offloading_inputs import ga_snapshot_identity, validate_current_tasks
 from optimization.solve_snapshot import build_solve_snapshot
 from simulation.cache_manager import CacheManager
 from simulation.simulation_environment import Model2Environment, initial_runtime_nodes
-from training.cache_lstm_mappo import system_utility
+from training.cache_lstm_mappo import hit_rates, task_weighted_delay_reward
 from training.mappo_monitoring import print_progress
 
 
@@ -99,11 +99,9 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
         result = _solve_validated_ga_snapshot(p, slot, manifest['episode_id'], snapshot_observer=snapshots.append)
     snapshot = snapshots[0]
     normalized_delay = normalized_fitness_for_system(result)
-    weights = p['weights']
-    # 静态初始基准无缓存更新或实际运动。
-    utility, expected_hit, actual_hit = system_utility(
-        snapshot.environment, normalized_delay, snapshot.cache_update_cost, 0., weights,
-        communication=p['communication'], return_hit_rates=True)
+    expected_hit, actual_hit = hit_rates(snapshot.environment, communication=p['communication'])
+    task_count = len(snapshot.environment.tasks)
+    reward = task_weighted_delay_reward(normalized_delay, task_count, task_count)
     return {'status': result.status, 'dataset_id': manifest['dataset_id'], 'cache_basis': 'static_c0',
             'topology_id': slot.topology_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
             'solve_snapshot': snapshot.to_record(), 'result': result,
@@ -111,8 +109,8 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
             'utility_inputs': {'expected_hit_rate': expected_hit, 'actual_hit_rate': actual_hit,
                                'normalized_mean_delay': normalized_delay, 'cache_update_cost': snapshot.cache_update_cost,
                                'previous_movement_cost': 0.,
-                               'weights': vars(weights)},
-            'system_utility': utility}
+                               'slot_task_count': task_count, 'episode_task_total': task_count},
+            'delay_reward': reward}
 
 
 OFFLINE_COMMANDS = {
@@ -175,7 +173,10 @@ def main(argv=None):
                         help='Use the first N frozen TRAIN episodes as the target')
     parser.add_argument('--policy-checkpoint', type=Path,
                         help='Final trained policy for independent evaluate or validate --for-mode evaluate')
-    parser.add_argument('--resume-train-checkpoint', type=Path)
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument('--resume-train-checkpoint', type=Path)
+    start.add_argument('--warm-start-checkpoint', type=Path,
+                       help='Initialize a new run with saved Actor and Critic, fresh optimizers and zero progress')
     parser.add_argument('--auto-plot', action=argparse.BooleanOptionalAction,
                         help='Refresh MAPPO figures after each batch; final figures are always generated')
     parser.add_argument('--diagnostics', action='store_true',
@@ -189,6 +190,9 @@ def main(argv=None):
         parser.error('--for-mode requires validate mode')
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
+    if args.warm_start_checkpoint is not None and not (args.mode == 'train' or
+            (args.mode == 'validate' and args.for_mode in (None, 'train'))):
+        parser.error('--warm-start-checkpoint requires train or validate --for-mode train')
     if args.mode != 'train' and args.auto_plot is not None:
         parser.error('--auto-plot and --no-auto-plot require train mode')
     if args.diagnostics and args.mode not in ('train', 'evaluate', 'joint-trial'):
@@ -213,7 +217,15 @@ def main(argv=None):
                                         target_mode, train_episodes=args.train_episodes,
                                         policy_checkpoint=args.policy_checkpoint)
     if args.mode == 'validate' or not validation.ready:
-        print(json.dumps(validation.as_dict(), ensure_ascii=False, indent=2))
+        report = validation.as_dict()
+        if validation.ready and args.warm_start_checkpoint is not None:
+            try:
+                system = prepare_warm_start(validation, args.warm_start_checkpoint)
+                report['warm_start_policy_fingerprint'] = system.networks.fingerprint()
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+                validation.issues.append(str(error))
+                report = validation.as_dict()
+        print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if validation.ready else 2
     if args.mode == 'ga-snapshot':
         try:
@@ -230,6 +242,7 @@ def main(argv=None):
         torch.set_num_threads(1)
     try:
         result = execute_system(validation, max_train_batches=args.max_train_batches,
+                                warm_start_checkpoint=args.warm_start_checkpoint,
                                 resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial',
                                 auto_plot=bool(args.auto_plot), diagnostics=args.diagnostics, rollout_workers=args.rollout_workers,
                                 command_line_arguments=argv)

@@ -94,7 +94,7 @@ class SlotTrace:
             self.log.write('snapshot_diagnostics', {'episode_id': self.episode_id,
                                                     'snapshot': payload['snapshot'].to_record()})
 
-    def complete(self, slot, motion, result, utility):
+    def complete(self, slot, motion, result, reward):
         profile = self.log.log_profile
         expected, actual = self.components.collector.settled_hit_rates(slot.slot)
         cache = self.payloads['cache']
@@ -104,6 +104,9 @@ class SlotTrace:
         if set(tasks) != {t.task_id for t in slot.tasks}:
             raise ValueError('Incomplete actual static task results')
         delay_s = math.fsum(d['completion_delay_s'] for d in tasks.values())/len(tasks)
+        normalized_delay_sum = math.fsum(d['normalized_completion_delay'] for d in tasks.values())
+        if not math.isclose(normalized_delay_sum / len(tasks), result.best_fitness, abs_tol=1e-10, rel_tol=1e-10):
+            raise ValueError('Per-task normalized delays disagree with the settled GA-B objective')
         before = self.payloads['environment']['snapshot']
         changed = [n for n in slot.cache_state if before.cache_state[n].service_instances != slot.cache_state[n].service_instances]
         row = {'topology_id': self.components.environment.topology_id, 'episode_id': self.episode_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
@@ -150,7 +153,9 @@ class SlotTrace:
             'ga_snapshot_identity': result.snapshot_identity,
             'snapshot_content_hash': result.snapshot_content_hash, 'best_individual_id': result.best_individual_id,
             'task_assignments': result.best_assignments, 'task_results': tasks,
-            'cpu_by_task': result.evaluation.cpu_by_task, 'system_utility': utility,
+            'cpu_by_task': result.evaluation.cpu_by_task, 'delay_reward': reward,
+            'slot_task_count': len(slot.tasks),
+            'task_weighted_delay_sum': normalized_delay_sum,
             'anomalies': slot.coordinate_anomalies, 'completed_phases': list(self.payloads)}
         row['uav_trigger'] = motion.trigger_diagnostic
         row['uav_search'] = search_diagnostic(motion)
@@ -172,7 +177,8 @@ class SlotTrace:
         if profile == 'training':
             # 汇总仍使用完整的内存结算值；落盘供绘图和定位任务摘要。
             slot_fields = ('topology_id', 'episode_id', 'slot', 'source_time_s', 'status', 'task_count',
-                           'system_utility', 'mean_completion_delay_s', 'normalized_mean_delay', 'cloud_task_count',
+                           'delay_reward', 'slot_task_count', 'task_weighted_delay_sum',
+                           'mean_completion_delay_s', 'normalized_mean_delay', 'cloud_task_count',
                            'expected_hit_rate', 'actual_hit_rate', 'cache_event', 'cache_update_applied', 'uav_event',
                            'cache_update_cost', 'previous_actual_movement_cost', 'interval_displacements',
                            'snapshot_content_hash', 'seconds_by_stage', 'previous_actual_node_loads',
@@ -234,32 +240,36 @@ def run_complete_episode(components, log, episode_id):
             attempted_slot = env.current_slot + 1
             trace.payloads = {}
             trace.phase = 'environment_read'
-            slot, motion, result, utility = run_joint_slot(env, components.collector,
+            slot, motion, result, reward = run_joint_slot(env, components.collector,
                 components.controller, components.predictor, components.optimizer,
                 components.communication, components.ga_parameters,
                 labels, observer=trace.observe, reference_policy=components.reference_policy,
                 ga_randomness=components.ga_randomness,ga_identity_context=components.ga_identity_context,
                 reference_provider=components.reference_provider, snapshot_provenance=components.snapshot_provenance)
-            rows.append(trace.complete(slot, motion, result, utility))
+            rows.append(trace.complete(slot, motion, result, reward))
             labels = dict(result.next_by_vehicle)
         record = components.collector.end_episode()
         if log.log_profile == 'diagnostic':
             for event in record.events:
                 log.write('cache_events', {'episode_id': episode_id, 'event': event})
-        total = math.fsum(r['system_utility'] for r in rows)
+        total = math.fsum(r['delay_reward'] for r in rows)
         if not math.isclose(total, math.fsum(record.rewards), abs_tol=1e-10, rel_tol=1e-10):
             raise ValueError('Logged rewards differ from complete episode rewards')
-        weights = components.collector.weights
+        episode_task_total = sum(r['slot_task_count'] for r in rows)
+        if episode_task_total != components.collector.episode_task_total:
+            raise ValueError('Settled task count differs from the fixed episode task total')
         reward_components = {
-            'expected_hit': weights.alpha_hit * math.fsum(r['expected_hit_rate'] for r in rows),
-            'normalized_delay': -weights.alpha_delay * math.fsum(r['normalized_mean_delay'] for r in rows),
-            'cache_update': -weights.beta_cache * math.fsum(r['cache_update_cost'] for r in rows),
-            'previous_uav_movement': -weights.beta_movement * math.fsum(
-                r['previous_actual_movement_cost'] for r in rows),
+            'task_weighted_delay': total,
+            'task_weighted_delay_sum': math.fsum(r['task_weighted_delay_sum'] for r in rows),
+            'episode_task_total': episode_task_total,
         }
-        if not math.isclose(total, math.fsum(reward_components.values()), abs_tol=1e-8, rel_tol=1e-8):
-            raise ValueError('Settled reward components do not reconstruct episode utility')
+        if not math.isclose(total, -reward_components['task_weighted_delay_sum']/episode_task_total,
+                            abs_tol=1e-10, rel_tol=1e-10):
+            raise ValueError('Settled rewards do not reconstruct the task-weighted delay target')
         task_delays = [delay['completion_delay_s'] for r in rows for delay in r['task_results'].values()]
+        task_norm = [delay['normalized_completion_delay'] for r in rows for delay in r['task_results'].values()]
+        if not math.isclose(total, -math.fsum(task_norm)/len(task_norm), abs_tol=1e-10, rel_tol=1e-10):
+            raise ValueError('Episode rewards do not equal the negative completed-task mean delay')
         summary = {'episode_id': episode_id, 'status': 'completed', 'slots': len(rows),
             'episode_wall_seconds': perf_counter()-started,
             'seconds_by_stage': {name: math.fsum(r['seconds_by_stage'][name] for r in rows)
@@ -268,11 +278,13 @@ def run_complete_episode(components, log, episode_id):
             **{scope: {name: sum((r[scope] or {}).get(name, 0) for r in rows)
                        for name in rows[0]['actual_solver_work']}
                for scope in ('actual_solver_work', 'lookahead_solver_work')},
-            'declared_slots': env.num_slots, 'cumulative_utility': total,
+            'declared_slots': env.num_slots, 'cumulative_reward': total,
+            'episode_task_total': episode_task_total,
             'reward_components': reward_components,
             'mean_expected_hit_rate': math.fsum(r['expected_hit_rate'] for r in rows)/len(rows),
             'mean_actual_hit_rate': math.fsum(r['actual_hit_rate'] for r in rows)/len(rows),
-            'mean_normalized_delay': math.fsum(r['normalized_mean_delay'] for r in rows)/len(rows),
+            'mean_slot_weighted_normalized_delay': math.fsum(r['normalized_mean_delay'] for r in rows)/len(rows),
+            'mean_task_weighted_normalized_delay': math.fsum(task_norm)/len(task_norm),
             'mean_completion_delay_s': math.fsum(r['mean_completion_delay_s'] for r in rows)/len(rows),
             'mean_task_weighted_completion_delay_s': math.fsum(task_delays)/len(task_delays),
             'p95_static_task_delay_s': (quantiles(task_delays, n=100, method='inclusive')[94]

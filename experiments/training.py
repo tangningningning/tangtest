@@ -101,6 +101,7 @@ def publish_final_policy(system, directory, progress, checkpoint_path, *, traini
                                 if checkpoint_path.is_relative_to(directory) else str(checkpoint_path)),
         'training_configuration_sha256': p['input_fingerprints'][p['paths']['project']]}
     metadata.update(p['policy_identity'])
+    metadata.update(p.get('critic_initialization', {}))
     checkpoint = {'metadata': metadata, 'state_dict': system.networks.state_dict()}
     final = Path(directory)/'mappo_formal'
     if final.exists():

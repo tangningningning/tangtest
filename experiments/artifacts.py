@@ -177,6 +177,12 @@ def experiment_version(prepared):
 def configuration_snapshot(system):
     """保存配置内容、代码和制品标识，不扫描或泄漏未来车辆状态。"""
     p = system.settings
+    warm = p.get('critic_initialization', {}).get('warm_start')
+    if warm and system.mode == 'train':
+        from training.mappo_checkpoint import training_source_paths
+        sources = {key: {'path': str(path), 'sha256': file_hash(path)}
+                   for key, path in training_source_paths(p['root']).items()}
+        p = dict(p, training_source_files=sources)
     paths = dict(p['paths'])
     paths.update(p['informer_artifact_paths'])
     paths.update({path.name: path for path in p['reference_artifacts']})
@@ -187,7 +193,7 @@ def configuration_snapshot(system):
     source_files = {key: {'path': str(path), 'sha256': p['input_fingerprints'].get(path)} for key, path in paths.items()}
     source_files.update(p['training_source_files'])
     archive = p.get('task_arrival_archive')
-    return {'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
+    return {**p.get('critic_initialization', {}), 'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
             'effective_configuration_sha256': p['effective_configuration_sha256'],
             'node_index_by_id': dict(p['topology'].node_index_by_id),
             'edge_index_by_id': dict(p['topology'].edge_index_by_id),

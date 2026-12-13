@@ -575,7 +575,8 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
         ga_parameters=None, previous_by_vehicle=None,
         edge_cpu_frequency_hz=None, cloud_cpu_frequency_hz=None,
         *, reference_policy=None, randomness=None, snapshot_identity=None, reuse_actual_evaluations=True):
-    if (reuse_actual_evaluations and isinstance(slot, SolveSnapshot) and (slot.mode == 'dynamic_joint'
+    # Lookahead also uses exact normalized delays; caches stay local to one solve.
+    if (reuse_actual_evaluations and isinstance(slot, SolveSnapshot) and (slot.mode in ('dynamic_joint', 'lookahead')
             or (slot.mode == 'static_initial' and slot.communication_parameters.urban is not None))
             and not slot.reference_policy.raw and all(v is None for v in (
                 communication_model, reference_times_s, edge_cpu_frequency_hz, cloud_cpu_frequency_hz, reference_policy))):

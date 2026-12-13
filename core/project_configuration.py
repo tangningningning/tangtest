@@ -5,7 +5,6 @@ from pathlib import Path
 
 
 DEFAULT_PROJECT_CONFIG = 'config/project_config.json'
-ADAPTIVE_UAV_SOLVER = 'adaptive_greedy_kkt'
 PROJECT_SECTIONS = ('experiment', 'model2_baseline', 'network', 'runtime', 'cache_mappo', 'uav_control')
 
 
@@ -67,8 +66,8 @@ def configuration_documents(root, project, path, *, include_cache=True, fingerpr
         raise ConfigurationError('Runtime cannot point to separate configuration files')
     if {'scenario_name', 'topology_file'} & baseline.keys() or 'scene_id' in uav['informer']:
         raise ConfigurationError('Scenario belongs to network; Informer scene is derived from the scenario and traffic')
-    if {'ga_parameters', 'utility_weights'} & uav['forward_evaluation'].keys():
-        raise ConfigurationError('GA parameters and utility weights have one authority: experiment and cache_mappo')
+    if {'ga_parameters', 'utility_weights', 'solver_mode', 'joint_trial_solver_mode'} & uav['forward_evaluation'].keys():
+        raise ConfigurationError('Use experiment.ga_selection for GA-B parameters; obsolete UAV solver and utility overrides are not supported')
     selection = experiment['ga_selection']
     if (selection['scheme'] != 'B' or selection['status'] != 'user_selected_baseline'
         or selection.get('allowed_for_first_round') is not True):

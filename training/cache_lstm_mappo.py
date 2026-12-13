@@ -12,6 +12,7 @@ from torch import nn
 from torch.distributions import Categorical
 
 from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES
+from training.critic_features import CriticFeatures, expand_state
 
 
 def positive(value, name):
@@ -125,7 +126,7 @@ class CentralCritic(nn.Module):
         return self.network(state).squeeze(-1)
 
 
-CACHE_TRAINING_SEMANTICS = 'node_service_unmet_demand_event_gae_v1'
+CACHE_TRAINING_SEMANTICS = 'node_service_unmet_demand_event_gae_delay_reward_v1'
 
 
 def policy_state_fingerprint(state, topology_id):
@@ -140,7 +141,7 @@ def policy_state_fingerprint(state, topology_id):
 
 
 class CacheNetworks(nn.Module):
-    def __init__(self, node_ids, uav_ids, parameters: NetworkParameters, *, topology_id=None):
+    def __init__(self, node_ids, uav_ids, parameters: NetworkParameters, *, topology_id=None, critic_features=None):
         super().__init__()
         self.node_ids, self.uav_ids = tuple(node_ids), tuple(uav_ids)
         if len(set(self.node_ids)) != len(self.node_ids) or not set(self.uav_ids) <= set(self.node_ids):
@@ -150,10 +151,20 @@ class CacheNetworks(nn.Module):
         self.actors = nn.ModuleDict({node: NodeCacheActor(parameters.lstm_hidden_size) for node in self.node_ids})
         # 每节点缓存和历史负载；车辆补齐表[mask,x,y,f,D,L]；UAV的q/v；上一EMA。
         dimension = len(self.node_ids) * 11 + parameters.max_vehicles * 6 + len(self.uav_ids) * 4 + 1
+        self.critic_features = None
+        if critic_features is not None:
+            self.critic_features = CriticFeatures(self.node_ids, self.uav_ids, parameters.max_vehicles, critic_features)
+            dimension = self.critic_features.dimension
         self.critic = CentralCritic(dimension, parameters.critic_hidden_size)
 
     def fingerprint(self):
-        return policy_state_fingerprint(self.state_dict(), self.topology_id)
+        fingerprint = policy_state_fingerprint(self.state_dict(), self.topology_id)
+        if self.critic_features is None:
+            return fingerprint
+        return hashlib.sha256((fingerprint + self.critic_features.metadata['sha256']).encode()).hexdigest()
+
+    def actor_fingerprint(self):
+        return policy_state_fingerprint(self.actors.state_dict(), self.topology_id)
 
 
 def service_report_totals(reports):
@@ -249,7 +260,8 @@ def slot_local_inputs(slot, previous_loads, statistics, *, potential_rates=None,
         for node in (*slot.rsus, *slot.uavs)}
 
 
-def global_features(slot, networks, previous_loads, previous_ema, previous_uav_velocities):
+def global_features(slot, networks, previous_loads, previous_ema, previous_uav_velocities, *,
+                    unmet_ema, triggered_services, total_slots):
     """式(47)，用显式车辆存在掩码补齐，不截断车辆。"""
     if len(slot.tasks) > networks.parameters_config.max_vehicles:
         raise ValueError('Critic vehicle capacity exceeded; no vehicles are silently discarded')
@@ -275,6 +287,10 @@ def global_features(slot, networks, previous_loads, previous_ema, previous_uav_v
             raise ValueError('UAV horizontal velocity must have two components')
         values.extend((*uavs[node].position_xy_m, *velocity))
     values.append(previous_ema)
+    if networks.critic_features is not None:
+        row = expand_state(values, networks.node_ids, networks.parameters_config.max_vehicles,
+                           unmet_ema, triggered_services, (total_slots - slot.slot + 1) / total_slots)
+        return networks.critic_features.transform(row)
     return tuple(values)
 
 
@@ -328,32 +344,28 @@ def node_demand_loads(slot, assignments, slot_duration_s):
             if work else 0. for node, work in cycles.items()}
 
 
-@dataclass(frozen=True)
-class UtilityWeights:
-    alpha_hit: float
-    alpha_delay: float
-    beta_cache: float
-    beta_movement: float
+def task_weighted_delay_reward(normalized_mean_delay, slot_task_count, episode_task_total):
+    """全窗口任务等权目标下的单时隙奖励：r_t = -(N_t * mean_d) / N_ep。
 
-    def __post_init__(self):
-        if (not all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v) for v in vars(self).values())
-            or not 0 < self.alpha_hit < 1 or not 0 < self.alpha_delay < 1
-            or not math.isclose(self.alpha_hit + self.alpha_delay, 1.)
-            or self.beta_cache < 0 or self.beta_movement < 0):
-            raise ValueError('Utility weights must satisfy Model 2 (37)')
+    normalized_mean_delay 是当前时隙的逐任务平均归一化完成时延；
+    slot_task_count 为当前时隙任务数；episode_task_total 为回合开始前固定的
+    回合任务总数（与策略无关，由冻结轨迹逐秒车辆数统计得到）。逐时隙求和
+    得到 -J_delay；不包含缓存命中、缓存更新或移动成本权重。
+    """
+    if (isinstance(normalized_mean_delay, bool)
+            or not math.isfinite(float(normalized_mean_delay)) or float(normalized_mean_delay) < 0):
+        raise ValueError('Reward requires a finite nonnegative per-slot mean normalized delay')
+    if isinstance(slot_task_count, bool) or not isinstance(slot_task_count, int) or slot_task_count < 1:
+        raise ValueError('Reward requires the positive current slot task count')
+    if (isinstance(episode_task_total, bool) or not isinstance(episode_task_total, int)
+            or episode_task_total < 1):
+        raise ValueError('Reward requires a fixed positive episode task total')
+    return -slot_task_count * float(normalized_mean_delay) / episode_task_total
 
 
-def system_utility(slot, normalized_mean_delay, normalized_cache_cost, normalized_previous_movement_cost, weights,
-                   *, communication=None, potential_rates=None, return_hit_rates=False):
-    """默认返回效用和实际命中率，明细模式同时返回期望命中率。"""
-    components = (normalized_mean_delay, normalized_cache_cost, normalized_previous_movement_cost)
-    if any(v is None or not math.isfinite(float(v)) or v < 0 for v in components):
-        raise ValueError('Need finite actual delay and normalized costs; missing values are not zero')
-    if slot.slot == 1 and (normalized_cache_cost != 0 or normalized_previous_movement_cost != 0):
-        raise ValueError('First-slot cache/movement cost must be zero')
-    expected, actual = hit_rates(slot,communication=communication,potential_rates=potential_rates)
-    utility = (weights.alpha_hit * expected - weights.alpha_delay * normalized_mean_delay
-               - weights.beta_cache * normalized_cache_cost - weights.beta_movement * normalized_previous_movement_cost)
-    if return_hit_rates:
-        return utility, expected, actual
-    return utility, actual
+def delay_utility(normalized_mean_delay):
+    """缓存提案比较用：任务集合相同的两个快照按归一化平均时延比较，越小越好。"""
+    if (isinstance(normalized_mean_delay, bool)
+            or not math.isfinite(float(normalized_mean_delay)) or float(normalized_mean_delay) < 0):
+        raise ValueError('Cache comparison requires a finite nonnegative per-slot mean normalized delay')
+    return -float(normalized_mean_delay)
