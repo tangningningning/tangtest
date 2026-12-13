@@ -1,0 +1,40 @@
+{
+  "vehicles": 12000,
+  "rows": 1280652,
+  "seconds": 36000,
+  "episodes": 599,
+  "active_min": 6,
+  "active_max": 41,
+  "active_mean": 35.57366666666667,
+  "hourly_means": [
+    35.179722222222225,
+    35.57388888888889,
+    35.56583333333333,
+    35.62583333333333,
+    35.67722222222222,
+    35.59638888888889,
+    35.59111111111111,
+    35.661944444444444,
+    35.59638888888889,
+    35.66833333333334
+  ],
+  "observed_seconds_per_vehicle": 106.721,
+  "valid_32_plus_8_windows": 812796,
+  "seed": 20261213,
+  "network_sha256": "cd1de8768bab170b1187321f9466ebfb98387982b0956c6c05a2888769ad63ed",
+  "node_mapping": {
+    "J0": "J11",
+    "J1": "J12",
+    "J2": "J02",
+    "J3": "J01",
+    "J4": "J21",
+    "J5": "J22",
+    "J6": "J20",
+    "J7": "J10",
+    "J8": "J00"
+  },
+  "sumo_log": "Loading net-file from 'C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\sumo\\scenario_A_3x3\\network\\scenario_A.net.xml' ... done (2ms).\nLoading route-files incrementally from 'C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\data\\tmpbkofreqv\\grid\\10h\\grid.rou.xml'\nLoading done.\nSimulation version 1.27.1 started with time: 0.000.\nSimulation ended at time: 36000.000.\nReason: The final simulation step has been reached.\nPerformance:\n Duration: 5.199s\n Real time factor: 6924.41\n UPS: 246326.601269\nVehicles:\n Inserted: 12000\n Running: 33\n Waiting: 0\nStatistics (avg of 11967):\n RouteLength: 847.493210\n Speed: 7.937881\n Duration: 106.851000\n WaitingTime: 0.604000\n TimeLoss: 11.846000\n DepartDelay: 0.000000\n",
+  "warnings": "",
+  "period_seconds": 18,
+  "calendar_origin": "2026-12-13"
+}

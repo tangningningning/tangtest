@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<routes>
+  <vType id="car" vClass="passenger" maxSpeed="9.0" speedFactor="1.0" speedDev="0.08" />
+  <route id="r0" edges="V_c0_r2_r1_S V_c0_r1_r0_S H_r0_c0_c1_E H_r0_c1_c2_E" />
+  <route id="r1" edges="H_r1_c0_c1_E V_c1_r1_r2_N H_r2_c1_c2_E" />
+  <route id="r2" edges="V_c0_r0_r1_N H_r1_c0_c1_E H_r1_c1_c2_E" />
+  <route id="r3" edges="V_c1_r2_r1_S V_c1_r1_r0_S H_r0_c1_c2_E" />
+  <route id="r4" edges="V_c0_r2_r1_S V_c0_r1_r0_S H_r0_c0_c1_E" />
+  <route id="r5" edges="V_c2_r2_r1_S H_r1_c2_c1_W H_r1_c1_c0_W V_c0_r1_r0_S" />
+  <flow id="f_0" type="car" route="r0" begin="0" end="36000" period="18" departPos="16" departSpeed="0" />
+  <flow id="f_1" type="car" route="r1" begin="0" end="36000" period="18" departPos="5.1" departSpeed="0" />
+  <flow id="f_2" type="car" route="r2" begin="0" end="36000" period="18" departPos="5.1" departSpeed="0" />
+  <flow id="f_3" type="car" route="r3" begin="0" end="36000" period="18" departPos="5.1" departSpeed="0" />
+  <flow id="f_4" type="car" route="r4" begin="0" end="36000" period="18" departPos="5.1" departSpeed="0" />
+  <flow id="f_5" type="car" route="r5" begin="0" end="36000" period="18" departPos="5.1" departSpeed="0" />
+</routes>
