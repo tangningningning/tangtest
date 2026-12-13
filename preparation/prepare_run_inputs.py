@@ -201,7 +201,7 @@ def calibration_candidates(inputs, windows):
     candidates = {}
     for method,numerator,denominator in zip(methods,numerators,denominators):
         refs,steps,residual = solve_reference_fixed_point(numerator/denominator[:,None])
-        candidates[method] = dict(seconds=dict(zip(TASK_TYPES,refs.tolist())),iterations=steps,
+        candidates[method] = dict(seconds=dict(zip(map(str, TASK_TYPES), refs.tolist())),iterations=steps,
                                   maximum_log_residual=residual,denominator=denominator.tolist())
     verify_sources(inputs)
     return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
