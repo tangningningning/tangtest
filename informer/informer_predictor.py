@@ -265,16 +265,32 @@ class InformerPredictor:
             raise PredictionUnavailable('Informer weights and frozen training provenance differ')
         completed = metadata.get('completed_epochs')
         steps = metadata.get('optimizer_steps')
+        best_epoch = metadata.get('best_epoch')
+        best_step = metadata.get('best_optimizer_steps')
+        training = metadata.get('training_parameters', {})
+        validation_mse = metadata.get('best_validation', {}).get('normalized_mse')
+        hashes = stats.get('source_files_sha256', {})
+        artifacts = metadata.get('dataset_artifacts', {})
         if (metadata.get('artifact_scope') != 'formal_complete_epochs'
-            or any(type(value) is not int or value < 1 for value in (completed, steps))
+            or any(type(value) is not int or value < 1 for value in (completed, steps, best_epoch, best_step))
+            or completed != training.get('max_epochs') or best_epoch > completed or best_step > steps
+            or metadata.get('selection_metric') != 'validation_normalized_mse'
+            or type(validation_mse) not in (int, float) or not math.isfinite(validation_mse) or validation_mse < 0
             or metadata.get('decoder_input_length') != 24
             or metadata.get('random_seed') != self.parameters.sampling_seed):
-            raise PredictionUnavailable('Informer weights require completed formal training')
+            raise PredictionUnavailable('Informer weights require completed formal training and validation selection')
+        if (not hashes.get('trajectory') or not hashes.get('generation')
+            or stats.get('dataset_id') != 'grid3_10h_'+hashes['trajectory'][:12]
+            or metadata.get('source_files_sha256') != hashes
+            or stats.get('training_split_ids') != ['informer_train']
+            or set(artifacts) != {'train', 'validate', 'test'}
+            or artifacts['train'].get('sha256') != stats.get('training_array_sha256')):
+            raise PredictionUnavailable('Informer checkpoint is not bound to the frozen Grid3 split bundle')
         transform = XYStatistics(stats)
         if metadata.get('architecture')!=vars(self.parameters):raise PredictionUnavailable('Informer checkpoint architecture mismatch')
         # 加载独立预测器时，临时参数初始化不能消耗缓存Actor的
         # 动作采样随机流。
-        with torch.random.fork_rng():
+        with torch.random.fork_rng(devices=[]):
             model=InformerXY(self.parameters)
             model.load_state_dict(checkpoint['state_dict'],strict=True)
         self.model=model.eval()
@@ -287,16 +303,7 @@ class InformerPredictor:
         if self.model is None:self.load()
         normalized=self.transform.normalize(history)
         decoder=decoder_input(normalized)
-        with torch.random.fork_rng(),torch.no_grad():
-            torch.manual_seed(self.parameters.sampling_seed)
+        with torch.random.fork_rng(devices=[]),torch.no_grad():
+            torch.random.default_generator.manual_seed(self.parameters.sampling_seed)
             predicted=self.transform.inverse(self.model(torch.from_numpy(normalized),torch.from_numpy(decoder)).numpy())
         return valid_forecast(slot,total_slots,ids,predicted)
-
-
-def load_training_arrays(path):
-    """显式离线训练数组加载器，实际状态推理不会调用。"""
-    with np.load(path,allow_pickle=False) as data:
-        history,future=data['history_xy_m'].copy(),data['future_xy_m'].copy()
-    if history.ndim!=3 or history.shape[1:]!=(32,2) or future.shape!=(len(history),8,2) or not np.isfinite(history).all() or not np.isfinite(future).all():
-        raise ValueError('Offline training arrays must be finite [N,32,2] and [N,8,2]')
-    return history,future

@@ -1,0 +1,49 @@
+{
+  "dataset_id": "grid3_10h_dde29196619e",
+  "source_files_sha256": {
+    "trajectory": "dde29196619e2840c309b1ed3e9696f690bf6d2349e6e1d1e8925e4933dfa712",
+    "task_records": "b7b1849353f55e690239da5dd1a4b4c902e9bee5c53da9fa86ac976b83b3a609",
+    "task_manifest": "807c67b34cf9e28f9e15468e838255c645b25adb25cfa446c60bcd3ce98c9e25",
+    "generation": "f310bd3ead1878ac1e77fd4cd611385ffc4797ca4978107e9e8332e09fa5438d"
+  },
+  "schema_version": 1,
+  "status": "raw_supervised_arrays_and_frozen_XY_statistics_only",
+  "arrays": [
+    {
+      "role": "train",
+      "split_id": "informer_train",
+      "start_time_s": 1,
+      "end_time_s": 25231,
+      "sample_count": 568958,
+      "path": "data/model2_preparation/grid3_10h/informer/train.npz",
+      "sha256": "b3b9ba1da2308c3fa71a097aee5417d7cf5e396495b9fa870818abb59d100c47"
+    },
+    {
+      "role": "validate",
+      "split_id": "informer_validate",
+      "start_time_s": 25232,
+      "end_time_s": 28818,
+      "sample_count": 80410,
+      "path": "data/model2_preparation/grid3_10h/informer/validate.npz",
+      "sha256": "54bebdadae84bb456fd60bbeb70fd2825a579b4df3d688ccfc6ff75d60443031"
+    },
+    {
+      "role": "test",
+      "split_id": "informer_test",
+      "start_time_s": 28819,
+      "end_time_s": 36000,
+      "sample_count": 161679,
+      "path": "data/model2_preparation/grid3_10h/informer/test.npz",
+      "sha256": "2142faf91562bd529b0b02c96ff0c48a265b71f3952157ae0624f92b80c98011"
+    }
+  ],
+  "requested_sample_ratios": [
+    0.7,
+    0.1,
+    0.2
+  ],
+  "network_training_executed": false,
+  "statistics_sha256": "5592d22699b0d4a696ccc7e7233f45cfaa9f557b9b80f28ebb56428e931e7011",
+  "training_statistics_id": "c94054f4e28559a7433fa4e0575a99af51ca9b2f8f570649658166b7df602781",
+  "dropped_boundary_windows": 1749
+}

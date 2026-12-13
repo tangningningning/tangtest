@@ -13,13 +13,29 @@
 - 训练窗和独立评价窗共用相同的 Grid3 轨迹/任务装配。按历史边界可加载前 31 秒车辆位置，不使用未来位置。评价、联调的 RSU 需求预热改读同一边界内的**真实冻结历史请求**，不合成历史任务；训练仍从该回合的首个请求开始统计。
 - 正式训练还需批准的参考时延、带 Grid3 数据和 TRAIN 窗口身份的特征统计，以及匹配的已训练 Grid3 Informer。缓存特征统计需先声明训练统计窗口、训练分区及审批口径，以 `prepare-run-inputs cache-statistics --output <Grid3结果路径>` 制备，再把制品 SHA256 和统计 ID 固定到正式配置。评价另需该计划的 Grid3 最终策略。历史 A1 策略、预热与边界检查点均不得续用，不关闭严格的模型/输入/归一化/边界检验。
 
-### GA 快照、参考时延与 Informer
+### GA 快照与参考时延
 
 - `ga-snapshot --snapshot-slot <源秒>` 使用冻结的当期车辆和任务。晚于第 1 秒仍需显式 `--static-initial-cache`。没有有效的 Grid3 参考时延时不求解。
 - `prepare-run-inputs calibration-support --window START END` 只统计显式窗口的冻结任务，不生成任务。候选入口 `reference-candidate --window START END --output <配置中的候选路径>` 保持原三种聚合及固定点计算；候选支持显式源时段，不建立固定校准分区，不允许与已声明的评价窗重叠。
 - 将候选内容核对并批准后，`prepare-run-inputs reference-calibration --approved-candidate-sha256 <SHA256>` 只登记参考时延，不调整 UAV 或缓存触发阈值；旧 A1 校准数值不进入现行配置。
-- `prepare-informer-data` 只制备样本，不训练。按候选监督样本数确定约 70/10/20 的时间分界，弃除跨界的 32+8 窗口；归一化仅拟合训练时间段内的去重车辆观测。没有独立打乱任何数组。保存源秒、车辆 ID 及可通过锚点对齐的时间特征；模型仍使用原来的 XY 结构和 32/16/8 接口。这个划分只用于 Informer，不是 MAPPO 分区。
-- 本轮未创建正式 MAPPO 分区或回合计划，未制备实际 Informer 制品、校准参考时延、训练或完整评价。
+- 尚未建立正式 MAPPO 数据分区或回合计划，也未训练模型或发布 Grid3 参考时延。
+
+### Informer 数据、训练和独立测试
+
+唯一原始轨迹是 `data/sumo/data/3-3-grid/10h/vehicle_simulation.csv`，与同目录 `generation.json` 的指纹一起绑定到 `grid3_10h_dde29196619e`。`Grid3TrajectoryReplay` 统一转换成 `model2_xy_m`，样本由同一辆车连续 32 秒历史和 8 秒标签组成。训练、验证、测试和在线预测都用同一套归一化；Decoder 用历史最后 16 秒加 8 个零位置，不读取未来坐标。
+
+```powershell
+conda activate adaptive_cache_mec
+python -B -X utf8 simulation_runner.py prepare-informer-data
+python -B -X utf8 simulation_runner.py train-informer validate
+# 以下两条只在开始正式训练和独立测试时分别执行
+python -B -X utf8 simulation_runner.py train-informer train --device cuda
+python -B -X utf8 simulation_runner.py train-informer test --device cuda
+```
+
+数据位于 `data/model2_preparation/grid3_10h/informer/`。`train.npz` 用于更新权重，`validate.npz` 用于每轮验证和选择模型，`test.npz` 只用于固定模型的独立测试。通过累计有效样本数找约 70/10/20 的时间分界，剔除跨界窗口，不打乱对应关系，不将该划分用于 MAPPO。`training_xy_statistics.json` 只使用训练时间内去重的车辆—源秒坐标；`preparation_manifest.json` 记录范围、数量、原始输入和产物 SHA256。NPZ 按现有 Git 规则仅保存在本地，新检出可按上面命令复现；本地完整有效时直接复用。
+
+训练目标仍是归一化位置 MSE。训练正常完成后才发布验证集 MSE 最低的 `results/model2/grid3_10h/informer/informer_best.pt` 及其 `.sha256.json` 校验文件；相同 MSE 时选择较早轮。模型中的最优 Epoch 与总完成 Epoch 分开记录。测试只输出归一化 MSE/MAE（标准化坐标单位）和 ADE/FDE（米），不会更新参数，也不用于选模型。
 
 ### 源码目录
 
@@ -104,7 +120,6 @@ python -B -u -X utf8 simulation_runner.py generate-grid3-vehicles --help
 
 新校准候选使用内部 `schema_version=3`，整份配置的 SHA256 用于记录生成来源，有效性由校准参数摘要、计算源码和冻结输入决定。策略路径、回合编排和输出目录的变更不影响候选可用性。历史候选和已发布参考制品继续按原登记口径校验。
 
-城市参考值发布使用唯一正式配置 `config/project_config.json`。审批后执行 `prepare-run-inputs reference-calibration --publish-urban`，同时传入 `--approved-candidate-sha256` 和 `--cache-trigger-policy`。触发策略可选 `hit-level`（命中率水平触发）或 `hit-or-gap-rising-edge`（命中率或供给缺口的联合上升沿）。发布直接读取通过身份核验的候选数值，保存批准记录和发布时配置快照。
 
 训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 

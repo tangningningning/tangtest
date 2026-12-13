@@ -1,11 +1,12 @@
-"""Informer training and artifact export from the frozen training split."""
+"""Train, validate and independently test the frozen Grid3 XY Informer."""
 from dataclasses import asdict, dataclass
 from pathlib import Path
 import argparse
 import json
 import math
 import random
-import tempfile
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 
 import numpy as np
 import torch
@@ -15,12 +16,11 @@ from torch.utils.data import DataLoader, Dataset
 from informer.informer_predictor import (
     FORMAL_INFORMER_CHECKPOINT, InformerParameters, InformerPredictor,
     InformerXY, PredictionUnavailable, XYStatistics, decoder_input,
-    load_training_arrays, state_fingerprint, verified_checkpoint,
+    state_fingerprint, verified_checkpoint,
 )
-from informer.prepare_informer_data import sha256
+from informer.prepare_informer_data import ROLES, read_arrays, sha256, verify_preparation
 from preparation.prepare_task_arrivals import grid3_inputs
-from core.project_configuration import DEFAULT_PROJECT_CONFIG
-from core.system_configuration import load_configuration, resolved_path
+from core.project_configuration import DEFAULT_PROJECT_CONFIG, load_configuration, resolved_path
 
 
 @dataclass(frozen=True)
@@ -41,25 +41,11 @@ class TrainingParameters:
 
 
 class TrajectoryDataset(Dataset):
-    """Read raw training XY arrays and apply the frozen training transform once."""
+    """Use one sample/normalization contract for all three source windows."""
 
-    def __init__(self, path, split, transform):
-        self.history, self.future = load_training_arrays(path)
+    def __init__(self, path, split, transform, calendar):
+        self.history, self.future = read_arrays(path, split, calendar)
         self.transform = transform
-        with np.load(path, allow_pickle=False) as source:
-            anchors = source['history_end_source_time_s']
-            vehicles = source['vehicle_ids']
-            seconds = source['time_feature_source_seconds']
-            marks = source['time_features']
-        if (not np.array_equal(seconds, np.arange(split['start_time_s'], split['end_time_s']+1))
-                or marks.shape != (len(seconds), 4) or not np.isfinite(marks).all()):
-            raise ValueError('Informer time features do not align with the declared source seconds')
-        if (not len(self.history) or len(anchors) != len(self.history)
-                or len(vehicles) != len(self.history)
-                or not np.issubdtype(anchors.dtype, np.integer)
-                or not (anchors - 31 >= split['start_time_s']).all()
-                or not (anchors + 8 <= split['end_time_s']).all()):
-            raise ValueError('Training samples cross the declared split boundary')
 
     def __len__(self):
         return len(self.history)
@@ -75,7 +61,7 @@ class TrajectoryDataset(Dataset):
 
 
 def prepare_training(root, config_path=DEFAULT_PROJECT_CONFIG):
-    root, documents, paths = load_configuration(root, config_path)
+    root, documents, _ = load_configuration(root, config_path, include_cache=False)
     system, informer = documents['system'], documents['uav']['informer']
     required = {
         'history_length': 32, 'decoder_label_length': 16,
@@ -90,45 +76,37 @@ def prepare_training(root, config_path=DEFAULT_PROJECT_CONFIG):
         for key in ('learning_rate', 'batch_size', 'max_epochs')
     })
     inputs = grid3_inputs(root)
-    manifest_path = resolved_path(root, informer['preparation_manifest_path'])
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
-    statistics_path = resolved_path(root, informer['training_statistics_path'])
-    statistics = json.loads(statistics_path.read_text(encoding='utf-8-sig'))
-    if (manifest['status'] != 'raw_supervised_arrays_and_frozen_XY_statistics_only'
-            or sha256(statistics_path) != manifest['statistics_sha256']
-            or statistics['training_statistics_id'] != manifest['training_statistics_id']
-            or {system['data']['dataset_id'], manifest['dataset_id'], statistics['dataset_id']} != {inputs['dataset_id']}
-            or any(value['source_files_sha256'] != inputs['source_files_sha256'] for value in (manifest, statistics))
-            or statistics['training_split_ids'] != ['informer_train']):
-        raise ValueError('Informer preparation or training statistics differ from frozen Grid3 inputs')
-    arrays = manifest['arrays']
-    if ([item['role'] for item in arrays] != ['train', 'validate', 'test']
-            or any(a['end_time_s'] >= b['start_time_s'] for a,b in zip(arrays, arrays[1:]))):
-        raise ValueError('Informer source windows must be chronological and disjoint')
-    item = arrays[0]
-    split = item
-    path = resolved_path(root, item['path'])
-    if sha256(path) != item['sha256'] or resolved_path(root, informer['offline_training_arrays_path']).resolve() != path.resolve():
-        raise ValueError('Configured training arrays differ from the frozen artifact')
+    if system['data']['dataset_id'] != inputs['dataset_id']:
+        raise ValueError('Configured Informer dataset does not match frozen Grid3 inputs')
+    scene = informer['scene_id']
+    manifest, statistics, statistics_path = verify_preparation(root, informer, inputs, scene)
     return {
-        'root': root, 'config_paths': paths, 'documents': documents,
-        'manifest': manifest, 'statistics': statistics,
+        'root': root, 'manifest': manifest, 'statistics': statistics,
         'statistics_path': statistics_path, 'transform': XYStatistics(statistics),
+        'calendar': inputs['metadata']['calendar_origin'],
         'architecture': architecture, 'parameters': parameters,
-        'array': {'path': path, 'item': item, 'split': split},
+        'arrays': {item['role']: item for item in manifest['arrays']},
         'seed': architecture.sampling_seed,
+        'weights_path': resolved_path(root, informer['weights_path']),
+        'output': resolved_path(root, informer['training']['output_directory']),
     }
 
 
-def make_loader(prepared):
-    array = prepared['array']
-    dataset = TrajectoryDataset(array['path'], array['split'], prepared['transform'])
-    if len(dataset) != array['item']['sample_count']:
-        raise ValueError('Declared and actual training sample counts disagree')
+def make_dataset(prepared, role):
+    item = prepared['arrays'][role]
+    return TrajectoryDataset(prepared['root'] / item['path'], item, prepared['transform'], prepared['calendar'])
+
+
+def make_loader(prepared, role):
+    train_split = role == 'train'
     generator = torch.Generator().manual_seed(prepared['seed'])
-    loader = DataLoader(dataset, batch_size=prepared['parameters'].batch_size,
-                        shuffle=True, generator=generator, num_workers=0, drop_last=False)
-    return dataset, loader
+    return DataLoader(make_dataset(prepared, role), batch_size=prepared['parameters'].batch_size,
+                      shuffle=train_split, generator=generator, num_workers=0, drop_last=False)
+
+
+def dataset_artifacts(prepared):
+    return {role: {key: item[key] for key in ('path', 'sha256')}
+            for role, item in prepared['arrays'].items()}
 
 
 def select_device(name):
@@ -151,17 +129,70 @@ def finite(value, name):
         raise ValueError(f'Nonfinite {name}')
 
 
-def save_checkpoint(path, model, prepared, *, trained, completed_epochs, optimizer_steps, scope):
-    if (trained and (scope != 'formal_complete_epochs'
-                     or completed_epochs < 1 or optimizer_steps < 1)):
-        raise ValueError('Only completed training epochs may produce a formal artifact')
+@torch.inference_mode()
+def evaluate(model, loader, transform, device, seed):
+    """Measure normalized coordinate errors and displacement in metres."""
+    model.eval()
+    squared = absolute = displacement = final_displacement = 0.
+    samples = steps = elements = 0
+    cuda_devices = [device.index if device.index is not None else torch.cuda.current_device()] if device.type == 'cuda' else []
+    # ProbSparse samples indices even in eval mode. Use a fixed evaluation stream
+    # without changing the RNG used for subsequent optimizer steps.
+    with torch.random.fork_rng(devices=cuda_devices):
+        torch.random.default_generator.manual_seed(seed)
+        if cuda_devices:
+            with torch.cuda.device(cuda_devices[0]):
+                torch.cuda.manual_seed(seed)
+        for batch in loader:
+            prediction = model(batch['history'].to(device), batch['decoder'].to(device))
+            target = batch['target']
+            if prediction.shape != target.shape or target.ndim != 3 or target.shape[1:] != (8, 2):
+                raise ValueError('Evaluation requires matching [B,8,2] predictions and targets')
+            finite(prediction, 'evaluation output')
+            prediction = prediction.cpu().numpy()
+            target = target.cpu().numpy()
+            difference = prediction.astype(np.float64) - target
+            squared += float(np.square(difference).sum())
+            absolute += float(np.abs(difference).sum())
+            deltas_m = transform.inverse(prediction).astype(np.float64) - transform.inverse(target)
+            distances = np.linalg.norm(deltas_m, axis=-1)
+            displacement += float(distances.sum())
+            final_displacement += float(distances[:, -1].sum())
+            elements += difference.size
+            steps += distances.size
+            samples += len(distances)
+    if not samples:
+        raise ValueError('Cannot evaluate an empty Informer split')
+    metrics = {'samples': samples, 'normalized_mse': squared/elements,
+               'normalized_mae': absolute/elements, 'ade_m': displacement/steps,
+               'fde_m': final_displacement/samples}
+    if not all(math.isfinite(value) for value in metrics.values()):
+        raise ValueError('Nonfinite Informer evaluation metrics')
+    return metrics
+
+
+def best_candidate(best, *, epoch, steps, validation, model):
+    # Stable tie break: retain the earliest checkpoint at equal validation MSE.
+    if best is None or validation['normalized_mse'] < best['validation']['normalized_mse']:
+        return {'epoch': epoch, 'optimizer_steps': steps, 'validation': validation,
+                'state_dict': {name: value.detach().cpu().clone()
+                               for name, value in model.state_dict().items()}}
+    return best
+
+
+def save_checkpoint(path, best, prepared, *, completed_epochs, optimizer_steps):
+    if (completed_epochs != prepared['parameters'].max_epochs
+            or not 1 <= best['epoch'] <= completed_epochs
+            or not 1 <= best['optimizer_steps'] <= optimizer_steps):
+        raise ValueError('Only a completed training run may publish its validation-best model')
     path = Path(path)
-    state = {name: value.detach().cpu().clone() for name, value in model.state_dict().items()}
+    state = best['state_dict']
     fingerprint = state_fingerprint(state)
     metadata = {
-        'model_family': 'informer_xy_v1', 'trained': bool(trained),
-        'artifact_scope': scope, 'architecture': asdict(prepared['architecture']),
+        'model_family': 'informer_xy_v1', 'trained': True,
+        'artifact_scope': 'formal_complete_epochs', 'architecture': asdict(prepared['architecture']),
         'dataset_id': prepared['manifest']['dataset_id'],
+        'source_files_sha256': prepared['manifest']['source_files_sha256'],
         'scene_id': prepared['statistics']['scene_id'],
         'coordinate_frame': 'model2_xy_m',
         'training_split_ids': prepared['statistics']['training_split_ids'],
@@ -172,61 +203,53 @@ def save_checkpoint(path, model, prepared, *, trained, completed_epochs, optimiz
         'training_parameters': asdict(prepared['parameters']),
         'loss': 'MSE in frozen training-normalized XY space', 'optimizer': 'Adam',
         'completed_epochs': completed_epochs, 'optimizer_steps': optimizer_steps,
+        'best_epoch': best['epoch'], 'best_optimizer_steps': best['optimizer_steps'],
+        'selection_metric': 'validation_normalized_mse', 'best_validation': best['validation'],
         'weights_fingerprint': {'algorithm': 'sha256_canonical_state_dict_v1', 'value': fingerprint},
         'checkpoint_file_fingerprint_sidecar': path.name + '.sha256.json',
-        'dataset_artifacts': {
-            'train': {'path': prepared['array']['item']['path'],
-                      'sha256': prepared['array']['item']['sha256']},
-        },
-        'statistics_file_sha256': sha256(prepared['statistics_path']),
+        'dataset_artifacts': dataset_artifacts(prepared),
+        'statistics_file_sha256': prepared['manifest']['statistics_sha256'],
         'torch_version': str(torch.__version__),
     }
     torch.save({'metadata': metadata, 'state_dict': state}, path)
     sidecar = {
         'checkpoint_file_sha256': sha256(path), 'state_dict_sha256': fingerprint,
-        'trained': bool(trained), 'artifact_scope': scope,
+        'trained': True, 'artifact_scope': metadata['artifact_scope'],
     }
     Path(str(path) + '.sha256.json').write_text(
         json.dumps(sidecar, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    return metadata
 
 
-def read_checkpoint(path, architecture):
-    value = verified_checkpoint(path)
-    if value['metadata']['architecture'] != asdict(architecture):
-        raise ValueError('Checkpoint architecture mismatch')
-    model = InformerXY(architecture)
-    model.load_state_dict(value['state_dict'], strict=True)
-    return model, value['metadata']
-
-
-def formal_training_issues(prepared, output_directory):
-    if output_directory is None:
-        return ['An explicit new Informer training output directory is required']
-    path = resolved_path(prepared['root'], str(output_directory)).resolve()
-    protected = [prepared['root'] / name for name in ('data', 'config', 'cankao', 'reports')]
-    if path == prepared['root'] or any(path.is_relative_to(p) for p in protected) or path.exists():
-        return ['Informer output must be a new directory outside protected inputs and reports']
+def formal_training_issues(prepared):
+    output = prepared['output']
+    expected = prepared['root'] / 'results/model2/grid3_10h/informer'
+    if (output.resolve() != expected or prepared['weights_path'].resolve() != expected / FORMAL_INFORMER_CHECKPOINT):
+        return ['Expected the official Grid3 Informer model output directory and filename']
+    if output.exists() or output.is_symlink():
+        return ['The official Informer output already exists; refusing to overwrite it']
     return []
 
 
-def train(prepared, output_directory, device_name):
-    issues = formal_training_issues(prepared, output_directory)
+def train(prepared, device_name):
+    issues = formal_training_issues(prepared)
     if issues:
         raise ValueError('; '.join(issues))
     device = select_device(device_name)
     seed_training(prepared['seed'])
-    dataset, loader = make_loader(prepared)
+    loader = make_loader(prepared, 'train')
+    validation_loader = make_loader(prepared, 'validate')
     model = InformerXY(prepared['architecture']).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=prepared['parameters'].learning_rate)
     criterion = nn.MSELoss()
-    output = resolved_path(prepared['root'], str(output_directory)).resolve()
-    output.mkdir(parents=True, exist_ok=False)
-    final_path = output / FORMAL_INFORMER_CHECKPOINT
-    steps, completed_epochs = 0, 0
-    status = {'status': 'initializing', 'trained_artifact_published': False}
-    try:
-        with (output / 'training_log.jsonl').open('x', encoding='utf-8') as log:
+    output = prepared['output']
+    output.parent.mkdir(parents=True, exist_ok=True)
+    steps, completed_epochs, best = 0, 0, None
+    # Publish logs, model, checksums and completion status together by renaming
+    # a same-volume staging directory only after the entire run succeeds.
+    with TemporaryDirectory(prefix='.informer-training-', dir=output.parent) as folder:
+        staging = Path(folder) / 'informer'
+        staging.mkdir()
+        with (staging / 'training_log.jsonl').open('x', encoding='utf-8') as log:
             for epoch in range(1, prepared['parameters'].max_epochs + 1):
                 model.train()
                 total, elements = 0., 0
@@ -248,95 +271,70 @@ def train(prepared, output_directory, device_name):
                     steps += 1
                     total += float(loss.item()) * batch['target'].numel()
                     elements += batch['target'].numel()
+                validation = evaluate(model, validation_loader, prepared['transform'], device, prepared['seed'])
+                best = best_candidate(best, epoch=epoch, steps=steps, validation=validation, model=model)
                 completed_epochs = epoch
-                row = {'epoch': epoch, 'training_loss': total / elements,
+                row = {'epoch': epoch, 'training_loss': total/elements, 'validation': validation,
                        'optimizer_steps': steps, 'device': str(device)}
                 log.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + '\n')
                 log.flush()
-        save_checkpoint(final_path, model, prepared, trained=True,
-                        completed_epochs=completed_epochs, optimizer_steps=steps,
-                        scope='formal_complete_epochs')
-        verified_checkpoint(final_path)
-        status = {'status': 'completed', 'completed_epochs': completed_epochs,
-                  'optimizer_steps': steps, 'training_samples': len(dataset),
-                  'artifact_path': str(final_path), 'trained_artifact_published': True}
-        return status
-    except BaseException as error:
-        final_path.unlink(missing_ok=True)
-        Path(str(final_path) + '.sha256.json').unlink(missing_ok=True)
-        status = {'status': 'interrupted', 'completed_epochs': completed_epochs,
-                  'optimizer_steps': steps, 'reason': str(error),
-                  'trained_artifact_published': False}
-        raise
-    finally:
-        (output / 'status.json').write_text(
-            json.dumps(status, ensure_ascii=False, indent=2, allow_nan=False) + '\n',
-            encoding='utf-8')
+        staged_weights = staging / FORMAL_INFORMER_CHECKPOINT
+        save_checkpoint(staged_weights, best, prepared, completed_epochs=completed_epochs, optimizer_steps=steps)
+        verified_checkpoint(staged_weights)
+        status = {'status': 'completed', 'completed_epochs': completed_epochs, 'best_epoch': best['epoch'],
+                  'best_validation': best['validation'], 'optimizer_steps': steps,
+                  'training_samples': len(loader.dataset), 'artifact_path': str(prepared['weights_path']),
+                  'trained_artifact_published': True}
+        (staging / 'status.json').write_text(
+            json.dumps(status, ensure_ascii=False, indent=2, allow_nan=False) + '\n', encoding='utf-8')
+        if formal_training_issues(prepared):
+            raise ValueError('Official Informer output path changed during training')
+        staging.rename(output)
+    return status
 
 
-def smoke_check(prepared, device_name='cpu'):
-    """Check one training batch, one optimizer step, and temporary artifact loading."""
+def test(prepared, device_name):
     device = select_device(device_name)
-    seed_training(prepared['seed'])
-    _, loader = make_loader(prepared)
-    batch = next(iter(loader))
-    model = InformerXY(prepared['architecture']).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=prepared['parameters'].learning_rate)
-    model.train()
-    prediction = model(batch['history'].to(device), batch['decoder'].to(device))
-    if prediction.shape != batch['target'].shape:
-        raise ValueError('Smoke prediction/target shape mismatch')
-    loss = nn.MSELoss()(prediction, batch['target'].to(device))
-    finite(loss, 'smoke training loss')
-    optimizer.zero_grad(set_to_none=True)
-    loss.backward()
-    optimizer.step()
-    with tempfile.TemporaryDirectory(prefix='adaptive_cache_mec_informer_smoke_') as directory:
-        path = Path(directory) / 'smoke_only.pt'
-        save_checkpoint(path, model, prepared, trained=False, completed_epochs=0,
-                        optimizer_steps=1, scope='smoke_only_single_batch')
-        reloaded, metadata = read_checkpoint(path, prepared['architecture'])
-        if metadata['trained'] or set(reloaded.state_dict()) != set(model.state_dict()):
-            raise ValueError('Temporary checkpoint reload failed')
-        denied = False
-        try:
-            InformerPredictor(prepared['architecture'], path, prepared['statistics_path'],
-                              prepared['statistics']['scene_id']).load()
-        except PredictionUnavailable:
-            denied = True
-        if not denied:
-            raise ValueError('Temporary weights were accepted as formal inference weights')
-    return {'training_loss': float(loss.item()), 'optimizer_steps': 1,
-            'temporary_trained_flag': False, 'temporary_directory_removed': True}
+    predictor = InformerPredictor(prepared['architecture'], prepared['weights_path'],
+                                  prepared['statistics_path'], prepared['statistics']['scene_id'])
+    predictor.load()
+    metadata = predictor.metadata
+    if (metadata.get('dataset_artifacts') != dataset_artifacts(prepared)
+            or metadata.get('statistics_file_sha256') != prepared['manifest']['statistics_sha256']
+            or metadata.get('training_parameters') != asdict(prepared['parameters'])):
+        raise ValueError('Informer model does not match the frozen test bundle and training configuration')
+    loader = make_loader(prepared, 'test')
+    metrics = evaluate(predictor.model.to(device), loader, prepared['transform'], device, prepared['seed'])
+    return {'split': 'test', 'best_epoch': metadata['best_epoch'], 'device': str(device), **metrics}
+
+
+def readiness(prepared, device_name):
+    # Exercise all three real artifact readers without model inference or training.
+    counts = {role: len(make_dataset(prepared, role)) for role in ROLES}
+    issues = formal_training_issues(prepared)
+    select_device(device_name)
+    return {
+        'training_executor_code_ready': True, 'raw_data_and_statistics_verified': True,
+        'samples': counts, 'architecture': asdict(prepared['architecture']),
+        'training_parameters': asdict(prepared['parameters']), 'random_seed': prepared['seed'],
+        'formal_training_ready': not issues, 'issues': issues, 'training_started': False,
+    }
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Model 2 Informer training executor')
-    parser.add_argument('mode', nargs='?', default='validate', choices=('validate', 'smoke', 'train'))
+    parser = argparse.ArgumentParser(description='Model 2 Grid3 Informer')
+    parser.add_argument('mode', nargs='?', default='validate', choices=('validate', 'train', 'test'))
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument('--config', default=DEFAULT_PROJECT_CONFIG)
     parser.add_argument('--device', default='cpu')
-    parser.add_argument('--output-dir')
     args = parser.parse_args(argv)
     try:
         prepared = prepare_training(args.project_root, args.config)
-        output = args.output_dir or prepared['documents']['uav']['informer']['training'].get('output_directory')
-        if args.mode == 'smoke':
-            result = smoke_check(prepared, args.device)
-        elif args.mode == 'train':
-            result = train(prepared, output, args.device)
-        else:
-            issues = formal_training_issues(prepared, output)
-            result = {
-                'training_executor_code_ready': True, 'raw_data_and_statistics_verified': True,
-                'architecture': asdict(prepared['architecture']),
-                'training_parameters': asdict(prepared['parameters']),
-                'random_seed': prepared['seed'], 'formal_training_ready': not issues,
-                'issues': issues, 'training_started': False,
-            }
+        operation = {'validate': readiness, 'train': train, 'test': test}[args.mode]
+        result = operation(prepared, args.device)
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 2 if args.mode == 'validate' and not result['formal_training_ready'] else 0
-    except (ValueError, OSError, KeyError, TypeError, RuntimeError) as error:
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError, PredictionUnavailable, BadZipFile) as error:
         print(json.dumps({'status': 'blocked_or_failed', 'reason': str(error)},
                          ensure_ascii=False, indent=2))
         return 2

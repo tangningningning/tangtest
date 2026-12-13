@@ -1,0 +1,34 @@
+{
+  "dataset_id": "grid3_10h_dde29196619e",
+  "source_files_sha256": {
+    "trajectory": "dde29196619e2840c309b1ed3e9696f690bf6d2349e6e1d1e8925e4933dfa712",
+    "task_records": "b7b1849353f55e690239da5dd1a4b4c902e9bee5c53da9fa86ac976b83b3a609",
+    "task_manifest": "807c67b34cf9e28f9e15468e838255c645b25adb25cfa446c60bcd3ce98c9e25",
+    "generation": "f310bd3ead1878ac1e77fd4cd611385ffc4797ca4978107e9e8332e09fa5438d"
+  },
+  "training_split_ids": [
+    "informer_train"
+  ],
+  "training_window": [
+    1,
+    25231
+  ],
+  "training_array_sha256": "b3b9ba1da2308c3fa71a097aee5417d7cf5e396495b9fa870818abb59d100c47",
+  "training_statistics_id": "c94054f4e28559a7433fa4e0575a99af51ca9b2f8f570649658166b7df602781",
+  "scene_id": "scenario_A_3x3/3-3-grid/10h",
+  "coordinate_frame": "model2_xy_m",
+  "history_length": 32,
+  "label_length": 16,
+  "prediction_length": 8,
+  "sample_interval_s": 1,
+  "mean_xy_m": [
+    195.3780853561403,
+    225.6439876873944
+  ],
+  "scale_xy_m": [
+    174.2464523874272,
+    163.0115681524506
+  ],
+  "finite_training_vehicle_time_count": 896822,
+  "status": "training_statistics_only_no_trained_weights"
+}
