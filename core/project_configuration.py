@@ -1,11 +1,17 @@
 """统一项目参数文档及结构检查。"""
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
 
 
 DEFAULT_PROJECT_CONFIG = 'config/project_config.json'
+REGIONAL_CONFIG = 'config/model2_region_shortlist_v1.json'
 PROJECT_SECTIONS = ('experiment', 'model2_baseline', 'network', 'runtime', 'cache_mappo', 'uav_control')
+
+
+class ConfigurationError(ValueError):
+    """配置未通过检查时拒绝启动。"""
 
 
 def unique_object(pairs):
@@ -17,21 +23,57 @@ def unique_object(pairs):
     return result
 
 
+def _read_document(path, fingerprints):
+    raw = path.read_bytes()
+    if fingerprints is not None:
+        fingerprints[path] = hashlib.sha256(raw).hexdigest()
+    return json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_object)
+
+
+def _expand_scene(document):
+    """将公共资源展开为独立节点，供拓扑校验、运行快照和诊断共用。"""
+    baseline = document['model2_baseline']
+    if 'service_size_bit' in baseline:
+        if 'service_sizes_bit' in baseline:
+            raise ConfigurationError('服务实例大小不能同时按统一值和逐服务表定义')
+        size = baseline.pop('service_size_bit')
+        baseline['service_sizes_bit'] = {str(f): size for f in baseline['service_ids']}
+
+    groups = document['network']['node_groups']
+    for kind in ('rsu', 'uav'):
+        group = groups[kind]
+        if 'shared' not in group:
+            continue
+        shared = group.pop('shared')
+        fields = {'compute', 'storage', 'communication', 'initial_cache', 'cache_update'}
+        if kind == 'uav':
+            fields.update(('mobility', 'energy'))
+        if not isinstance(shared, dict) or not shared.keys() <= fields:
+            raise ConfigurationError(f'{kind}.shared 只能定义公共资源')
+        for node in group['nodes']:
+            if not isinstance(node, dict) or node.keys() & shared.keys():
+                raise ConfigurationError(f'{kind} 节点重复定义公共资源或节点格式错误')
+            node.update(deepcopy(shared))
+
+
 def read_project_config(project_root, config_path=DEFAULT_PROJECT_CONFIG, *, fingerprints=None):
+    """区域搜索配置只允许指定搜索策略和输出位置，物理场景始终来自主配置。"""
     root = Path(project_root).resolve()
     path = (root / Path(config_path)).resolve()
-    raw = path.read_bytes()
-    document = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_object)
+    document = _read_document(path, fingerprints)
+    if path == root / REGIONAL_CONFIG:
+        if document != {'search_strategy': 'region_shortlist_v1',
+                        'output_directory': 'results/model2/A1_10h_region_shortlist_v1'}:
+            raise ConfigurationError('区域搜索配置只允许已登记的策略和输出目录')
+        variant = document
+        document = _read_document(root / DEFAULT_PROJECT_CONFIG, fingerprints)
+        document['uav_control']['control']['search_strategy'] = variant['search_strategy']
+        document['runtime']['execution']['output_directory'] = variant['output_directory']
     if (not isinstance(document, dict) or set(document) != set(PROJECT_SECTIONS)
         or any(not isinstance(document[key], dict) for key in PROJECT_SECTIONS)):
         raise ValueError('Project configuration requires the six unified object sections')
-    if fingerprints is not None:
-        fingerprints[path] = hashlib.sha256(raw).hexdigest()
+    _expand_scene(document)
     return root, document, path
-
-
-class ConfigurationError(ValueError):
-    """配置未通过检查时拒绝启动。"""
 
 
 def file_hash(path):
@@ -85,6 +127,8 @@ def configuration_documents(root, project, path, *, include_cache=True, fingerpr
     if include_cache:
         documents['cache'] = dict(project['cache_mappo'])
     paths = {'project': path, 'ga_candidate_source': source}
+    if path == root / REGIONAL_CONFIG:
+        paths['base_project'] = root / DEFAULT_PROJECT_CONFIG
     if fingerprints is not None:
         fingerprints[source] = source_digest
     communication = system.get('communication', {})

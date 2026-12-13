@@ -47,24 +47,13 @@
       9,
       10
     ],
-    "service_sizes_bit": {
-      "1": 13760000000,
-      "2": 13760000000,
-      "3": 13760000000,
-      "4": 13760000000,
-      "5": 13760000000,
-      "6": 13760000000,
-      "7": 13760000000,
-      "8": 13760000000,
-      "9": 13760000000,
-      "10": 13760000000
-    },
     "units": {
       "GB_convention": "decimal",
       "bytes_per_GB": 1000000000,
       "bits_per_byte": 8,
       "storage_field_unit": "bit"
-    }
+    },
+    "service_size_bit": 13760000000
   },
   "network": {
     "schema_version": "1.0",
@@ -72,7 +61,21 @@
     "scenario_name": "scenario_A_3x3",
     "coordinate_system": {
       "unit": "m",
-      "frame": "model2_xy_m"
+      "frame": "model2_xy_m",
+      "bounds_xy_m": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          527.0,
+          527.0
+        ]
+      ],
+      "sumo_shift_xy_m": [
+        3.5,
+        3.5
+      ]
     },
     "vehicle_uplink": {
       "transmit_power_w": 0.2
@@ -80,6 +83,27 @@
     "node_groups": {
       "rsu": {
         "count": 6,
+        "shared": {
+          "compute": {
+            "cpu_capacity_cycle_per_s": 12000000000
+          },
+          "storage": {
+            "total_capacity_bit": null,
+            "service_cache_capacity_bit": 82560000000
+          },
+          "communication": {
+            "uplink_bandwidth_hz": 10000000,
+            "uplink_noise_power_w": 5e-14,
+            "node_transmit_power_w": null,
+            "coverage_radius_m": 300
+          },
+          "initial_cache": {
+            "strategy": "zipf_knapsack"
+          },
+          "cache_update": {
+            "reference_time_s": 13.76
+          }
+        },
         "nodes": [
           {
             "id": "RSU:R00",
@@ -87,25 +111,6 @@
             "position": {
               "x_m": 9,
               "y_m": 9
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           },
           {
@@ -114,25 +119,6 @@
             "position": {
               "x_m": 269,
               "y_m": 9
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           },
           {
@@ -141,25 +127,6 @@
             "position": {
               "x_m": 518,
               "y_m": 9
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           },
           {
@@ -168,25 +135,6 @@
             "position": {
               "x_m": 9,
               "y_m": 518
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           },
           {
@@ -195,25 +143,6 @@
             "position": {
               "x_m": 269,
               "y_m": 518
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           },
           {
@@ -222,25 +151,6 @@
             "position": {
               "x_m": 518,
               "y_m": 518
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 12000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 82560000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 10000000,
-              "uplink_noise_power_w": 5e-14,
-              "node_transmit_power_w": null,
-              "coverage_radius_m": 300
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           }
         ]
@@ -250,6 +160,34 @@
         "constraints": {
           "minimum_horizontal_separation_m": 50
         },
+        "shared": {
+          "compute": {
+            "cpu_capacity_cycle_per_s": 6000000000
+          },
+          "storage": {
+            "total_capacity_bit": null,
+            "service_cache_capacity_bit": 68800000000
+          },
+          "communication": {
+            "uplink_bandwidth_hz": 8000000,
+            "uplink_noise_power_w": 4e-14,
+            "node_transmit_power_w": null,
+            "max_3d_distance_m": 190.5255888325765
+          },
+          "mobility": {
+            "maximum_horizontal_speed_m_per_s": 15
+          },
+          "energy": {
+            "movement_j_per_meter": 9.2358636064,
+            "reference_energy_j": 138.5379540964
+          },
+          "initial_cache": {
+            "strategy": "zipf_knapsack"
+          },
+          "cache_update": {
+            "reference_time_s": 13.76
+          }
+        },
         "nodes": [
           {
             "id": "UAV:U0",
@@ -258,32 +196,6 @@
               "x_m": 133.5,
               "y_m": 133.5,
               "z_m": 50
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 6000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 68800000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 8000000,
-              "uplink_noise_power_w": 4e-14,
-              "node_transmit_power_w": null,
-              "max_3d_distance_m": 190.5255888325765
-            },
-            "mobility": {
-              "maximum_horizontal_speed_m_per_s": 15
-            },
-            "energy": {
-              "movement_j_per_meter": 9.2358636064,
-              "reference_energy_j": 138.5379540964
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           },
           {
@@ -293,32 +205,6 @@
               "x_m": 393.5,
               "y_m": 133.5,
               "z_m": 50
-            },
-            "compute": {
-              "cpu_capacity_cycle_per_s": 6000000000
-            },
-            "storage": {
-              "total_capacity_bit": null,
-              "service_cache_capacity_bit": 68800000000
-            },
-            "communication": {
-              "uplink_bandwidth_hz": 8000000,
-              "uplink_noise_power_w": 4e-14,
-              "node_transmit_power_w": null,
-              "max_3d_distance_m": 190.5255888325765
-            },
-            "mobility": {
-              "maximum_horizontal_speed_m_per_s": 15
-            },
-            "energy": {
-              "movement_j_per_meter": 9.2358636064,
-              "reference_energy_j": 138.5379540964
-            },
-            "initial_cache": {
-              "strategy": "zipf_knapsack"
-            },
-            "cache_update": {
-              "reference_time_s": 13.76
             }
           }
         ]
@@ -342,7 +228,8 @@
           }
         ]
       }
-    }
+    },
+    "step_length_s": 1.0
   },
   "runtime": {
     "schema_version": 1,

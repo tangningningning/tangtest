@@ -3,6 +3,8 @@ from dataclasses import dataclass
 import math
 from types import MappingProxyType
 
+from network.uplink import upload_delay_s
+
 
 @dataclass(frozen=True, slots=True)
 class CloudTaskAllocation:
@@ -30,6 +32,14 @@ class CloudAllocation:
     @property
     def ready(self):
         return not self.issues
+
+    def validate_for(self, slot, task_ids):
+        """校验 V2C 和云端计算共用的时隙、任务集合与资源池。"""
+        if (self.slot != slot.slot or self.node_id != slot.cloud.node_id
+                or set(self.task_ids) != set(task_ids)
+                or self.total_upload_bit_per_s != slot.cloud.shared_upload_capacity_bit_per_s
+                or self.total_cpu_cycle_per_s != slot.cloud.shared_cpu_capacity_cycle_per_s):
+            raise ValueError("云端分配与当前时隙的任务组或资源容量不一致")
 
 
 def _positive(value):
@@ -76,20 +86,11 @@ def allocate_cloud(slot, tasks, reference_times_s):
         rates = _split_pool(upload, [math.sqrt(t.data_bits) / math.sqrt(ref) for t,ref in zip(tasks,refs)])
         frequencies = _split_pool(cpu, [math.sqrt(t.cpu_cycles) / math.sqrt(ref) for t,ref in zip(tasks,refs)])
         for task, ref, rate, frequency in zip(tasks, refs, rates, frequencies):
-            link_delay = task.data_bits/rate
+            link_delay = upload_delay_s(task.data_bits, rate)
             compute_delay = task.cpu_cycles/frequency
-            if not _positive(link_delay) or not _positive(compute_delay):
+            if not _positive(compute_delay):
                 raise ValueError(f'Cloud task delays are outside the finite positive range: {task.task_id}')
             rows[task.task_id] = CloudTaskAllocation(task.task_id, task.vehicle_id, task.data_bits,
                 task.cpu_cycles, float(ref), rate, frequency, link_delay, compute_delay)
     return CloudAllocation(slot.slot, slot.cloud.node_id, identifiers, upload, cpu,
                            MappingProxyType(rows), tuple(issues))
-
-
-def check_cloud_allocation(slot, allocation, task_ids):
-    """拒绝跨槽、跨成员或不同容量的云端结果。"""
-    if (allocation.slot != slot.slot or allocation.node_id != slot.cloud.node_id
-            or set(allocation.task_ids) != set(task_ids)
-            or allocation.total_upload_bit_per_s != slot.cloud.shared_upload_capacity_bit_per_s
-            or allocation.total_cpu_cycle_per_s != slot.cloud.shared_cpu_capacity_cycle_per_s):
-        raise ValueError('Cloud allocation does not match the current cloud task group and capacity')

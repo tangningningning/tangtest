@@ -2,7 +2,7 @@
 
 ## 正式运行入口
 
-在项目根目录使用 `adaptive_cache_mec` 环境。正式程序入口为 `simulation_runner.py`，唯一运行配置为 `config/project_config.json`。省略 `--config` 时使用同一文件。
+在项目根目录使用 `adaptive_cache_mec` 环境。正式程序入口为 `simulation_runner.py`，默认读取 `config/project_config.json`。区域搜索入口 `config/model2_region_shortlist_v1.json` 只指定搜索策略和输出目录。
 
 [Windows 环境锁定清单](environment.lock.json)记录 Python、Conda 包的归档 SHA256 和 pip 安装清单的 SHA256。正式预检要求使用清单登记的 Conda 环境名称和包身份。训练检查点、Worker 启动和正式策略发布及加载都校验对应的环境摘要。
 
@@ -56,6 +56,44 @@ python -B -u -X utf8 simulation_runner.py evaluate --policy-checkpoint results/m
 
 本项目由 `simulation_runner.py` 统一解析命令和执行准入，`experiments/execution.py` 分派已准入的实验，`experiments/system.py` 构造每个回合。TRAIN 和 EVALUATE 共用 `experiments/episode.py` 的回合执行，再由 `experiments/joint_slot.py` 协调缓存、UAV、实际卸载与环境提交。训练批次和最终策略保存由 `experiments/training.py` 编排，日志和可追溯制品由 `experiments/artifacts.py` 管理。
 
+## 3×3 场景配置
+
+主配置 `config/project_config.json` 集中保存场景参数。程序通过 `core.project_configuration.read_project_config` 读取配置，按组展开节点资源。使用 `core.parameter_initialization.build_baseline_environment_kwargs` 获取含初始服务部署的拓扑，无需加载城市建筑或启动训练。
+
+| 配置位置 | 内容 |
+|---|---|
+| `network.coordinate_system`、`network.step_length_s` | 米制范围、SUMO 到模型坐标的平移量、基础时隙秒数 |
+| `model2_baseline` | 服务编号和统一的服务实例大小，单位 bit |
+| `network.node_groups.rsu.shared`、`network.node_groups.uav.shared` | 同类节点的 CPU、缓存、通信、初始部署策略与缓存更新参数，UAV 另含移动和能耗参数 |
+| `network.node_groups.*.nodes` | 节点标识、启用状态及边缘节点位置，Cloud 的共享上传和计算资源 |
+| `network.node_groups.uav.constraints` | UAV 最小水平间距 |
+| `network.vehicle_uplink`、`runtime.communication` | 车辆发射功率、传播模型、噪声谱密度及城市资产来源 |
+
+公共资源不能在单个节点上重复声明。服务实例大小用于缓存容量约束，车辆任务输入量由任务生成模块单独计算。初始部署沿用 Zipf 背包算法。城市信道仿真需要配置中指定的场景与建筑文件。
+
+### 通信链路与上传时延
+
+- `network/communication_model.py` 读取当前时隙的覆盖状态和传播距离，计算信道增益、独占速率及候选分配下的实际速率。RSU 按水平距离判断覆盖，UAV 按三维距离判断覆盖。
+- `network/urban_propagation.py` 计算建筑遮挡和城市路径损耗。正式城市模式继续校验场景与建筑文件的指纹，文件缺失时停止加载。
+- `network/uplink.py` 统一计算噪声功率、信噪比、正交上行速率和上传时延。接入质量判定使用全带宽，V2R 和 V2U 的实际传输按接收节点等分带宽。
+- `optimization/cloud_kkt.py` 对同一时隙的全部上云任务联合分配共享上传速率和 CPU。V2C 复用分配结果。三类链路都以任务输入量（bit）除以实际速率（bit/s）得到上传时延（s）。
+
+### 3×3 核心仿真回放
+
+在项目根目录使用以下入口读取已经生成的车辆和任务数据。
+
+```python
+from experiments.system import open_grid3_simulation
+
+with open_grid3_simulation(".") as (environment, communication):
+    slot = environment.step()
+    rates = communication.potential_solo_rates(slot)
+```
+
+每次 `step()` 推进一秒，按车辆编号匹配当秒冻结任务，返回当前车辆、位置历史、覆盖关系与缓存快照。原 CSV 未提供速度，回放保留空值。此入口不自动执行缓存决策、UAV 移动、卸载优化或训练。
+
+缓存动作通过 `preview_cache_event` 预览，确认采用后再通过 `apply_cache_event` 提交。局部卸载评价中，通信与 CPU 分配通过 `EnvironmentSlot.edge_view` 选择相同节点和任务。正式训练仍使用已登记的数据划分和回合计划。
+
 ## 统一命令入口
 
 | 类别 | 入口 |
@@ -78,6 +116,10 @@ python -B -u -X utf8 simulation_runner.py generate-network --help
 python -B -u -X utf8 simulation_runner.py generate-a1-demand --help
 python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 ```
+
+使用 `python -B -X utf8 simulation_runner.py prepare-task-arrivals` 从 `data/sumo/data/3-3-grid/10h/vehicle_simulation.csv` 生成 10 小时任务。任务种子读取 `experiment.task_arrivals.task_seed`。按秒对在线车辆 ID 做字典序排序，每车独立抽取一个任务。生成器读取同目录的 `generation.json` 核验总量，输出目录已存在时拒绝覆盖。
+
+`data/tasks/3-3-grid/10h/task_records.jsonl` 每行对应一秒，行内每条记录依次为 `task_id, vehicle_id, slot, service_type, data_bits, cpu_cycles`。第 1 行对应第 1 秒，车辆坐标按时隙和车辆编号回查原轨迹。使用 `preparation.prepare_task_arrivals.open_task_source(root)` 打开并校验文件，从第 1 秒起依次调用 `read_slot(slot, source_time_s, vehicles)`，结束时调用 `close()`。
 
 离线准备的 `reference-candidate --output <新候选文件>` 写出待审核的候选清单和当前来源指纹。`cache-statistics --output <新统计文件>` 写出 `statistics_by_node` 和 `provenance`，并在标准输出显示源码 SHA256 和服务顺序。两个入口保留已有制品。
 
@@ -136,7 +178,7 @@ try {
 | 冻结划分、回合计划、校准任务与缓存统计 | 回合计划位于 `results/model2/A1_10h/mappo/episode_plan.json`。冻结校准任务、历史阈值来源及 10/8 MHz 候选统一位于 `results/model2/A1_10h/calibration/`。候选参考时延、阈值与训练统计须经审核并正式发布。 |
 | Informer XY 统计和权重 | MAPPO 推理需要 `data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json` 与 `results/model2/A1_10h/informer/informer_best.pt`，权重须和 `informer_best.pt.sha256.json` 匹配。正式权重优先从冻结制品包获取。独立实验的重训入口见 `simulation_runner.py train-informer --help`。 |
 | Informer NPZ | 仅保留 `train.npz` 供 Informer 重训和训练输入检查。正式推理读取冻结 XY 统计与预训练权重，不读取 NPZ。样本准备入口见 `simulation_runner.py prepare-informer-data --help`。 |
-| 冻结任务 JSONL | `data/model2_preparation/task_arrivals/model2_a1_gaB_20261203_v1/` 中的 `task_records.jsonl` 与 `dataset_manifest.json` 用于登记的 GA 快照复验和开发回放。正式 MAPPO 训练按回合计划使用轨迹与冻结随机种子生成当槽任务。参考时延重校准使用另行登记的校准任务批次。 |
+| 车辆任务 JSONL | `data/tasks/3-3-grid/10h/` 保存全时段任务和来源清单。旧 A1 的 GA 快照仍按原归档规则只读校验。MAPPO 在线任务沿用回合种子，参考时延校准使用独立校准批次。 |
 
 恢复制品后，在项目根目录和 `adaptive_cache_mec` 环境运行只读预检。根据用途选对应命令。
 

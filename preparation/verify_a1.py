@@ -22,6 +22,7 @@ def segment_distance(x, y, segment):
 def audit(root):
     inputs=load_inputs(root,'config/project_config.json')
     topology=inputs['kwargs']['topology']
+    shift_x, shift_y = topology.sumo_shift_xy_m
     scenario=inputs['root']/'data'/'sumo'/inputs['kwargs']['scenario_name']
     net=scenario/'network'/'scenario_A.net.xml'
     sources={'network':net,'vehicle_events':inputs['trajectory'].parent.parent/'statistics'/'vehicle_events.csv'}
@@ -100,7 +101,7 @@ def audit(root):
                 else:
                     finish(vehicle)
                 errors['out_of_model_bounds']+=not(bounds[0][0]<=mx<=bounds[1][0] and bounds[0][1]<=my<=bounds[1][1])
-                errors['coordinate_translation_mismatch']+=max(abs(mx-x-3.5),abs(my-y-3.5))>2e-6
+                errors['coordinate_translation_mismatch']+=max(abs(mx-x-shift_x),abs(my-y-shift_y))>2e-6
                 lane=lanes.get(row['lane_id'])
                 if lane is None or lane[0]!=row['edge_id'] or not lane[2]:
                     errors['invalid_lane_or_edge']+=1

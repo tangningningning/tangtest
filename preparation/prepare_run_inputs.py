@@ -15,7 +15,7 @@ from training.cache_lstm_mappo import node_demand_loads, service_report_totals, 
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import build_legal_node_sets
 from core.parameter_initialization import build_baseline_environment_kwargs
-from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
+from core.project_configuration import DEFAULT_PROJECT_CONFIG, REGIONAL_CONFIG, calibration_basis_sha256, read_project_config
 from simulation.cache_manager import service_supply_gap
 from simulation.simulation_environment import Model2Environment
 from simulation.trajectory_replay import A1TrajectoryReplay, ObservationWindowReplay
@@ -66,7 +66,7 @@ def load_inputs(project_root, config_path):
     protocol_files = {*paths.values(), *(root/name for name in (
         '模型2.pdf', 'simulation/task_generation.py', 'preparation/prepare_run_inputs.py', 'network/network_topology.py',
         'simulation/simulation_environment.py', 'simulation/trajectory_replay.py', 'simulation/cache_manager.py',
-        'network/communication_model.py', 'optimization/cpu_kkt.py',
+        'network/communication_model.py', 'network/uplink.py', 'optimization/cpu_kkt.py',
         'optimization/offloading_ga.py', 'optimization/offloading_inputs.py',
         'optimization/solve_snapshot.py', 'optimization/cloud_kkt.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py',
         'core/project_configuration.py'))}
@@ -570,6 +570,8 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False, a
     """发布获批城市候选，保留历史非城市参考值的制备流程。"""
     config_hashes = {}
     root, project, path = read_project_config(inputs['root'], config_path, fingerprints=config_hashes)
+    if path == root / REGIONAL_CONFIG:
+        raise ConfigurationError('区域搜索差异文件不保存校准参数')
     if inputs['fingerprints'].get(path) != config_hashes[path]:
         raise ConfigurationError('Publication configuration changed after loading inputs')
     settings = project['runtime']['reference_calibration']
@@ -644,8 +646,11 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False, a
     if hashlib.sha256(task_bytes).hexdigest() != inputs['fingerprints'][task_path]:
         raise ConfigurationError('The active task manifest changed during calibration')
     reference['by_service_s'] = result['candidates'][method]['seconds']
-    config_bytes = encoded(project)
-    if b'\r\n' in path.read_bytes():
+    # 发布只改变校准参数，保留主配置中的分组资源，避免逐节点重复写回。
+    original_bytes = path.read_bytes()
+    original = json.loads(original_bytes)
+    config_bytes = encoded(dict(project, network=original['network'], model2_baseline=original['model2_baseline']))
+    if b'\r\n' in original_bytes:
         config_bytes = config_bytes.replace(b'\n', b'\r\n')
     configuration_sha256 = hashlib.sha256(config_bytes).hexdigest()
     reference_bytes = encoded(dict(status='frozen', mode='by_service', unit='second',

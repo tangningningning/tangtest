@@ -55,7 +55,7 @@ def _solve_validated_ga_snapshot(prepared, slot, episode_id, previous_by_vehicle
     archive = prepared.get('task_arrival_archive')
     dataset_id = prepared['documents']['system']['data']['dataset_id']
     if archive is not None:
-        from preparation.prepare_task_arrivals import require_registered_snapshot
+        from preparation.ga_snapshots import require_registered_snapshot
         require_registered_snapshot(archive, slot, episode_id, previous_by_vehicle)
         dataset_id = archive['manifest']['dataset_id']
     context = {'dataset_id': dataset_id,

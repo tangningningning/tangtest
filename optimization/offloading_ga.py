@@ -11,7 +11,7 @@ import math
 import random
 
 from network.communication_model import CommunicationModel
-from optimization.cpu_kkt import ReferenceTimePolicy, solve_snapshot_kkt
+from optimization.cpu_kkt import solve_snapshot_kkt
 from optimization.offloading_inputs import (
     GAParameters, GARandomness, LegalNodeSets, OffloadingInputError, SolveSnapshot,
     content_hash, derive_ga_seed, frozen, validate_current_tasks,
@@ -255,9 +255,16 @@ class FitnessEvaluator:
         nodes = {node: self._node_summary(node, ids, rates, cpu.node_results, cpu.task_results)
                  for node, ids in cpu.edge_task_ids_by_node.items()}
         links = {t: rates[task.vehicle_id] for t, task in self.tasks.items()}
-        state = _fitness_state(assignments, delays, nodes, self.cloud_cost, cpu.task_results, self.cloud_raw_cost_s,
-            'mean_completion_delay_s' if self.policy.raw else 'normalized_mean_completion_delay',
-            links, self.snapshot.snapshot_content_hash)
+        return self._finish_evaluation(assignments, delays, nodes, cpu.task_results, links, population)
+
+    @property
+    def objective_scale(self):
+        return 'mean_completion_delay_s' if self.policy.raw else 'normalized_mean_completion_delay'
+
+    def _finish_evaluation(self, assignments, delays, nodes, cpu, links, population):
+        """整槽重算和按节点复用时，使用相同目标单位及评价计数。"""
+        state = _fitness_state(assignments, delays, nodes, self.cloud_cost, cpu, self.cloud_raw_cost_s,
+                               self.objective_scale, links, self.snapshot.snapshot_content_hash)
         self.full_evaluations += 1
         if population:
             self.work.ga_population_evaluations += 1
@@ -336,11 +343,7 @@ class _CachedActualEvaluator(FitnessEvaluator):
                 delays.update(node_delays)
                 cpus.update(node_cpu)
                 links.update(node_links)
-            state = _fitness_state(assignments, delays, nodes, self.cloud_cost, cpus, self.cloud_raw_cost_s,
-                                   'normalized_mean_completion_delay', links, self.snapshot.snapshot_content_hash)
-            self.full_evaluations += 1
-            if population:
-                self.work.ga_population_evaluations += 1
+            state = self._finish_evaluation(assignments, delays, nodes, cpus, links, population)
         self.assignment_cache[key] = state
         if len(self.assignment_cache) > 128:
             self.assignment_cache.popitem(last=False)
@@ -377,7 +380,7 @@ def evaluate_directed_mutation_delta(evaluator, state, task_id, target_node):
     issues = evaluator.mutation_check_issues()
     if issues:
         raise EvaluationUnavailable(issues)
-    expected_scale = 'mean_completion_delay_s' if evaluator.policy.raw else 'normalized_mean_completion_delay'
+    expected_scale = evaluator.objective_scale
     if state.objective_scale != expected_scale:
         raise OffloadingInputError('Mutation and full evaluation objective scales differ')
     source = state.assignments[task_id]
@@ -601,7 +604,7 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
                normalized_history=(), raw_history=()):
         assignments = state.assignments if state else mapping
         best_id, link_records = _best_link_records(snapshot, state) if state else (None, frozen({}))
-        scale = state.objective_scale if state else ('mean_completion_delay_s' if isinstance(evaluator.policy, ReferenceTimePolicy) and evaluator.policy.raw else 'normalized_mean_completion_delay')
+        scale = state.objective_scale if state else evaluator.objective_scale
         return GAResult(status, legal, assignments, state.fitness if state else None, state,
             iterations, evaluator.full_evaluations, evaluator.delta_evaluations,
             reason or status, tuple(normalized_history), frozen({evaluator.tasks[t].vehicle_id: n for t, n in assignments.items()})

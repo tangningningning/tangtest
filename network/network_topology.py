@@ -17,7 +17,9 @@ class TopologyConfigurationError(ValueError):
 def project_rsu_geometry(root):
     """交通制备复用唯一正式拓扑；返回兼容轨迹坐标转换的几何视图。"""
     _, project, _ = read_project_config(root)
-    group = project['network']['node_groups']['rsu']
+    network = project['network']
+    dx, dy = network['coordinate_system']['sumo_shift_xy_m']
+    group = network['node_groups']['rsu']
     nodes = [node for node in group['nodes'] if node.get('enabled', True)]
     if group['count'] != 6 or len(nodes) != 6 or any(
             node['communication']['coverage_radius_m'] != 300 for node in nodes):
@@ -25,10 +27,10 @@ def project_rsu_geometry(root):
     return {
         'count': len(nodes), 'coordinate_unit': 'm',
         'communication_radius_m': nodes[0]['communication']['coverage_radius_m'],
-        'sumo_to_model2_coordinate_shift_xy_m': [3.5, 3.5],
+        'sumo_to_model2_coordinate_shift_xy_m': [dx, dy],
         'source_config_path': str(Path(root) / DEFAULT_PROJECT_CONFIG),
         'rsus': [dict(id=n['id'].split(':')[-1], junction_id='J'+n['id'].split(':')[-1][1:],
-                      x_m=n['position']['x_m']-3.5, y_m=n['position']['y_m']-3.5,
+                      x_m=n['position']['x_m'] - dx, y_m=n['position']['y_m'] - dy,
                       model2_x_m=n['position']['x_m'], model2_y_m=n['position']['y_m'])
                  for n in nodes],
     }
@@ -82,6 +84,8 @@ class NetworkTopology:
     cache_reference_times_s_by_node: object
     minimum_separation_m: float | None
     bounds_xy_m: tuple
+    sumo_shift_xy_m: tuple[float, float]
+    step_length_s: float
     missing_parameters: tuple
     serialized_document: str
 
@@ -174,15 +178,26 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
         fail('coordinate_system', 'must use the existing model2_xy_m metre frame')
     if not isinstance(document.get('topology_name'), str) or not document['topology_name'].strip():
         fail('topology_name', 'nonempty name required')
-    scene = document.get('scenario_name')
-    network_path = root/'data/sumo'/str(scene)/'config/network_config.json'
-    try:
-        network = json.loads(network_path.read_text(encoding='utf-8-sig'))
-        bounds = tuple(tuple(float(v) for v in point) for point in network['grid']['model2_area_bounds_xy_m'])
-        if len(bounds) != 2 or any(len(p) != 2 for p in bounds) or any(not math.isfinite(v) for p in bounds for v in p) or any(bounds[1][i] <= bounds[0][i] for i in (0, 1)):
-            raise ValueError('invalid bounds')
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        raise TopologyConfigurationError(f'scenario_name/coordinate_system: {error}') from error
+    if not isinstance(document.get('scenario_name'), str) or not document['scenario_name'].strip():
+        fail('scenario_name', '场景名称不能为空')
+
+    def point_xy(value, field):
+        if (not isinstance(value, list) or len(value) != 2
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in value)):
+            raise TopologyConfigurationError(f'{field} 必须是两个有限坐标')
+        return tuple(map(float, value))
+
+    # 场景边界和 SUMO 平移量统一使用米，不能从车辆轨迹的极值估算。
+    area = coordinate.get('bounds_xy_m')
+    if not isinstance(area, list) or len(area) != 2:
+        raise TopologyConfigurationError('bounds_xy_m 必须包含左下角和右上角')
+    bounds = tuple(point_xy(p, 'bounds_xy_m') for p in area)
+    if any(lo >= hi for lo, hi in zip(*bounds)):
+        fail('bounds_xy_m', '场景上界必须大于下界')
+    shift = point_xy(coordinate.get('sumo_shift_xy_m'), 'sumo_shift_xy_m')
+    step = document.get('step_length_s')
+    if type(step) not in (int, float) or not math.isfinite(step) or step <= 0:
+        fail('step_length_s', '基础时隙长度必须是有限正数')
     sizes = {int(f): value for f, value in service_sizes_bit.items()}
     if set(sizes) != set(service_ids) or any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in sizes.values()):
         fail('service_sizes_bit', 'must match existing positive bit sizes for services 1..10')
@@ -337,6 +352,8 @@ def load_topology(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
         cache_reference_times_s_by_node=MappingProxyType(cache_ref),
         minimum_separation_m=separation,
         bounds_xy_m=bounds,
+        sumo_shift_xy_m=shift,
+        step_length_s=float(step),
         missing_parameters=tuple(dict.fromkeys(missing)),
         serialized_document=json.dumps(document, ensure_ascii=False),
     )

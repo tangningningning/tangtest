@@ -25,7 +25,7 @@ from simulation.simulation_environment import (
     CacheSnapshot, CloudState, EnvironmentConfigurationError, EnvironmentSlot, Model2Environment, RSUState,
     UAVState, VehicleReachability, VehicleState,
 )
-from simulation.cache_manager import observe_local_unmet_demand
+from simulation.cache_manager import CacheManager, observe_local_unmet_demand
 from simulation.task_generation import TASK_TYPES, Task
 from training.cache_lstm_mappo import feasible_cache_actions, task_weighted_delay_reward
 from training.cache_mappo_training import CacheEpisodeRunner, TriggerParameters, eligible_unmet_demand_services
@@ -322,8 +322,13 @@ class CacheTriggerRegression(unittest.TestCase):
         potential = {('v1', node): 1.}
         sizes = dict.fromkeys(TASK_TYPES, 1)
 
+        manager = CacheManager((*slot.rsus, *slot.uavs), service_sizes_bit=sizes,
+                               initial_cache_by_node={k: c.service_instances for k, c in slot.cache_state.items()})
+        slot = replace(slot, cache_state=manager.snapshot(slot.slot))
+
         class PreviewEnvironment:
             current_slot = 2
+            num_slots = 3
 
             def __init__(self):
                 self.preview_calls = 0
@@ -331,11 +336,7 @@ class CacheTriggerRegression(unittest.TestCase):
 
             def preview_cache_event(self, current, configurations):
                 self.preview_calls += 1
-                caches, added = {}, {}
-                for edge, vector in configurations.items():
-                    before = current.cache_state[edge].service_instances
-                    caches[edge] = replace(current.cache_state[edge], service_instances=dict(vector))
-                    added[edge] = sum(sizes[f] * max(vector[f] - before[f], 0) for f in TASK_TYPES)
+                caches, added = manager.preview_event(current.slot, configurations)
                 return replace(current, cache_state=caches), added
 
             def apply_cache_event(self, current, configurations):

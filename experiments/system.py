@@ -1,23 +1,48 @@
 """Assemble validated experiment settings and fresh episode components."""
 
 import csv
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 
 import torch
 
+from core.parameter_initialization import build_baseline_environment_kwargs
+from core.project_configuration import DEFAULT_PROJECT_CONFIG, read_project_config
 from core.system_configuration import (
     ConfigurationError, ValidationResult, episode_history_floor, episode_identity, episode_window,
-    verify_configuration_fingerprints,
+    verify_configuration_fingerprints, load_rsu_popularity_settings,
 )
 from experiments.episode import EpisodeComponents, RecordedPredictor
+from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from network.urban_adaptation import motion_for_scene
+from preparation.prepare_task_arrivals import open_task_source
+from simulation.trajectory_replay import Grid3TrajectoryReplay
 from simulation.simulation_environment import Model2Environment
 from training.cache_lstm_mappo import CacheNetworks
 from training.cache_mappo_training import CachePPOTrainer
 from training.mappo_monitoring import episode_monitoring
 from uav.uav_mobility_controller import UAVMobilityController
 from uav.uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptimizer
+
+
+@contextmanager
+def open_grid3_simulation(project_root, config_path=DEFAULT_PROJECT_CONFIG):
+    """打开 3×3 原始轨迹和冻结任务进行核心仿真，不读取训练计划或预测模型。"""
+    root, project, _ = read_project_config(project_root, config_path)
+    runtime = project['runtime']
+    topology = build_baseline_environment_kwargs(
+        root, baseline=project['model2_baseline'], network=project['network'])['topology'].require_complete()
+    parameters = communication_parameters_for_topology(
+        topology, runtime['communication'], project_root=root)
+    settings = load_rsu_popularity_settings(runtime)
+    reader = Grid3TrajectoryReplay(root, topology)
+    tasks = open_task_source(root)
+    with Model2Environment.from_sources(
+        reader=reader, topology=topology, task_generator=None, frozen_task_source=tasks,
+        source_dataset_status='grid3_frozen_tasks', urban_propagation=parameters.urban, **settings,
+    ) as environment:
+        yield environment, CommunicationModel(parameters)
 
 
 def _validated_settings(validation):

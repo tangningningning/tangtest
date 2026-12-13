@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Hashable
 
 from simulation.simulation_environment import EnvironmentSlot
-from optimization.cloud_kkt import allocate_cloud, check_cloud_allocation
+from optimization.cloud_kkt import allocate_cloud
 from optimization.offloading_inputs import SolveSnapshot
 from simulation.task_generation import Task
 
@@ -433,12 +433,17 @@ def allocate_edge_cpu(
     layout = _assignment_layout(current_tasks, assignments, edge_node_ids, cloud_node_id)
     policy, references = reference_context(
         (r.task_id for r in layout.records), reference_times_s, reference_policy)
-    if policy.raw:
-        return _allocate_uniform_raw(layout, references, edge_cpu_frequency_hz, policy)
-    reference_states = _reference_parameter_states(layout, reference_times_s)
+    reference_states = _reference_parameter_states(layout, references)
     frequency_states = _frequency_parameter_states(
         layout.edge_node_ids, edge_cpu_frequency_hz, "edge_cpu_frequency_hz"
     )
+    return _allocate_checked(layout, policy, references, reference_states, frequency_states)
+
+
+def _allocate_checked(layout, policy, references, reference_states, frequency_states):
+    """独立分配和联合求解共用一次参数检查结果，保留两种目标下的计算顺序。"""
+    if policy.raw:
+        return _allocate_uniform_raw(layout, references, frequency_states, policy)
     return _allocate_normalized(layout, reference_states, frequency_states, policy)
 
 
@@ -550,9 +555,8 @@ def _allocate_normalized(layout, reference_states, frequency_states, policy):
     )
 
 
-def _allocate_uniform_raw(layout, references, frequencies, policy):
+def _allocate_uniform_raw(layout, references, frequency_states, policy):
     """按sqrt(L)分配；R与归一化A、乘子分别返回，不虚构T0。"""
-    freq = _frequency_parameter_states(layout.edge_node_ids, frequencies, 'edge_cpu_frequency_hz')
     records = {r.task_id: r for r in layout.records}
     shares = {r.task_id: None for r in layout.records}
     nodes, missing, invalid = {}, [], []
@@ -567,7 +571,7 @@ def _allocate_uniform_raw(layout, references, frequencies, policy):
             raise CPUKKTError('Raw CPU aggregate must be finite and positive')
         for task, weight in zip(ids, weights):
             shares[task] = weight / R
-        frequency = freq[node]
+        frequency = frequency_states[node]
         if frequency.missing:
             missing.append(f'edge_cpu_frequency_hz[{node}]')
         if frequency.invalid:
@@ -883,9 +887,7 @@ def solve_snapshot_kkt(snapshot, assignments, *, task_ids=None, edge_node_id=Non
             raise InvalidOffloadingAssignmentError('Local KKT assignment must use its current edge receiver')
         by_id = {task.task_id: task for task in slot.tasks}
         tasks = tuple(by_id[task_id] for task_id in ids)
-        slot = replace(slot, tasks=tasks, active_vehicle_ids=tuple(t.vehicle_id for t in tasks),
-                       rsus=tuple(n for n in slot.rsus if n.node_id == edge_node_id),
-                       uavs=tuple(n for n in slot.uavs if n.node_id == edge_node_id))
+        slot = slot.edge_view(edge_node_id, tasks)
         references = {task_id: references[task_id] for task_id in ids if task_id in references}
         frequencies = {edge_node_id: frequencies[edge_node_id]}
     return solve_kkt_cpu_allocation(slot, assignments, references, frequencies,
@@ -918,14 +920,13 @@ def solve_kkt_cpu_allocation(
     if layout.cloud_task_ids:
         if cloud_allocation is None:
             cloud_allocation = allocate_cloud(slot, (t for t in slot.tasks if assignments[t.task_id] == cloud_id), references)
-        check_cloud_allocation(slot, cloud_allocation, layout.cloud_task_ids)
+        cloud_allocation.validate_for(slot, layout.cloud_task_ids)
     # 三个阶段共享相同任务布局和经校验的参考时间、容量。
     reference_states = _reference_parameter_states(layout, references)
     frequency_states = _frequency_parameter_states(edge_ids, edge_frequencies, "edge_cpu_frequency_hz")
     cloud_state = _positive_parameter(cloud_frequency, "cloud_cpu_frequency_hz")
     parameter_check = _check_layout_parameters(layout, policy, reference_states, frequency_states, cloud_state)
-    allocation = (_allocate_uniform_raw(layout, references, edge_frequencies, policy) if policy.raw else
-                  _allocate_normalized(layout, reference_states, frequency_states, policy))
+    allocation = _allocate_checked(layout, policy, references, reference_states, frequency_states)
     delays = _compute_checked_delays(layout, allocation, reference_states, frequency_states,
                                     cloud_frequency, cloud_allocation)
 
@@ -943,18 +944,8 @@ def solve_kkt_cpu_allocation(
         delays.invalid_parameters,
     )
     if combined_missing != parameter_check.missing_parameters or combined_invalid != parameter_check.invalid_parameters:
-        parameter_check = CPUParameterCheck(
-            missing_parameters=combined_missing,
-            invalid_parameters=combined_invalid,
-            allocation_missing_parameters=parameter_check.allocation_missing_parameters,
-            lagrange_missing_parameters=parameter_check.lagrange_missing_parameters,
-            compute_delay_missing_parameters=parameter_check.compute_delay_missing_parameters,
-            normalized_delay_missing_parameters=parameter_check.normalized_delay_missing_parameters,
-            allocation_ready=parameter_check.allocation_ready,
-            lagrange_multipliers_ready=parameter_check.lagrange_multipliers_ready,
-            compute_delays_ready=parameter_check.compute_delays_ready,
-            normalized_delays_ready=parameter_check.normalized_delays_ready,
-        )
+        parameter_check = replace(parameter_check, missing_parameters=combined_missing,
+                                  invalid_parameters=combined_invalid)
 
     return KKTCPUResult(
         slot=getattr(slot, "slot", None),

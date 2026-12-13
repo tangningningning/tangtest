@@ -1,4 +1,4 @@
-"""模型2基础环境及严格因果的A1_10h回放。
+"""模型2基础环境及逐时隙轨迹回放。
 
 负责场景加载、逐时隙车辆状态、节点状态、受验证的缓存事件、任务生成及几何覆盖。
 缓存动作选择、通信速率、卸载优化和UAV目标控制由外部算法模块负责。
@@ -19,10 +19,10 @@ from network.network_topology import CloudConfig, NetworkTopology, RSUConfig, UA
 from simulation import EnvironmentConfigurationError
 from simulation.cache_manager import CacheManager, CacheSnapshot
 from simulation.trajectory_replay import (
-    A1TrajectoryReplay, HISTORY_WINDOW_SAMPLES, ObservationWindowReplay, TrajectoryDataError, VehicleState,
+    A1TrajectoryReplay, Grid3TrajectoryReplay, HISTORY_WINDOW_SAMPLES, ObservationWindowReplay, TrajectoryDataError, VehicleState,
 )
 from simulation.request_prewarm import HISTORY_SOURCE, generate_request_history
-from simulation.task_generation import TASK_TYPES, Task, TaskGenerator
+from simulation.task_generation import Task, TaskGenerator
 from simulation.rsu_service_popularity import (
     NEAREST_COVERED_RSU, VERIFIED_ASSOCIATION_ONLY, RSUPopularitySnapshot, RSUServicePopularity,
     UAVRegionalDemand,
@@ -102,25 +102,6 @@ class PositionSample:
 
 
 @dataclass(frozen=True, slots=True)
-class VehicleState:
-    vehicle_id: str
-    slot: int
-    time_s: float
-    x_m: float | None
-    y_m: float | None
-    speed_m_per_s: float | None
-    coordinate_error: str | None
-
-    @property
-    def position_xy_m(self) -> tuple[float, float] | None:
-        if self.x_m is None or self.y_m is None:
-            return None
-        if not math.isfinite(self.x_m) or not math.isfinite(self.y_m):
-            return None
-        return (self.x_m, self.y_m)
-
-
-@dataclass(frozen=True, slots=True)
 class CoordinateAnomaly:
     vehicle_id: str
     slot: int
@@ -166,6 +147,16 @@ class EnvironmentSlot:
     coordinate_unit: str = 'm'
     uav_position_version_slot: int = 0
 
+    def edge_view(self, node_id, tasks):
+        """通信和 CPU 局部评价共用同一节点及其当前任务，保留任务顺序。"""
+        tasks = tuple(tasks)
+        rsus = tuple(node for node in self.rsus if node.node_id == node_id)
+        uavs = tuple(node for node in self.uavs if node.node_id == node_id)
+        if len(rsus) + len(uavs) != 1:
+            raise EnvironmentConfigurationError(f"无法唯一确定边缘节点 {node_id}")
+        return replace(self, rsus=rsus, uavs=uavs, tasks=tasks,
+                       active_vehicle_ids=tuple(task.vehicle_id for task in tasks))
+
 
 class VehicleManager:
     """维护当前活动集合及仅含过去和当前样本的位置窗口。"""
@@ -206,7 +197,8 @@ class VehicleManager:
         departed = tuple(sorted(self._previous_ids - current_ids))
         for vehicle_id in self._history.keys() - current_ids:
             self._history.pop(vehicle_id, None)
-        for vehicle_id in sorted(current_ids):
+        ordered_ids = sorted(current_ids)
+        for vehicle_id in ordered_ids:
             history = self._history.setdefault(vehicle_id, deque(maxlen=self.history_limit))
             if history and (history[-1].slot + 1 != slot or history[-1].time_s + 1 != time_s):
                 history.clear()
@@ -214,7 +206,7 @@ class VehicleManager:
             history.append(PositionSample(slot, time_s, state.x_m, state.y_m))
         self._previous_ids = current_ids
 
-        histories = {vehicle_id: tuple(self._history[vehicle_id]) for vehicle_id in sorted(current_ids)}
+        histories = {vehicle_id: tuple(self._history[vehicle_id]) for vehicle_id in ordered_ids}
         eligible = tuple(
             vehicle_id
             for vehicle_id, samples in histories.items()
@@ -283,12 +275,12 @@ def initial_runtime_nodes(topology: NetworkTopology) -> tuple[tuple[RSUState, ..
 
 
 class Model2Environment:
-    """逐槽回放1秒A1数据，首槽加载给定节点与c(0)。"""
+    """逐秒回放轨迹，首槽加载给定节点和初始缓存。"""
 
     def __init__(
         self,
         *,
-        reader: A1TrajectoryReplay,
+        reader: A1TrajectoryReplay | Grid3TrajectoryReplay | ObservationWindowReplay,
         task_generator: TaskGenerator | None,
         rsus: Sequence[RSUState],
         uavs: Sequence[UAVState],
@@ -351,6 +343,15 @@ class Model2Environment:
         return self._rsu_popularity.configuration_metadata(len(self.rsus))
 
     @classmethod
+    def from_sources(cls, *, reader, topology, **settings):
+        """用同一拓扑装配节点、初始缓存与回放范围，数据来源由调用方显式指定。"""
+        rsus, uavs, cloud = initial_runtime_nodes(topology)
+        manager = CacheManager((*rsus, *uavs), initial_cache_by_node=topology.initial_cache_by_node,
+                               service_sizes_bit=topology.service_sizes_bit)
+        return cls(reader=reader, topology=topology, rsus=rsus, uavs=uavs, cloud=cloud,
+                   cache_manager=manager, region_bounds_xy_m=topology.bounds_xy_m, **settings)
+
+    @classmethod
     def from_project(
         cls,
         project_root: str | Path,
@@ -373,14 +374,11 @@ class Model2Environment:
         if request_history and (history_split_start_time_s is None or request_history[0][0] < history_split_start_time_s):
             raise EnvironmentConfigurationError('需求预热必须位于本回合所在的既有数据划分')
         scenario_root = root / "data" / "sumo" / scenario_name
-        network_config = _read_json(scenario_root / "config" / "network_config.json")
         traffic_root = scenario_root / "traffic" / traffic_name
         metadata = _read_json(traffic_root / "run_metadata.json")
 
         try:
-            step_length_s = _finite_number(
-                network_config["time"]["step_length_s"], "network_config.time.step_length_s"  # type: ignore[index]
-            )
+            step_length_s = topology.step_length_s
             start_time_s = metadata["observation_time_start_s"]
             end_time_s = metadata["observation_time_end_s"]
             observation_count = metadata["observation_timestamp_count"]
@@ -394,11 +392,6 @@ class Model2Environment:
             raise EnvironmentConfigurationError("A1 observation timing must match the declared base slot and integer range")
         if topology.document['scenario_name'] != scenario_name:
             raise EnvironmentConfigurationError('Topology scenario mismatch')
-        rsus, uavs, cloud = initial_runtime_nodes(topology)
-        cache_manager = CacheManager((*rsus, *uavs),
-            initial_cache_by_node=topology.initial_cache_by_node, service_sizes_bit=topology.service_sizes_bit)
-        region = topology.bounds_xy_m
-
         def open_trajectory():
             return A1TrajectoryReplay(
                 traffic_root / "trajectories" / "vehicle_trajectories_10h.csv",
@@ -415,13 +408,14 @@ class Model2Environment:
                     raise EnvironmentConfigurationError('合成预热需独立配置同一划分内的回合和最近覆盖RSU归属')
                 history_reader = open_trajectory()
                 try:
-                    request_history = generate_request_history(history_reader, rsus, identity=request_prewarm_identity,
+                    history_rsus, _, _ = initial_runtime_nodes(topology)
+                    request_history = generate_request_history(history_reader, history_rsus, identity=request_prewarm_identity,
                         split_start_s=history_split_start_time_s, episode_start_s=observation_window_time_s[0],
                         window_slots=popularity_window_slots, calculate_reachability=calculate_vehicle_reachability)
                 finally:
                     history_reader.close()
                 history_source = HISTORY_SOURCE
-            task_generator = (TaskGenerator.from_project_config(root, scenario=scenario_name, seed=seed)
+            task_generator = (TaskGenerator(seed=seed, slot_duration_s=step_length_s)
                               if frozen_task_source is None else None)
             if observation_window_time_s is not None:
                 reader = ObservationWindowReplay(reader, *observation_window_time_s,
@@ -435,14 +429,9 @@ class Model2Environment:
                 status = "formal_ready"
             else:
                 status = "unknown"
-            return cls(
+            return cls.from_sources(
                 reader=reader,
                 task_generator=task_generator,
-                rsus=rsus,
-                uavs=uavs,
-                cloud=cloud,
-                cache_manager=cache_manager,
-                region_bounds_xy_m=region,
                 source_dataset_status=status,
                 topology=topology,
                 popularity_window_slots=popularity_window_slots,
@@ -469,7 +458,7 @@ class Model2Environment:
         vehicles, entered, departed, histories, eligible = self._vehicle_manager.update(
             slot, float(source_time_s), states
         )
-        active_ids = tuple(sorted(vehicles))
+        active_ids = tuple(histories)
         if self._frozen_task_source is None:
             tasks = tuple(self._task_generator.generate_slot_tasks(active_ids, slot))
         else:
@@ -527,7 +516,7 @@ class Model2Environment:
     def _require_current_cache(self, snapshot):
         if self._closed or snapshot.slot != self.current_slot:
             raise EnvironmentConfigurationError('Cache action must use the current open environment slot')
-        if dict(snapshot.cache_state) != dict(self._cache_manager.snapshot(snapshot.slot)):
+        if snapshot.cache_state != self._cache_manager.snapshot(snapshot.slot):
             raise EnvironmentConfigurationError('Stale pre-action cache snapshot')
 
     def preview_cache_event(self, snapshot: EnvironmentSlot, configurations):
@@ -543,8 +532,7 @@ class Model2Environment:
 
     @property
     def cache_service_sizes_bit(self):
-        sizes = self._cache_manager._service_sizes
-        return None if sizes is None else MappingProxyType(dict(sizes))
+        return self._cache_manager.service_sizes_bit
 
     def commit_uav_motion(self, current_snapshot: EnvironmentSlot, next_positions):
         """当前槽卸载及奖励结算后，提交受验证的t到t+1运动端点。

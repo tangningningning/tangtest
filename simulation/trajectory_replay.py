@@ -1,10 +1,11 @@
-"""A1 轨迹流与观察窗口读取，独立于系统调度。"""
+"""车辆轨迹流与观察窗口读取，独立于系统调度。"""
 from __future__ import annotations
 
 from bisect import bisect_left
 import csv
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from itertools import groupby
 import math
 from pathlib import Path
 from typing import Mapping
@@ -36,6 +37,69 @@ class VehicleState:
         if not math.isfinite(self.x_m) or not math.isfinite(self.y_m):
             return None
         return (self.x_m, self.y_m)
+
+
+GRID3_DIR = Path("data/sumo/data/3-3-grid/10h")
+GRID3_SECONDS = 10 * 3600
+
+
+def grid3_rows(trajectory):
+    """按秒读取原始 SUMO 行，任务制备和仿真回放共用同一车辆顺序。"""
+    with trajectory.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        fields = reader.fieldnames or ()
+        if len(fields) != len(set(fields)) or not {"time", "vehicle_id", "pos_x", "pos_y"} <= set(fields):
+            raise TrajectoryDataError("3×3 轨迹字段缺失或重复")
+        for slot, (time, group) in enumerate(groupby(reader, lambda row: float(row["time"])), 1):
+            if time != slot or slot > GRID3_SECONDS:
+                raise TrajectoryDataError(f"轨迹时隙不连续或越界，预期 {slot}，读到 {time}")
+            rows = {}
+            for row in group:
+                vehicle = row["vehicle_id"]
+                if not vehicle or not vehicle.strip() or vehicle in rows:
+                    raise TrajectoryDataError(f"时隙 {slot} 存在空白或重复车辆编号")
+                rows[vehicle] = row
+            yield slot, {key: rows[key] for key in sorted(rows)}
+
+
+class Grid3TrajectoryReplay:
+    """顺序回放一秒采样的 3×3 轨迹，仅对原生 SUMO 坐标平移一次。"""
+
+    start_time_s = 1
+    step_length_s = 1.
+    num_slots = end_time_s = GRID3_SECONDS
+
+    def __init__(self, root, topology):
+        if topology.step_length_s != self.step_length_s or topology.document["scenario_name"] != "scenario_A_3x3":
+            raise EnvironmentConfigurationError("3×3 回放需要对应的路网和一秒时隙")
+        self._rows = grid3_rows(Path(root) / GRID3_DIR / "vehicle_simulation.csv")
+        self._shift = topology.sumo_shift_xy_m
+        self._bounds = topology.bounds_xy_m
+        self._next_slot = 1
+
+    def read_slot(self, slot):
+        if type(slot) is not int or slot != self._next_slot or slot > self.num_slots:
+            raise TrajectoryDataError("轨迹必须从第一秒开始按顺序回放")
+        current = next(self._rows, None)
+        if current is None or current[0] != slot:
+            raise TrajectoryDataError(f"缺少第 {slot} 秒轨迹")
+        dx, dy = self._shift
+        (left, bottom), (right, top) = self._bounds
+        states = []
+        for vehicle, row in current[1].items():
+            x = float(row["pos_x"]) + dx
+            y = float(row["pos_y"]) + dy
+            if not (left <= x <= right and bottom <= y <= top):
+                raise TrajectoryDataError(f"时隙 {slot} 车辆 {vehicle} 坐标无效或超界")
+            # 轨迹不含速度，不从未来坐标差分补值。
+            states.append(VehicleState(vehicle, slot, float(slot), x, y, None, None))
+        if slot == self.num_slots and next(self._rows, None) is not None:
+            raise TrajectoryDataError("轨迹超出声明时长")
+        self._next_slot += 1
+        return slot, tuple(states)
+
+    def close(self):
+        self._rows.close()
 
 
 def _csv_file_identity(path):

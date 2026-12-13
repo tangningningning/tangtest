@@ -83,30 +83,48 @@ class UrbanPropagation:
                 or len({b.id for b in self.buildings}) != len(self.buildings)):
             raise ValueError('候选传播参数超出 UMi 或场景定义域')
 
+    def _rsu_path_loss_db(self, horizontal_m, height_gap_m, los):
+        """V2R 使用 UMi 分段损耗，10 m 内取近端边界，遮挡按真实坐标判定。"""
+        if np.any(horizontal_m > 5000):
+            raise ValueError('UMi 二维距离超出 5 km')
+        distance = np.hypot(np.maximum(horizontal_m, 10.), height_gap_m)
+        log_frequency = math.log10(self.carrier_hz / 1e9)
+        breakpoint = 4 * (self.rsu_antenna_m - 1) * (self.vehicle_antenna_m - 1) * self.carrier_hz / 299792458.
+        log_distance = np.log10(distance)
+        los_loss = np.where(
+            horizontal_m <= breakpoint,
+            32.4 + 21 * log_distance + 20 * log_frequency,
+            32.4 + 40 * log_distance + 20 * log_frequency
+            - 9.5 * math.log10(breakpoint * breakpoint + height_gap_m * height_gap_m),
+        )
+        nlos_loss = 35.3 * log_distance + 22.4 + 21.3 * log_frequency - .3 * (self.vehicle_antenna_m - 1.5)
+        return np.where(los, los_loss, np.maximum(los_loss, nlos_loss))
+
+    def _uav_path_loss_db(self, distance_m, los):
+        """V2U 使用自由空间路径损耗和对应遮挡状态的附加损耗。"""
+        free_space = 20 * np.log10(4 * np.pi * self.carrier_hz * distance_m / 299792458.)
+        return free_space + np.where(los, self.los_excess_db, self.nlos_excess_db)
+
     def links(self, vehicle_xy, node):
+        """批量计算传播距离、视距状态、路径损耗和线性功率增益。"""
         xy = np.asarray(vehicle_xy, dtype=float).reshape(-1, 2)
         ground = node.kind == 'rsu'
         target = np.array((*node.position_xy_m, self.rsu_antenna_m if ground else node.fixed_altitude_m))
         start = np.column_stack((xy, np.full(len(xy), self.vehicle_antenna_m)))
-        d2 = np.linalg.norm(start[:, :2] - target[:2], axis=1)
-        dz = abs(target[2] - self.vehicle_antenna_m)
-        distance = np.hypot(d2, dz)
+        horizontal = np.linalg.norm(xy - target[:2], axis=1)
+        height_gap = abs(target[2] - self.vehicle_antenna_m)
+        distance = np.hypot(horizontal, height_gap)
+        if not np.isfinite(distance).all() or (not ground and np.any(distance <= 0)):
+            raise ValueError('城市信道传播距离无效')
         los = ~_intersects(start, target, *_boxes(self.buildings), closed=False)
         if ground:
-            if np.any(d2 > 5000):
-                raise ValueError('UMi 二维距离超出 5 km')
-            # 10 米以下的连续外推取标准近端边界值，遮挡仍在真实坐标计算。
-            loss_distance = np.hypot(np.maximum(d2, 10.), dz)
-            fc = math.log10(self.carrier_hz / 1e9)
-            bp = 4 * (self.rsu_antenna_m-1) * (self.vehicle_antenna_m-1) * self.carrier_hz / 299792458.
-            loss_l = np.where(d2 <= bp, 32.4 + 21*np.log10(loss_distance) + 20*fc,
-                32.4 + 40*np.log10(loss_distance) + 20*fc - 9.5*math.log10(bp*bp + dz*dz))
-            loss_n = np.maximum(loss_l, 35.3*np.log10(loss_distance) + 22.4 + 21.3*fc - .3*(self.vehicle_antenna_m-1.5))
-            loss = np.where(los, loss_l, loss_n)
+            loss = self._rsu_path_loss_db(horizontal, height_gap, los)
         else:
-            loss = 20*np.log10(4*np.pi*self.carrier_hz*distance/299792458.)
-            loss += np.where(los, self.los_excess_db, self.nlos_excess_db)
-        return distance, los, loss, np.power(10., -loss/10.)
+            loss = self._uav_path_loss_db(distance, los)
+        gain = np.power(10., -loss / 10.)
+        if not np.isfinite(gain).all() or np.any(gain <= 0):
+            raise ValueError('城市信道增益必须为有限正数')
+        return distance, los, loss, gain
 
     @cached_property
     def fingerprint(self):

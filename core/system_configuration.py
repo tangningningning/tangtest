@@ -11,7 +11,7 @@ import torch
 
 from core.parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
 from core.project_configuration import (
-    DEFAULT_PROJECT_CONFIG, ConfigurationError, calibration_basis_sha256,
+    DEFAULT_PROJECT_CONFIG, REGIONAL_CONFIG, ConfigurationError, calibration_basis_sha256,
     configuration_documents, file_hash, load_configuration, read_project_config, resolved_path,
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
@@ -26,7 +26,7 @@ from training.cache_mappo_training import TriggerParameters, PPOParameters, Trai
 from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256
 from informer.informer_predictor import InformerParameters, InformerPredictor
 from uav.uav_mobility_controller import MotionParameters, joint_trajectory
-from preparation.prepare_task_arrivals import validate_arrival_archive
+from preparation.ga_snapshots import validate_arrival_archive
 
 
 CALIBRATION_CANDIDATE_SCHEMA = 6
@@ -280,7 +280,7 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
     if communication.get('urban_scenario_path') is not None:
         paths.update(resolved_path(root, communication[key])
                      for key in ('urban_scenario_path', 'urban_buildings_path'))
-    names = ['core/project_configuration.py', 'network/communication_model.py',
+    names = ['core/project_configuration.py', 'network/communication_model.py', 'network/uplink.py',
              'network/network_topology.py', 'optimization/cloud_kkt.py', 'optimization/cpu_kkt.py',
              'optimization/offloading_inputs.py',
              'preparation/prepare_run_inputs.py', 'simulation/simulation_environment.py',
@@ -290,7 +290,8 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
         names.extend(('模型2.pdf', 'optimization/offloading_ga.py', 'optimization/solve_snapshot.py'))
     if schema_version in (2, 3, 4, 5, CALIBRATION_CANDIDATE_SCHEMA):
         paths.add(resolved_path(root, calibration['frozen_task_records_path']))
-        paths.add(traffic.parent.parent/'config/network_config.json')
+        if schema_version < CALIBRATION_CANDIDATE_SCHEMA:
+            paths.add(traffic.parent.parent/'config/network_config.json')
         names.extend(('core/parameter_initialization.py', 'network/urban_propagation.py',
                       'network/urban_adaptation.py', 'simulation/rsu_service_popularity.py'))
     if schema_version in (4, 5, CALIBRATION_CANDIDATE_SCHEMA):
@@ -574,21 +575,13 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         root = Path(root).resolve()
         if root != Path(__file__).resolve().parents[1]:
             raise ConfigurationError('Formal project root must match the checkout that supplies the running source')
-        regional_variant = 'config/model2_region_shortlist_v1.json'
         selected_path = (root / config_path).resolve()
-        if selected_path not in (root / DEFAULT_PROJECT_CONFIG, root / regional_variant):
-            raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG} or {regional_variant}')
+        if selected_path not in (root / DEFAULT_PROJECT_CONFIG, root / REGIONAL_CONFIG):
+            raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG} or {REGIONAL_CONFIG}')
         config_hashes = {}
         root, project, project_path = read_project_config(root, config_path, fingerprints=config_hashes)
-        if selected_path == root / regional_variant:
-            if standalone:
-                raise ConfigurationError('The UAV shortlist configuration does not apply to standalone GA')
-            _, baseline_project, _ = read_project_config(root)
-            expected = baseline_project
-            expected['uav_control']['control']['search_strategy'] = 'region_shortlist_v1'
-            expected['runtime']['execution']['output_directory'] = 'results/model2/A1_10h_region_shortlist_v1'
-            if project != expected:
-                raise ConfigurationError('The UAV shortlist may only differ from the baseline in search strategy and output directory')
+        if selected_path == root / REGIONAL_CONFIG and standalone:
+            raise ConfigurationError('The UAV shortlist configuration does not apply to standalone GA')
         if policy_checkpoint is not None:
             project['runtime']['policy']['checkpoint_path'] = str(policy_checkpoint)
         _, docs, paths = configuration_documents(root, project, project_path, fingerprints=config_hashes)
@@ -783,7 +776,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             issues.append(f'system.reference_calibration: {error}')
         scenario = root/'data'/'sumo'/kwargs['scenario_name']
-        scenario_network = scenario/'config'/'network_config.json'
         traffic = scenario/'traffic'/kwargs['traffic_name']
         prepared['vehicle_counts_path'] = traffic/'statistics/vehicle_count_per_second.csv'
         metadata_path = traffic/'run_metadata.json'
