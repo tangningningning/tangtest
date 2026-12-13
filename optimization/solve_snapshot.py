@@ -6,7 +6,7 @@ from dataclasses import dataclass, fields, is_dataclass, replace
 import math
 from types import MappingProxyType
 
-from network.communication_model import CommunicationModel, CommunicationParameters
+from network.communication_model import CommunicationParameters
 from optimization.cloud_kkt import allocate_cloud
 from optimization.cpu_kkt import CPUParameterValidationError, ReferenceTimePolicy, check_cpu_parameters, reference_context
 from optimization.offloading_inputs import (
@@ -114,23 +114,20 @@ def prepare_lookahead_tasks(tasks):
     return PreparedLookaheadTasks(frozen_tasks, _json_value(frozen_tasks))
 
 
-def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='evaluation',
+def build_solve_snapshot(slot, communication, *, mode,
                          reference_policy=None, reference_provider=None, provenance=None, identity=None,
                          previous_by_vehicle=None, cache_before=None, cache_event_triggered=False,
-                         cache_update_cost=None, uav_motion=None, edge_cpu_frequency_hz=None,
-                         cloud_cpu_frequency_hz=None, ga_parameters=None, ga_randomness=None,
+                         cache_update_cost=None, uav_motion=None, ga_parameters=None, ga_randomness=None,
                          lookahead_link_cache=None, lookahead_geometry_cache=None, lookahead_gain_cache=None,
                          lookahead_fingerprint_cache=None, lookahead_geometry=None,
                          lookahead_scenario_tasks=None):
     """一次构造合法域、通信输入、KKT 容量和可核对的同槽来源。"""
-    if mode not in (*FORMAL_MODES, 'evaluation'):
+    if mode not in FORMAL_MODES:
         raise OffloadingInputError(f'Unknown solve snapshot mode: {mode}')
     if mode != 'lookahead' and any(value is not None for value in (
             lookahead_link_cache, lookahead_geometry_cache, lookahead_gain_cache, lookahead_fingerprint_cache,
             lookahead_geometry, lookahead_scenario_tasks)):
         raise OffloadingInputError('Input reuse is scoped to one lookahead control decision')
-    if mode in FORMAL_MODES and (edge_cpu_frequency_hz is not None or cloud_cpu_frequency_hz is not None):
-        raise OffloadingInputError('Formal snapshots use CPU resources from the current environment slot')
     original_cache = slot.cache_state if cache_before is None else cache_before
     # 求解期间只使用当槽状态，预测与训练历史仍由环境管理。
     urban = communication.parameters.urban
@@ -167,9 +164,8 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
     identity = _freeze(identity or {})
     configuration = source.get('reference_configuration') or {}
     service_values = configuration.get('by_service_s') or {}
+    reference_times_s = None
     if reference_provider is not None:
-        if reference_times_s is not None:
-            raise OffloadingInputError('Conflicting task reference sources')
         verified_table = reference_provider.service_reference_times_s
         if verified_table is not None:
             if service_values and any(service_values.get(str(f), service_values.get(f)) != verified_table[f]
@@ -189,69 +185,64 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
     except CPUParameterValidationError as error:
         issues.append(str(error))
         policy, references = ReferenceTimePolicy(), {}
-    edge_cpu = _freeze(edge_cpu_frequency_hz if edge_cpu_frequency_hz is not None else
-                       {node.node_id: node.compute_capacity_cycle_per_s for node in nodes})
+    if policy.raw:
+        issues.append('formal_ga_requires_normalized_reference_policy')
+    edge_cpu = _freeze({node.node_id: node.compute_capacity_cycle_per_s for node in nodes})
     cloud_cpu = slot.cloud.shared_cpu_capacity_cycle_per_s
-    if cloud_cpu_frequency_hz is not None and cloud_cpu_frequency_hz != cloud_cpu:
-        raise OffloadingInputError('Cloud pool capacity must come from the current topology')
     cloud_allocation = None
-    if legal.complete:
+    if legal.complete and not policy.raw:
         sample = {task_id: choices[0] for task_id, choices in legal.nodes_by_task.items()}
         cpu = check_cpu_parameters(slot, sample, references, edge_cpu, cloud_cpu, reference_policy=policy)
         cloud_allocation = allocate_cloud(slot,
             (task for task in slot.tasks if task.task_id in legal.fixed_cloud_tasks), references)
         issues.extend(cloud_allocation.issues)
-        if policy.raw:
-            issues.extend(cpu.allocation_missing_parameters + cpu.compute_delay_missing_parameters)
-        else:
-            issues.extend(cpu.missing_parameters + cpu.invalid_parameters)
+        issues.extend(cpu.missing_parameters + cpu.invalid_parameters)
     for node_id in dict.fromkeys(n for group in legal.candidate_edges_by_task.values() for n in group):
         frequency = edge_cpu.get(node_id)
         if isinstance(frequency, bool) or not isinstance(frequency, (int, float)) or not math.isfinite(frequency) or frequency <= 0:
             issues.append(f'edge_cpu_cycle_per_s[{node_id}] unavailable')
     parameters = communication.parameters
-    candidate_links, link_issues = _candidate_links(slot, CommunicationModel(parameters), legal,
+    candidate_links, link_issues = _candidate_links(slot, communication, legal,
                                                     lookahead_link_cache, lookahead_gain_cache, precomputed)
     issues.extend(link_issues)
 
-    if mode in FORMAL_MODES:
-        if any(not source.get(k) for k in ('configuration_sha256', 'dataset_sha256')) or not slot.topology_id:
-            issues.append('formal_snapshot_provenance_missing')
-        if (not identity.get('dataset_id') or not identity.get('episode_id')
-                or identity.get('topology_id') != slot.topology_id
-                or identity.get('slot') != slot.slot or identity.get('source_time_s') != slot.source_time_s):
-            issues.append('formal_snapshot_identity_missing_or_inconsistent')
-        if provider_mode != 'by_service' or any(value is None for value in service_table.values()):
-            issues.append('formal_by_service_reference_provider_unavailable')
-        if mode == 'dynamic_joint':
-            if uav_motion is None or cache_before is None or cache_update_cost is None:
-                issues.append('joint_cache_or_uav_decision_state_missing')
-            if slot.uav_position_version_slot != slot.slot - 1:
-                issues.append('current_uav_position_has_no_preceding_interval_version')
-            if uav_motion is not None:
-                uav_ids = {node.node_id for node in slot.uavs}
-                previous = uav_motion.get('previous_velocities_m_per_s')
-                velocity = uav_motion.get('velocities_m_per_s')
-                endpoint = uav_motion.get('next_positions_xy_m')
-                if (previous is None or set(previous) != uav_ids or (velocity is None) != (endpoint is None)
-                        or (velocity is not None and (set(velocity) != uav_ids or set(endpoint) != uav_ids))):
-                    issues.append('joint_uav_motion_state_incomplete')
-        if mode == 'static_initial' and (slot.uav_position_version_slot != 0 or
-                any(not u.fixed_position for u in slot.uavs) or
-                any(c.version_slot != 0 for c in slot.cache_state.values()) or cache_event_triggered):
-            issues.append('static_initial_snapshot_contains_dynamic_state')
-        if legal.variable_task_ids:
-            if not isinstance(ga_parameters, GAParameters) or not isinstance(ga_randomness, GARandomness):
-                issues.append('formal_ga_parameters_or_randomness_missing')
-            else:
-                issues.extend(ga_parameters.issues())
-                issues.extend(ga_randomness.issues())
-                if not ga_parameters.issues() and not ga_randomness.issues():
-                    try:
-                        derive_ga_seed(ga_parameters.random_seed, identity, ga_randomness)
-                    except OffloadingInputError as error:
-                        issues.append(str(error))
-        references = {task_id: references.get(task_id) for task_id in legal.task_ids}
+    if any(not source.get(k) for k in ('configuration_sha256', 'dataset_sha256')) or not slot.topology_id:
+        issues.append('formal_snapshot_provenance_missing')
+    if (not identity.get('dataset_id') or not identity.get('episode_id')
+            or identity.get('topology_id') != slot.topology_id
+            or identity.get('slot') != slot.slot or identity.get('source_time_s') != slot.source_time_s):
+        issues.append('formal_snapshot_identity_missing_or_inconsistent')
+    if provider_mode != 'by_service' or any(value is None for value in service_table.values()):
+        issues.append('formal_by_service_reference_provider_unavailable')
+    if mode == 'dynamic_joint':
+        if uav_motion is None or cache_before is None or cache_update_cost is None:
+            issues.append('joint_cache_or_uav_decision_state_missing')
+        if slot.uav_position_version_slot != slot.slot - 1:
+            issues.append('current_uav_position_has_no_preceding_interval_version')
+        if uav_motion is not None:
+            uav_ids = {node.node_id for node in slot.uavs}
+            previous = uav_motion.get('previous_velocities_m_per_s')
+            velocity = uav_motion.get('velocities_m_per_s')
+            endpoint = uav_motion.get('next_positions_xy_m')
+            if (previous is None or set(previous) != uav_ids or (velocity is None) != (endpoint is None)
+                    or (velocity is not None and (set(velocity) != uav_ids or set(endpoint) != uav_ids))):
+                issues.append('joint_uav_motion_state_incomplete')
+    if mode == 'static_initial' and (slot.uav_position_version_slot != 0 or
+            any(not u.fixed_position for u in slot.uavs) or
+            any(c.version_slot != 0 for c in slot.cache_state.values()) or cache_event_triggered):
+        issues.append('static_initial_snapshot_contains_dynamic_state')
+    if legal.variable_task_ids:
+        if not isinstance(ga_parameters, GAParameters) or not isinstance(ga_randomness, GARandomness):
+            issues.append('formal_ga_parameters_or_randomness_missing')
+        else:
+            issues.extend(ga_parameters.issues())
+            issues.extend(ga_randomness.issues())
+            if not ga_parameters.issues() and not ga_randomness.issues():
+                try:
+                    derive_ga_seed(ga_parameters.random_seed, identity, ga_randomness)
+                except OffloadingInputError as error:
+                    issues.append(str(error))
+    references = {task_id: references.get(task_id) for task_id in legal.task_ids}
 
     cloud = _freeze({
         'node_id': slot.cloud.node_id, 'allocation_scope': 'global_shared_v2c_and_cpu',
@@ -265,7 +256,7 @@ def build_solve_snapshot(slot, communication, reference_times_s=None, *, mode='e
         **(uav_motion or {}),
         'position_source': {'static_initial': 'configured_initial_position',
                             'dynamic_joint': 'actual_environment_position',
-                            'lookahead': 'predicted_candidate_trajectory'}.get(mode, 'provided_environment_position'),
+                            'lookahead': 'predicted_candidate_trajectory'}[mode],
         'position_version_slot': slot.uav_position_version_slot,
         'current_positions_xy_m': {u.node_id: u.position_xy_m for u in slot.uavs},
         'altitude_m': {u.node_id: u.fixed_altitude_m for u in slot.uavs},

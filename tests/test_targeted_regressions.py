@@ -203,6 +203,72 @@ class SolverRegression(unittest.TestCase):
         evaluator.evaluate(positions)
         self.assertEqual(evaluator.work.kkt_evaluations, kkt_after_first)
 
+    def test_ga_uses_one_normalized_snapshot_domain(self):
+        from optimization.cpu_kkt import ReferenceTimePolicy
+        from optimization.offloading_ga import normalized_fitness_for_system
+        from optimization.offloading_inputs import OffloadingInputError
+
+        evaluator, positions = evaluation_case()
+        slot = evaluator.state((positions, positions), 1, evaluator.tasks[0, 1])
+        params = evaluator.parameters
+        values = {f: 1. + .15 * f for f in TASK_TYPES}
+        provider = TaskReferenceProvider({'mode': 'by_service', 'by_service_s': values})
+
+        def snapshot(state, reference_provider, policy=None):
+            return build_solve_snapshot(state, params.communication_model, mode='lookahead',
+                reference_provider=reference_provider, reference_policy=policy,
+                provenance=params.snapshot_provenance,
+                identity=ga_snapshot_identity(state, params.ga_identity_context),
+                ga_parameters=replace(params.ga_parameters, directed_mutation_probability=1.),
+                ga_randomness=params.ga_randomness)
+
+        with self.assertRaisesRegex(OffloadingInputError, 'SolveSnapshot'):
+            solve_task_offloading_ga(slot)
+        for blocked in (snapshot(slot, None), snapshot(slot,
+                TaskReferenceProvider({'mode': 'by_service', 'by_service_s': dict.fromkeys(TASK_TYPES, 2.)}),
+                ReferenceTimePolicy(mode='uniform_raw_delay',
+                                    uniform_reference_confirmed=True, uniform_reference_evidence='test only'))):
+            result = solve_task_offloading_ga(blocked)
+            self.assertEqual(result.status, 'snapshot_not_ready')
+            self.assertEqual(result.work.kkt_evaluations, 0)
+
+        # All-cloud and mixed-KKT paths use the same per-task normalization and constraints.
+        no_services = replace(slot, cache_state={key: replace(cache,
+            service_instances=dict.fromkeys(TASK_TYPES, 0)) for key, cache in slot.cache_state.items()})
+        for state in (slot, no_services):
+            current = snapshot(state, provider)
+            cached = solve_task_offloading_ga(current)
+            baseline = solve_task_offloading_ga(current, reuse_actual_evaluations=False)
+            self.assertEqual(cached.objective_history, baseline.objective_history)
+            self.assertEqual(cached.best_assignments, baseline.best_assignments)
+            self.assertEqual(cached.evaluation.task_delays, baseline.evaluation.task_delays)
+            self.assertEqual(cached.best_link_records, baseline.best_link_records)
+            cpu_by_node, cloud_uplink = {}, []
+            normalized = []
+            for task in state.tasks:
+                tid = task.task_id
+                node = cached.best_assignments[tid]
+                self.assertIn(node, current.legal.nodes_by_task[tid])
+                cpu = cached.evaluation.cpu_by_task[tid]
+                delay = cached.evaluation.task_delays[tid]
+                self.assertEqual(cpu.reference_time_s, values[task.service_type])
+                self.assertGreater(cpu.allocated_cpu_frequency_hz, 0)
+                self.assertAlmostEqual(task.cpu_cycles / cpu.allocated_cpu_frequency_hz, cpu.compute_delay_s)
+                self.assertAlmostEqual(delay['upload_delay_s'] + delay['compute_delay_s'],
+                                       delay['completion_delay_s'])
+                self.assertAlmostEqual(delay['completion_delay_s'] / values[task.service_type],
+                                       delay['normalized_completion_delay'])
+                cpu_by_node.setdefault(node, []).append(cpu.allocated_cpu_frequency_hz)
+                if node == state.cloud.node_id:
+                    cloud_uplink.append(cached.best_link_records[tid]['link'].rate_bps)
+                normalized.append(delay['normalized_completion_delay'])
+            for node, shares in cpu_by_node.items():
+                limit = (state.cloud.shared_cpu_capacity_cycle_per_s if node == state.cloud.node_id
+                         else current.edge_cpu_cycle_per_s[node])
+                self.assertLessEqual(math.fsum(shares), limit)
+            self.assertLessEqual(math.fsum(cloud_uplink), state.cloud.shared_upload_capacity_bit_per_s)
+            self.assertAlmostEqual(normalized_fitness_for_system(cached), math.fsum(normalized)/len(normalized))
+
     def test_cloud_subset_with_optional_member(self):
         # 假设模型允许边缘可达任务改走云，固定成员的独占池最低成本仍是云成本下界。
         lower = sum(root**2 for root in (1., 2.))

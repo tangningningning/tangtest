@@ -1,13 +1,12 @@
 """Targeted checks for the task-weighted objective and exact UAV search."""
 from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import math
 import unittest
 from unittest.mock import patch
 
-from experiments.system import _episode_task_total
+from preparation.prepare_task_arrivals import grid3_task_count
+from simulation.trajectory_replay import GRID3_SECONDS
 from optimization.offloading_ga import SolverWork
 from tests.test_targeted_regressions import fixture
 from training.cache_lstm_mappo import task_weighted_delay_reward, CACHE_TRAINING_SEMANTICS
@@ -38,17 +37,17 @@ class DelayObjectiveRegression(unittest.TestCase):
             with self.assertRaises(EvaluationUnavailable):
                 expected_scenario_delay(sums, counts)
 
-    def test_frozen_episode_count_requires_complete_unique_window(self):
-        with TemporaryDirectory() as temp:
-            path = Path(temp)/'counts.csv'
-            path.write_text('time,active_vehicle_count\n1,1\n2,3\n', encoding='utf8')
-            self.assertEqual(_episode_task_total(path, (1, 2)), 4)
-            path.write_text('time,active_vehicle_count\n1,1\n', encoding='utf8')
-            with self.assertRaises(ValueError):
-                _episode_task_total(path, (1, 2))
-            path.write_text('time,active_vehicle_count\n1,1\n1,2\n', encoding='utf8')
-            with self.assertRaises(ValueError):
-                _episode_task_total(path, (1, 2))
+    def test_frozen_episode_count_uses_source_window_prefix(self):
+        inputs = {'task_index': {0: (0, 0), 1: (100, 1), 2: (200, 4),
+                                 GRID3_SECONDS-1: (900, 99)},
+                  'archive': {'manifest': {'task_count': 103}}}
+        self.assertEqual(grid3_task_count(inputs, 1, 2), 4)
+        self.assertEqual(grid3_task_count(inputs, 2, 2), 3)
+        self.assertEqual(grid3_task_count(inputs, GRID3_SECONDS, GRID3_SECONDS), 4)
+        with self.assertRaises(ValueError):
+            grid3_task_count(inputs, 0, 2)
+        with self.assertRaises(ValueError):
+            grid3_task_count(inputs, 2, GRID3_SECONDS+1)
 
     def _search(self, improve):
         slot, motion, positions, demand = fixture()

@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from collections import Counter, OrderedDict
 from collections.abc import Mapping
 import math
@@ -14,9 +14,8 @@ from network.communication_model import CommunicationModel
 from optimization.cpu_kkt import solve_snapshot_kkt
 from optimization.offloading_inputs import (
     GAParameters, GARandomness, LegalNodeSets, OffloadingInputError, SolveSnapshot,
-    content_hash, derive_ga_seed, frozen, validate_current_tasks,
+    content_hash, derive_ga_seed, frozen,
 )
-from optimization.solve_snapshot import build_solve_snapshot
 
 
 class EvaluationUnavailable(ValueError):
@@ -38,8 +37,8 @@ def decode_chromosome(legal, chromosome):
     return frozen({task_id: assignments[task_id] for task_id in legal.task_ids})
 
 
-def initialize_population(slot, legal, parameters, previous_by_vehicle, rng):
-    tasks = validate_current_tasks(slot)
+def initialize_population(tasks, legal, parameters, previous_by_vehicle, rng):
+    """Use the already validated task order and domain stored in the snapshot."""
     def random_chromosome():
         return tuple(rng.choice(legal.nodes_by_task[t]) for t in legal.variable_task_ids)
     population = []
@@ -99,7 +98,7 @@ class FitnessEvaluation:
     @property
     def objective_value(self):
         """返回带显式尺度标识的搜索值；fitness始终保持归一化含义。"""
-        value = self.mean_completion_delay_s if self.objective_scale == 'mean_completion_delay_s' else self.fitness
+        value = self.fitness
         if value is None or not math.isfinite(value):
             raise EvaluationUnavailable(('search_objective_unavailable',))
         return value
@@ -110,21 +109,13 @@ class MutationDelta:
     task_id: str
     source_node: str
     target_node: str
-    delta_fitness: float | None
+    delta_fitness: float
     nodes: Mapping
     task_delays: Mapping
     cpu_by_task: Mapping
     original_members: Mapping
-    accepted: bool = False
-    delta_mean_delay_s: float = 0.0
-    objective_scale: str = 'normalized_mean_completion_delay'
-    links_by_task: Mapping = field(default_factory=lambda: frozen({}))
-    snapshot_content_hash: str | None = None
-
-    @property
-    def objective_delta(self):
-        """使用与完整评价相同的目标尺度比较候选。"""
-        return self.delta_mean_delay_s if self.objective_scale == 'mean_completion_delay_s' else self.delta_fitness
+    links_by_task: Mapping
+    snapshot_content_hash: str
 
 
 @dataclass
@@ -144,22 +135,14 @@ class SolverWork:
 
 class FitnessEvaluator:
     """使用统一求解快照评价固定时隙的候选方案。"""
-    def __init__(self, slot, communication=None, reference_times_s=None,
-                 edge_cpu_frequency_hz=None, cloud_cpu_frequency_hz=None, *, reference_policy=None):
-        if isinstance(slot, SolveSnapshot):
-            if any(value is not None for value in (communication, reference_times_s, edge_cpu_frequency_hz,
-                                                   cloud_cpu_frequency_hz, reference_policy)):
-                raise OffloadingInputError('Evaluator inputs must come from its SolveSnapshot')
-            self.snapshot = slot
-        else:
-            self.snapshot = build_solve_snapshot(
-                slot, communication, reference_times_s, reference_policy=reference_policy,
-                edge_cpu_frequency_hz=edge_cpu_frequency_hz, cloud_cpu_frequency_hz=cloud_cpu_frequency_hz)
+    def __init__(self, snapshot):
+        if not isinstance(snapshot, SolveSnapshot):
+            raise OffloadingInputError('GA evaluation requires a SolveSnapshot')
+        self.snapshot = snapshot
         self.slot = self.snapshot.environment
         self.communication = CommunicationModel(self.snapshot.communication_parameters)
         self.tasks = {task.task_id: task for task in self.slot.tasks}
         self.legal = self.snapshot.legal
-        self.policy = self.snapshot.reference_policy
         self.references = self.snapshot.reference_times_s
         self.edge_frequency = self.snapshot.edge_cpu_cycle_per_s
         allocation = self.snapshot.cloud_allocation
@@ -180,8 +163,8 @@ class FitnessEvaluator:
         return self.snapshot.readiness_issues
 
     def prepare(self):
-        if self.snapshot.readiness_issues:
-            raise EvaluationUnavailable(self.snapshot.readiness_issues)
+        if not self.snapshot.ready_for_solve:
+            raise EvaluationUnavailable(self.snapshot.readiness_issues or ('formal_solve_snapshot_required',))
 
     def _validate(self, assignments):
         self.snapshot.validate_assignment(assignments)
@@ -195,9 +178,8 @@ class FitnessEvaluator:
             if compute is None:
                 raise EvaluationUnavailable((f'compute_delay[{task_id}]',))
             total = upload + compute
-            reference = self.references.get(task_id)
-            normalized = total / reference if reference is not None else None
-            if not math.isfinite(total) or (normalized is not None and not math.isfinite(normalized)):
+            normalized = total / self.references[task_id]
+            if not math.isfinite(total) or not math.isfinite(normalized):
                 raise OffloadingInputError(f'Non-finite completion delay for {task_id}')
             delays[task_id] = frozen({'upload_delay_s': upload, 'compute_delay_s': compute,
                 'completion_delay_s': total, 'normalized_completion_delay': normalized})
@@ -206,42 +188,21 @@ class FitnessEvaluator:
     def _node_summary(self, node_id, task_ids, rates, cpu_nodes, cpu_tasks):
         if not task_ids:
             return self._empty_node(node_id)
-        total_power = math.fsum(self.communication.received_link_power_w(
-            self.tasks[t].vehicle_id, node_id, self.gains) for t in task_ids)
+        total_power = math.fsum(self.link_power(t, node_id) for t in task_ids)
         A = cpu_nodes[node_id].A_m
         upload_s = math.fsum(rates[self.tasks[t].vehicle_id].upload_delay_s for t in task_ids)
-        R = cpu_nodes[node_id].raw_R_m
-        if self.policy.raw:
-            raw_cost = upload_s + R * R / self.edge_frequency[node_id]
-            T0 = self.uniform_reference_time_s
-            normalized_cost = raw_cost / T0 if T0 is not None else None
-        else:
-            communication_cost = math.fsum(rates[self.tasks[t].vehicle_id].upload_delay_s / self.references[t] for t in task_ids)
-            normalized_cost = communication_cost + A*A / self.edge_frequency[node_id]
-            raw_cost = upload_s + math.fsum(cpu_tasks[t].compute_delay_s for t in task_ids)
-        if not math.isfinite(raw_cost) or (normalized_cost is not None and not math.isfinite(normalized_cost)):
+        # The KKT optimum for this receiver sums to A^2/F in normalized units.
+        communication_cost = math.fsum(rates[self.tasks[t].vehicle_id].upload_delay_s / self.references[t]
+                                       for t in task_ids)
+        normalized_cost = communication_cost + A*A / self.edge_frequency[node_id]
+        raw_cost = upload_s + math.fsum(cpu_tasks[t].compute_delay_s for t in task_ids)
+        if not math.isfinite(raw_cost) or not math.isfinite(normalized_cost):
             raise OffloadingInputError('Non-finite node cost')
-        return NodeEvaluation(node_id, tuple(task_ids), total_power, A,
-                              normalized_cost, R, raw_cost)
-
-    @property
-    def uniform_reference_time_s(self):
-        """仅原始统一模式可使用同一个已验证参考值。"""
-        return next(iter(self.references.values()), None) if self.policy.raw else None
+        return NodeEvaluation(node_id, tuple(task_ids), total_power, A, normalized_cost,
+                              raw_cost_s=raw_cost)
 
     def _empty_node(self, node_id):
-        available = not self.policy.raw or self.uniform_reference_time_s is not None
-        return NodeEvaluation(node_id, (), 0.0, 0.0 if available else None,
-                              0.0 if available else None, 0.0 if self.policy.raw else None, 0.0)
-
-    def mutation_check_issues(self):
-        """没有明确数值规范时，阻止定向搜索而不静默跳过检查。"""
-        if not self.policy.raw:
-            return ()
-        rule = self.policy.raw_aggregate_check
-        if self.uniform_reference_time_s is not None:
-            return () if rule == 'normalized_equivalent' else ('raw_aggregate_check requires normalized_equivalent with known T0',)
-        return () if rule == 'raw_membership_exact' else ('raw_aggregate_check requires an explicit raw_membership_exact specification without T0',)
+        return NodeEvaluation(node_id, (), 0.0, 0.0, 0.0)
 
     def evaluate(self, assignments, *, population=False):
         self.prepare()
@@ -257,14 +218,10 @@ class FitnessEvaluator:
         links = {t: rates[task.vehicle_id] for t, task in self.tasks.items()}
         return self._finish_evaluation(assignments, delays, nodes, cpu.task_results, links, population)
 
-    @property
-    def objective_scale(self):
-        return 'mean_completion_delay_s' if self.policy.raw else 'normalized_mean_completion_delay'
-
     def _finish_evaluation(self, assignments, delays, nodes, cpu, links, population):
         """整槽重算和按节点复用时，使用相同目标单位及评价计数。"""
         state = _fitness_state(assignments, delays, nodes, self.cloud_cost, cpu, self.cloud_raw_cost_s,
-                               self.objective_scale, links, self.snapshot.snapshot_content_hash)
+                               links, self.snapshot.snapshot_content_hash)
         self.full_evaluations += 1
         if population:
             self.work.ga_population_evaluations += 1
@@ -283,15 +240,14 @@ class FitnessEvaluator:
         links = {task.task_id: rates[task.vehicle_id] for task in tasks}
         return summary, self._assemble(task_ids, rates, cpu.task_results), cpu.task_results, links
 
-    def task_root(self, task_id, *, normalized=False):
-        cycles = self.tasks[task_id].cpu_cycles
-        return math.sqrt(cycles / self.references[task_id] if normalized else cycles)
+    def task_root(self, task_id):
+        return math.sqrt(self.tasks[task_id].cpu_cycles / self.references[task_id])
 
     def link_power(self, task_id, node_id):
         return self.communication.received_link_power_w(self.tasks[task_id].vehicle_id, node_id, self.gains)
 
 
-class _CachedActualEvaluator(FitnessEvaluator):
+class _CachedSnapshotEvaluator(FitnessEvaluator):
     """实际时隙缓存精确评价，保留成员次序与原数值口径。"""
 
     def __init__(self, snapshot):
@@ -303,11 +259,10 @@ class _CachedActualEvaluator(FitnessEvaluator):
         self.roots, self.powers = {}, {}
         self.fixed_cloud_result = None
 
-    def task_root(self, task_id, *, normalized=False):
-        key = task_id, normalized
-        if key not in self.roots:
-            self.roots[key] = super().task_root(task_id, normalized=normalized)
-        return self.roots[key]
+    def task_root(self, task_id):
+        if task_id not in self.roots:
+            self.roots[task_id] = super().task_root(task_id)
+        return self.roots[task_id]
 
     def link_power(self, task_id, node_id):
         key = task_id, node_id
@@ -362,27 +317,22 @@ class _CachedActualEvaluator(FitnessEvaluator):
         return value
 
 
-def _fitness_state(assignments, delays, nodes, cloud_cost, cpu, cloud_raw, scale, links, snapshot_hash):
+def _fitness_state(assignments, delays, nodes, cloud_cost, cpu, cloud_raw, links, snapshot_hash):
     """完整评价和增量提交共用汇总，保留Cloud及两种单位。"""
-    normalized_available = cloud_cost is not None and all(n.cost is not None for n in nodes.values())
-    fitness = (math.fsum(n.cost for n in nodes.values()) + cloud_cost) / len(assignments) if normalized_available else None
+    # Keep the same node aggregation and arithmetic for full and delta evaluations.
+    fitness = (math.fsum(n.cost for n in nodes.values()) + cloud_cost) / len(assignments)
     raw_mean = (math.fsum(n.raw_cost_s for n in nodes.values()) + cloud_raw) / len(assignments)
-    if not math.isfinite(raw_mean) or (fitness is not None and not math.isfinite(fitness)):
+    if not math.isfinite(raw_mean) or not math.isfinite(fitness):
         raise OffloadingInputError('Non-finite mean completion delay')
     return FitnessEvaluation(frozen(assignments), fitness, frozen(delays), frozen(nodes), cloud_cost,
-                             frozen(cpu), raw_mean, cloud_raw, scale, frozen(links), snapshot_hash)
+                             frozen(cpu), raw_mean, cloud_raw, links_by_task=frozen(links),
+                             snapshot_content_hash=snapshot_hash)
 
 
 def evaluate_directed_mutation_delta(evaluator, state, task_id, target_node):
     evaluator.prepare()
     if state.snapshot_content_hash != evaluator.snapshot.snapshot_content_hash:
         raise OffloadingInputError('Mutation evaluation requires the original solve snapshot')
-    issues = evaluator.mutation_check_issues()
-    if issues:
-        raise EvaluationUnavailable(issues)
-    expected_scale = evaluator.objective_scale
-    if state.objective_scale != expected_scale:
-        raise OffloadingInputError('Mutation and full evaluation objective scales differ')
     source = state.assignments[task_id]
     if task_id not in evaluator.legal.variable_task_ids or target_node == source or target_node not in evaluator.legal.nodes_by_task[task_id]:
         raise OffloadingInputError('Directed mutation requires another legal edge node')
@@ -398,44 +348,25 @@ def evaluate_directed_mutation_delta(evaluator, state, task_id, target_node):
         links.update(node_links)
     # 式(104)—(105)：重建节点汇总，避免重复相减累积舍入误差；
     # 同时用这些恒等式核对缓存聚合量的一致性。
-    raw_weight = evaluator.task_root(task_id)
+    weight = evaluator.task_root(task_id)
     for node, sign in ((source, -1), (target_node, 1)):
         expected_power = state.nodes[node].received_power_w + sign * evaluator.link_power(task_id, node)
         if not math.isclose(nodes[node].received_power_w, expected_power, rel_tol=1e-10, abs_tol=1e-12):
             raise OffloadingInputError('Stale node aggregates in mutation state')
-        if not evaluator.policy.raw:
-            weight = evaluator.task_root(task_id, normalized=True)
-            expected_A = state.nodes[node].A_m + sign * weight
-            valid = math.isclose(nodes[node].A_m, expected_A, rel_tol=1e-10, abs_tol=1e-10)
-        elif evaluator.uniform_reference_time_s is not None:
-            # 将原A尺度的绝对容差转换到R尺度，不沿用相同数值冒充等价。
-            absolute = 1e-10 * math.sqrt(evaluator.uniform_reference_time_s)
-            valid = math.isclose(nodes[node].raw_R_m,
-                state.nodes[node].raw_R_m + sign * raw_weight, rel_tol=1e-10, abs_tol=absolute)
-        else:
-            # 显式批准的原始规范：按成员重建并精确比较，不引入绝对误差常数。
-            valid = all(summary.raw_R_m == math.fsum(
-                math.sqrt(evaluator.tasks[t].cpu_cycles) for t in summary.task_ids)
-                for summary in (state.nodes[node], nodes[node]))
-        if not valid:
+        expected_A = state.nodes[node].A_m + sign * weight
+        if not math.isclose(nodes[node].A_m, expected_A, rel_tol=1e-10, abs_tol=1e-10):
             raise OffloadingInputError('Stale CPU aggregate in mutation state')
-    delta_raw = math.fsum((nodes[source].raw_cost_s, nodes[target_node].raw_cost_s,
-        -state.nodes[source].raw_cost_s, -state.nodes[target_node].raw_cost_s)) / len(evaluator.tasks)
-    costs = (nodes[source].cost, nodes[target_node].cost,
-             state.nodes[source].cost, state.nodes[target_node].cost)
-    delta = math.fsum((costs[0], costs[1], -costs[2], -costs[3])) / len(evaluator.tasks) if all(c is not None for c in costs) else None
+    delta = math.fsum((nodes[source].cost, nodes[target_node].cost,
+                       -state.nodes[source].cost, -state.nodes[target_node].cost)) / len(evaluator.tasks)
     evaluator.delta_evaluations += 1
     return MutationDelta(task_id, source, target_node, delta, frozen(nodes), frozen(delays), frozen(cpu),
                          frozen({source: state.nodes[source].task_ids, target_node: state.nodes[target_node].task_ids}),
-                         delta_mean_delay_s=delta_raw, objective_scale=expected_scale, links_by_task=frozen(links),
-                         snapshot_content_hash=state.snapshot_content_hash)
+                         frozen(links), state.snapshot_content_hash)
 
 
 def commit_directed_mutation(state, candidate):
     if state.snapshot_content_hash != candidate.snapshot_content_hash:
         raise OffloadingInputError('Mutation commit requires the original solve snapshot')
-    if candidate.objective_scale != state.objective_scale:
-        raise OffloadingInputError('Cannot commit a mutation with another objective scale')
     if state.assignments[candidate.task_id] != candidate.source_node:
         raise OffloadingInputError('Mutation candidate is stale')
     if any(state.nodes[node].task_ids != members for node, members in candidate.original_members.items()):
@@ -447,7 +378,7 @@ def commit_directed_mutation(state, candidate):
     cpu = dict(state.cpu_by_task) | dict(candidate.cpu_by_task)
     links = dict(state.links_by_task) | dict(candidate.links_by_task)
     return _fitness_state(assignments, delays, nodes, state.cloud_cost, cpu,
-                          state.cloud_raw_cost_s, state.objective_scale, links, state.snapshot_content_hash)
+                          state.cloud_raw_cost_s, links, state.snapshot_content_hash)
 
 
 def directed_mutation(evaluator, state, parameters, rng):
@@ -459,14 +390,14 @@ def directed_mutation(evaluator, state, parameters, rng):
         improving, fallback = None, None
         for count, node in enumerate(rng.sample(alternatives, min(len(alternatives), parameters.directed_candidate_budget)), 1):
             candidate = evaluate_directed_mutation_delta(evaluator, state, task_id, node)
-            if candidate.objective_delta < 0 and (improving is None or candidate.objective_delta < improving.objective_delta):
+            if candidate.delta_fitness < 0 and (improving is None or candidate.delta_fitness < improving.delta_fitness):
                 improving = candidate
             # 蓄水池抽样在已评价备选项之间保持均匀，
             # 只保留一个回退项，不保存K份节点状态。
             if rng.randrange(count) == 0:
                 fallback = candidate
         chosen = improving if improving is not None else fallback
-        state = commit_directed_mutation(state, replace(chosen, accepted=True))
+        state = commit_directed_mutation(state, chosen)
     return state
 
 
@@ -503,7 +434,7 @@ class GAResult:
     @property
     def best_objective_value(self):
         """显式尺度下的最优搜索值，不改变best_fitness的归一化单位。"""
-        return self.best_mean_completion_delay_s if self.objective_scale == 'mean_completion_delay_s' else self.best_fitness
+        return self.best_fitness
 
 
 def normalized_fitness_for_system(result):
@@ -512,6 +443,11 @@ def normalized_fitness_for_system(result):
     state = result.evaluation
     if (value is None or state is None or state.fitness is None
             or not math.isfinite(value) or value < 0
+            or not state.task_delays
+            or state.objective_scale != 'normalized_mean_completion_delay'
+            or result.objective_scale != state.objective_scale
+            or state.snapshot_content_hash != result.snapshot_content_hash
+            or state.task_delays.keys() != state.assignments.keys()
             or any(d['normalized_completion_delay'] is None for d in state.task_delays.values())):
         raise EvaluationUnavailable(result.missing_parameters or result.normalization_missing_parameters
                                     or ('normalized_mean_delay_requires_T0',))
@@ -524,7 +460,8 @@ def normalized_fitness_for_system(result):
                             delay['normalized_completion_delay'], rel_tol=1e-9, abs_tol=1e-9):
             raise OffloadingInputError('Raw task seconds were mislabeled as normalized delay')
     actual = math.fsum(d['normalized_completion_delay'] for d in state.task_delays.values()) / len(state.task_delays)
-    if not math.isclose(actual, value, rel_tol=1e-9, abs_tol=1e-9):
+    if not (math.isclose(actual, value, rel_tol=1e-9, abs_tol=1e-9)
+            and math.isclose(actual, state.fitness, rel_tol=1e-9, abs_tol=1e-9)):
         raise OffloadingInputError('Normalized system delay differs from GA result')
     return value
 
@@ -574,44 +511,29 @@ def _best_link_records(snapshot, state):
     return best_id, frozen(rows)
 
 
-def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=None,
-        ga_parameters=None, previous_by_vehicle=None,
-        edge_cpu_frequency_hz=None, cloud_cpu_frequency_hz=None,
-        *, reference_policy=None, randomness=None, snapshot_identity=None, reuse_actual_evaluations=True):
-    # Lookahead also uses exact normalized delays; caches stay local to one solve.
-    if (reuse_actual_evaluations and isinstance(slot, SolveSnapshot) and (slot.mode in ('dynamic_joint', 'lookahead')
-            or (slot.mode == 'static_initial' and slot.communication_parameters.urban is not None))
-            and not slot.reference_policy.raw and all(v is None for v in (
-                communication_model, reference_times_s, edge_cpu_frequency_hz, cloud_cpu_frequency_hz, reference_policy))):
-        evaluator = _CachedActualEvaluator(slot)
-    else:
-        evaluator = FitnessEvaluator(slot, communication_model, reference_times_s,
-                                  edge_cpu_frequency_hz, cloud_cpu_frequency_hz,
-                                  reference_policy=reference_policy)
+def solve_task_offloading_ga(snapshot: SolveSnapshot, *, reuse_actual_evaluations=True):
+    """Solve a formal actual or forecast snapshot; the caller owns all input state."""
+    if not isinstance(snapshot, SolveSnapshot):
+        raise OffloadingInputError('GA-B requires a SolveSnapshot')
+    reuse = reuse_actual_evaluations and (snapshot.mode in ('dynamic_joint', 'lookahead')
+            or (snapshot.mode == 'static_initial' and snapshot.communication_parameters.urban is not None))
+    evaluator = _CachedSnapshotEvaluator(snapshot) if reuse else FitnessEvaluator(snapshot)
     evaluator.work.ga_solver_entry_calls += 1
-    snapshot = evaluator.snapshot
-    if isinstance(slot, SolveSnapshot):
-        if any(value is not None for value in (ga_parameters, previous_by_vehicle, randomness, snapshot_identity)):
-            raise OffloadingInputError('GA state, parameters and identity must come from its SolveSnapshot')
-        previous_by_vehicle = snapshot.previous_labels_by_vehicle
-        snapshot_identity = snapshot.ga_identity
-        ga_parameters, randomness = snapshot.ga_parameters, snapshot.ga_randomness
-    slot = snapshot.environment
+    previous_by_vehicle = snapshot.previous_labels_by_vehicle
+    snapshot_identity = snapshot.ga_identity
+    ga_parameters, randomness = snapshot.ga_parameters, snapshot.ga_randomness
     legal = evaluator.legal
     random_policy = GARandomness() if randomness is None else randomness
     effective_seed = None
-    def result(status, state=None, iterations=0, reason=None, history=(), missing=(), mapping=None,
-               normalized_history=(), raw_history=()):
-        assignments = state.assignments if state else mapping
+    def result(status, state=None, iterations=0, reason=None, history=(), missing=(), raw_history=()):
+        assignments = state.assignments if state else None
         best_id, link_records = _best_link_records(snapshot, state) if state else (None, frozen({}))
-        scale = state.objective_scale if state else evaluator.objective_scale
         return GAResult(status, legal, assignments, state.fitness if state else None, state,
             iterations, evaluator.full_evaluations, evaluator.delta_evaluations,
-            reason or status, tuple(normalized_history), frozen({evaluator.tasks[t].vehicle_id: n for t, n in assignments.items()})
+            reason or status, tuple(history), frozen({evaluator.tasks[t].vehicle_id: n for t, n in assignments.items()})
             if assignments is not None else frozen({}), tuple(missing),
             best_mean_completion_delay_s=state.mean_completion_delay_s if state else None,
-            objective_scale=scale, objective_history=tuple(history), mean_delay_history_s=tuple(raw_history),
-            normalization_missing_parameters=('T0',) if state is not None and state.fitness is None else (),
+            objective_history=tuple(history), mean_delay_history_s=tuple(raw_history),
             random_seed_protocol=getattr(random_policy, 'protocol', 'invalid'),
             master_random_seed=getattr(ga_parameters, 'random_seed', None),
             effective_random_seed=effective_seed,
@@ -621,23 +543,17 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
             node_cache_hits=evaluator.node_cache_hits, work=evaluator.work)
     if not snapshot.ready_for_solve:
         return result('snapshot_not_ready', missing=evaluator.parameter_issues() or ('formal_solve_snapshot_required',))
-    issues = evaluator.parameter_issues()
     if not legal.variable_task_ids:
         mapping = decode_chromosome(legal, ())
-        if issues:
-            return result('unique_assignment_unevaluated', mapping=mapping, missing=issues)
         evaluator.work.ga_unique_assignment_shortcuts += 1
         state = evaluator.evaluate(mapping)
-        return result('evaluated' if state.fitness is not None else 'evaluated_raw_delay', state,
+        return result('evaluated', state,
             reason='no_variable_genes', history=(state.objective_value,),
-            normalized_history=(state.fitness,) if state.fitness is not None else (),
             raw_history=(state.mean_completion_delay_s,))
     parameter_issues = (ga_parameters or GAParameters()).issues()
     parameter_issues += random_policy.issues() if isinstance(random_policy, GARandomness) else ('ga_randomness',)
-    if not parameter_issues and ga_parameters.directed_mutation_probability > 0:
-        parameter_issues += evaluator.mutation_check_issues()
-    if issues or parameter_issues:
-        return result('parameters_missing', missing=tuple(dict.fromkeys(issues + parameter_issues)))
+    if parameter_issues:
+        return result('parameters_missing', missing=tuple(dict.fromkeys(parameter_issues)))
     p = ga_parameters
     try:
         effective_seed = derive_ga_seed(p.random_seed, snapshot_identity, random_policy)
@@ -646,13 +562,12 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
     rng = random.Random(effective_seed)
     population = []
     best = None
-    for chromosome in initialize_population(slot, legal, p, previous_by_vehicle, rng):
+    for chromosome in initialize_population(evaluator.tasks, legal, p, previous_by_vehicle, rng):
         state = evaluator.evaluate(decode_chromosome(legal, chromosome), population=True)
         population.append((chromosome, state.objective_value))
         if best is None or state.objective_value < best.objective_value:
             best = state
     history, stagnant, reason = [best.objective_value], 0, 'max_generations'
-    normalized_history = [best.fitness] if best.fitness is not None else []
     raw_history = [best.mean_completion_delay_s]
     for generation in range(1, p.max_generations + 1):
         if generation == 1:
@@ -677,12 +592,8 @@ def solve_task_offloading_ga(slot, communication_model=None, reference_times_s=N
         stagnant = 0 if generation_best.objective_value < best.objective_value else stagnant + 1
         best, population = generation_best, children
         history.append(best.objective_value)
-        if best.fitness is not None:
-            normalized_history.append(best.fitness)
         raw_history.append(best.mean_completion_delay_s)
         if stagnant >= p.no_improvement_generations:
             reason = 'no_improvement'
             break
-    return result('optimized' if best.fitness is not None else 'optimized_raw_delay', best,
-                  generation, reason, history, normalized_history=normalized_history, raw_history=raw_history)
-
+    return result('optimized', best, generation, reason, history, raw_history=raw_history)

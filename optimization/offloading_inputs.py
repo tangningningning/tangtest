@@ -187,6 +187,7 @@ def validate_current_tasks(slot):
 
 
 def build_legal_node_sets(slot: EnvironmentSlot, *, communication=None, gains=None) -> LegalNodeSets:
+    """Use slot state in RSU/UAV order; Cloud is the sole fallback when no edge qualifies."""
     tasks = validate_current_tasks(slot)
     edges = (*slot.rsus, *slot.uavs)
     ids = [node.node_id for node in edges] + [slot.cloud.node_id]
@@ -209,8 +210,8 @@ def build_legal_node_sets(slot: EnvironmentSlot, *, communication=None, gains=No
             if reachable is False or cached == 0:
                 continue
             if reachable is True and communication is not None and communication.quality_gate:
-                link = gains[task.vehicle_id, node.node_id]
-                if link.channel_gain is None:
+                link = gains.get((task.vehicle_id, node.node_id)) if gains is not None else None
+                if link is None or link.channel_gain is None:
                     issues.append(f'接入质量未确定 {task.vehicle_id}->{node.node_id}')
                     continue
                 if not communication.qualifies(task.vehicle_id, node.node_id, link.channel_gain):
@@ -322,7 +323,7 @@ class SolveSnapshot:
 
     @property
     def ready_for_solve(self):
-        return self.mode in FORMAL_MODES and not self.readiness_issues
+        return self.mode in FORMAL_MODES and not self.reference_policy.raw and not self.readiness_issues
 
     def _payload(self):
         return {field.name: getattr(self, field.name) for field in fields(self)
@@ -346,5 +347,3 @@ class SolveSnapshot:
             if assignments[task_id] not in self.legal.nodes_by_task[task_id]:
                 raise OffloadingInputError(f'Illegal execution node for {task_id}: {assignments[task_id]}')
         return ids
-
-
