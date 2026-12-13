@@ -179,7 +179,7 @@ def service_report_totals(reports):
     return counts, data, cycles
 
 
-def local_features(node, own_cache, reports, total_vehicles, previous_load, bounds, statistics, *, upload_costs=None):
+def local_features(node, own_cache, reports, total_vehicles, previous_load, bounds, statistics, *, upload_costs):
     """式(56)—(61)，仅使用自身缓存及车辆直接上报的任务。
     
     statistics含固定训练集的data_mean/data_scale/cycles_mean/cycles_scale，各10项；零方差尺度取1。
@@ -191,7 +191,7 @@ def local_features(node, own_cache, reports, total_vehicles, previous_load, boun
         raise ValueError('Own cache must be known')
     lx, ly = bounds[1][0] - bounds[0][0], bounds[1][1] - bounds[0][1]
     positive(lx, 'L_x'); positive(ly, 'L_y')
-    counts, data, cycles = service_report_totals(reports)
+    counts, _, cycles = service_report_totals(reports)
     rho = [0., 0.]
     for vehicle, task in reports:
         xy = vehicle.position_xy_m
@@ -202,8 +202,7 @@ def local_features(node, own_cache, reports, total_vehicles, previous_load, boun
     if reports:
         rho = [value / len(reports) for value in rho]
     standardized = []
-    first = (data, 'data') if upload_costs is None else (upload_costs, 'upload')
-    for values, prefix in (first, (cycles, 'cycles')):
+    for values, prefix in ((upload_costs, 'upload'), (cycles, 'cycles')):
         means, scales = statistics[prefix + '_mean'], statistics[prefix + '_scale']
         if len(means) != 10 or len(scales) != 10:
             raise ValueError('Training feature statistics must each have 10 entries')
@@ -249,15 +248,14 @@ def service_upload_costs(node, reports, potential_rates, references):
     return [total/n if n else None for total,n in zip(totals,counts)]
 
 
-def slot_local_inputs(slot, previous_loads, statistics, *, potential_rates=None, references=None):
+def slot_local_inputs(slot, previous_loads, statistics, *, potential_rates, references):
     """仅向每个可达节点传递当前上报的任务描述。"""
     reports = slot_local_reports(slot, potential_rates=potential_rates)
     if set(statistics) != set(reports) or set(previous_loads) != set(reports):
         raise ValueError('Need fixed statistics and historical load for every node')
     return {node.node_id: local_features(node, slot.cache_state[node.node_id], reports[node.node_id],
         len(slot.active_vehicle_ids), previous_loads[node.node_id], slot.region_bounds_xy_m, statistics[node.node_id],
-        upload_costs=service_upload_costs(node.node_id,reports[node.node_id],potential_rates,references)
-        if 'upload_mean' in statistics[node.node_id] else None)
+        upload_costs=service_upload_costs(node.node_id,reports[node.node_id],potential_rates,references))
         for node in (*slot.rsus, *slot.uavs)}
 
 

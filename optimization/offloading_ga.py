@@ -38,7 +38,7 @@ def decode_chromosome(legal, chromosome):
 
 
 def initialize_population(tasks, legal, parameters, previous_by_vehicle, rng):
-    """Use the already validated task order and domain stored in the snapshot."""
+    """按快照中已核验的任务顺序及可行节点范围初始化种群。"""
     def random_chromosome():
         return tuple(rng.choice(legal.nodes_by_task[t]) for t in legal.variable_task_ids)
     population = []
@@ -191,7 +191,7 @@ class FitnessEvaluator:
         total_power = math.fsum(self.link_power(t, node_id) for t in task_ids)
         A = cpu_nodes[node_id].A_m
         upload_s = math.fsum(rates[self.tasks[t].vehicle_id].upload_delay_s for t in task_ids)
-        # The KKT optimum for this receiver sums to A^2/F in normalized units.
+        # 该节点的 KKT 最优归一化计算时延之和为 A²/F。
         communication_cost = math.fsum(rates[self.tasks[t].vehicle_id].upload_delay_s / self.references[t]
                                        for t in task_ids)
         normalized_cost = communication_cost + A*A / self.edge_frequency[node_id]
@@ -319,7 +319,7 @@ class _CachedSnapshotEvaluator(FitnessEvaluator):
 
 def _fitness_state(assignments, delays, nodes, cloud_cost, cpu, cloud_raw, links, snapshot_hash):
     """完整评价和增量提交共用汇总，保留Cloud及两种单位。"""
-    # Keep the same node aggregation and arithmetic for full and delta evaluations.
+    # 整量和增量评价使用相同的节点聚合及运算顺序。
     fitness = (math.fsum(n.cost for n in nodes.values()) + cloud_cost) / len(assignments)
     raw_mean = (math.fsum(n.raw_cost_s for n in nodes.values()) + cloud_raw) / len(assignments)
     if not math.isfinite(raw_mean) or not math.isfinite(fitness):
@@ -512,7 +512,7 @@ def _best_link_records(snapshot, state):
 
 
 def solve_task_offloading_ga(snapshot: SolveSnapshot, *, reuse_actual_evaluations=True):
-    """Solve a formal actual or forecast snapshot; the caller owns all input state."""
+    """求解实际或预测快照；全部输入由调用方冻结，求解器不回写。"""
     if not isinstance(snapshot, SolveSnapshot):
         raise OffloadingInputError('GA-B requires a SolveSnapshot')
     reuse = reuse_actual_evaluations and (snapshot.mode in ('dynamic_joint', 'lookahead')

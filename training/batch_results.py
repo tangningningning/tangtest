@@ -189,15 +189,13 @@ def selected_checkpoint(path):
         if current is None or path != current:
             raise ValueError(f'Only the latest committed training checkpoint may be resumed: {path}')
         return path
-    run = path if path.is_dir() else path.parent
-    if run_snapshot(run).get('training_result_layout') == ATOMIC_BATCH_LAYOUT:
-        current = latest_checkpoint(run)
-        if current is None:
-            raise ValueError(f'No complete training checkpoint yet: {run}')
-        if path != run and path.name not in (CHECKPOINT_NAME, RECOVERY_NAME):
-            raise ValueError(f'Invalid training checkpoint path: {path}')
-        return current
-    return path
+    if not path.is_dir() or run_snapshot(path).get('training_result_layout') != ATOMIC_BATCH_LAYOUT:
+        raise ValueError(f'Formal resume requires a run directory or its latest committed checkpoint: {path}')
+    current = latest_checkpoint(path)
+    if current is None:
+        raise ValueError(f'No complete training checkpoint yet: {path}')
+    return current
+
 
 
 def checkpoint_commit(path):

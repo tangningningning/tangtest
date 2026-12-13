@@ -1,4 +1,4 @@
-"""Complete episodes and the observer for settled simulation slots."""
+"""执行完整回合，记录已经结算的实际仿真时隙。"""
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -160,7 +160,7 @@ class SlotTrace:
         row['uav_trigger'] = motion.trigger_diagnostic
         row['uav_search'] = search_diagnostic(motion)
         if row['uav_lookahead'] and row['uav_lookahead'].get('search_summary'):
-            # Candidate scalars are serialized once, under uav_search.
+            # 候选统计只在 uav_search 中序列化一次。
             row['uav_lookahead']['search_summary'] = {
                 k: v for k, v in row['uav_lookahead']['search_summary'].items() if k != 'candidate_scores'}
         if getattr(self.log, 'training_monitoring', False) or profile in ('evaluation', 'diagnostic'):

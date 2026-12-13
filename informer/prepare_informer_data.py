@@ -1,4 +1,4 @@
-"""Prepare aligned, chronological Grid3 Informer arrays without training."""
+"""将 Grid3 Informer 样本按源秒对齐并切分，不执行训练。"""
 from collections import deque
 from datetime import date
 from pathlib import Path
@@ -31,7 +31,7 @@ def statistics_identity(basis):
 
 
 def verify_preparation(root, config, inputs, scene):
-    """Verify one Grid3 artifact bundle and return canonical paths and metadata."""
+    """校验 Grid3 样本制品的身份和指纹，返回元数据及统计路径。"""
     folder = (root / DATA_DIRECTORY).resolve()
     if folder != root / DATA_DIRECTORY:
         raise ValueError('Grid3 Informer folder cannot redirect to a different directory')
@@ -94,7 +94,7 @@ def verify_preparation(root, config, inputs, scene):
 
 
 def read_arrays(path, split, calendar):
-    """Read one entire NPZ once, verifying shared sample and clock axes."""
+    """一次读入分区 NPZ，核对样本与源秒时间轴。"""
     with np.load(path, allow_pickle=False) as source:
         history = source['history_xy_m']
         future = source['future_xy_m']
@@ -117,7 +117,7 @@ def read_arrays(path, split, calendar):
 
 
 def chronological_boundaries(counts):
-    """Approximate the requested sample ratios, then drop all boundary-crossing windows."""
+    """按样本数量近似分区，并剔除所有跨界窗口。"""
     totals = np.cumsum(counts)
     if totals[-1] < 3:
         raise ValueError('Not enough complete vehicle windows for Informer preparation')
@@ -129,7 +129,7 @@ def chronological_boundaries(counts):
 
 
 def time_features(source_seconds, calendar_origin):
-    """Clock features indexed by source second; known calendar information only."""
+    """按源秒索引时钟特征，只使用已知日历信息。"""
     t = np.asarray(source_seconds, dtype=np.int64)
     day = date.fromisoformat(calendar_origin).weekday()
     return (np.stack((t % 60 / 59, t // 60 % 60 / 59, t // 3600 % 24 / 23,
@@ -137,7 +137,7 @@ def time_features(source_seconds, calendar_origin):
 
 
 def sample_windows(reader, start, end, observe=None):
-    """Yield complete samples; neither past nor future may cross the declared source window."""
+    """生成完整样本；历史和标签不得越过声明的源秒范围。"""
     reader.seek_slot(start)
     histories = {}
     for source_second in range(start, end+1):
@@ -266,7 +266,7 @@ def prepare(root, config_path=DEFAULT_PROJECT_CONFIG):
         if reuse_failure is None:
             staging.rename(destination)
         else:
-            # Only replace the five files owned by this stage, with the manifest last.
+            # 只替换本阶段的五个文件，最后更新清单。
             if any(path.name not in ARTIFACT_FILES or not path.is_file()
                    or path.resolve() != path for path in destination.iterdir()):
                 raise ValueError('Informer directory contents changed during preparation')

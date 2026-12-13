@@ -150,7 +150,7 @@ def movement_cost(velocities,parameters):
 
 
 def previous_load_summary(loads,node_ids):
-    """Actual edge loads are dimensionless demand cycles / interval capacity."""
+    """实际边缘负载为无量纲的任务周期数除以时隙计算容量。"""
     if not isinstance(loads, Mapping) or set(loads)!=set(node_ids) or not loads:
         raise MotionUnavailable('Need actual previous load for every edge node')
     values=[float(v) for v in loads.values()]

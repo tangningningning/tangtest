@@ -1,4 +1,4 @@
-"""Assemble validated experiment settings and fresh episode components."""
+"""装配通过准入的实验配置，并为每个回合创建独立状态。"""
 
 from contextlib import contextmanager
 from copy import deepcopy
@@ -83,29 +83,18 @@ def _validated_settings(validation):
 
 class IntegratedSystem:
     """统一网络与工厂；每个新回合重新创建环境、历史和控制状态。"""
-    def __init__(self, validation, *, joint_trial=False, diagnostics=False, critic_initialization=None):
+    def __init__(self, validation, *, joint_trial=False, diagnostics=False):
         if not isinstance(validation, ValidationResult):
             raise ConfigurationError('Integrated system requires a ready ValidationResult')
         if validation.mode == 'ga':
             raise ConfigurationError('Use solve_ga_snapshot for standalone validation')
         self.settings = dict(_validated_settings(validation))
-        self.settings['critic_initialization'] = critic_initialization or {}
         self.mode = 'joint-trial' if joint_trial else validation.mode
         if diagnostics or joint_trial:
             self.log_profile = 'diagnostic'
         else:
             self.log_profile = 'training' if self.mode == 'train' else 'evaluation'
         p = self.settings
-        if critic_initialization:
-            source = critic_initialization['critic_features']['source']
-            if (source['dataset_id'] != p['documents']['system']['data']['dataset_id']
-                    or source['topology_id'] != p['topology_id']
-                    or source['actor_sha256'] != critic_initialization['source_actor_fingerprint']
-                    or source['checkpoint_sha256'] != critic_initialization['source_checkpoint_sha256']
-                    or source['plan_sha256'] != p['policy_identity']['episode_plan_sha256']
-                    or not source['jobs']
-                    or any(p['splits'][job['split_id']]['role'] != 'train' for job in source['jobs'])):
-                raise ConfigurationError('Critic statistics do not match the frozen TRAIN source')
         # 唯一正式 UAV 求解算法：GA-B + KKT（与实际任务卸载完全一致）。
         self.uav_solver_mode = 'ga_b_kkt'
         if joint_trial:
@@ -121,8 +110,7 @@ class IntegratedSystem:
         else:
             with torch.random.fork_rng():
                 torch.manual_seed(p['documents']['cache']['torch_random_seed'])
-                self.networks = CacheNetworks(p['node_ids'], p['uav_ids'], p['network'], topology_id=p['topology_id'],
-                    critic_features=p['critic_initialization'].get('critic_features'))
+                self.networks = CacheNetworks(p['node_ids'], p['uav_ids'], p['network'], topology_id=p['topology_id'])
 
     def new_episode(self, batch, job):
         """加载给定完整数据窗口，首槽仍使用原基准c(0)。"""

@@ -1,7 +1,6 @@
-"""Offline log analysis: python -m experiments.uav_diagnostic_analysis RUN_DIRECTORY.
+"""离线 UAV 日志分析：python -m experiments.uav_diagnostic_analysis RUN_DIRECTORY。
 
-Reads only manifest/snapshot and root or batch slots/episodes in that run.
-No simulator imports, interpolation, solver calls, training or output mutations.
+只读该次运行的清单、快照和时隙或回合日志，不推进仿真、不插值、不求解、不训练。
 """
 import argparse
 from collections import Counter, defaultdict
@@ -86,7 +85,7 @@ def analyze(directory):
                                                   for u in positions))
                 disp = row.get('interval_displacements')
                 if row['slot'] < len(rows) and (disp is None or set(disp) != set(initial)):
-                    positions = None  # no fabricated continuation through a missing displacement
+                    positions = None  # 缺少位移时停止重建，不补造轨迹
                 elif disp:
                     for u, v in disp.items():
                         positions[u] = tuple(positions[u][i]+v[i] for i in (0, 1))

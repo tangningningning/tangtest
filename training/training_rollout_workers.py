@@ -20,7 +20,7 @@ _log_factory = _run_episode = None
 _startup_error = None
 
 
-def _verify_worker_identity(root, config_path, threads, train_episodes, input_fingerprints,
+def _verify_worker_identity(root, config_path, threads, input_fingerprints,
                             training_source_files, executable, environment_sha256):
     from core.system_configuration import validate_configuration
     if (Path(sys.executable).resolve() != executable
@@ -28,7 +28,7 @@ def _verify_worker_identity(root, config_path, threads, train_episodes, input_fi
         raise ValueError('Rollout worker Python environment differs from the parent run')
     torch.set_num_threads(threads)
     torch.set_num_interop_threads(1)
-    validation = validate_configuration(root, config_path, mode='train', train_episodes=train_episodes)
+    validation = validate_configuration(root, config_path, mode='train')
     prepared = validation.require_ready()
     if prepared['input_fingerprints'] != input_fingerprints:
         raise ValueError('Rollout worker inputs differ from the parent run')
@@ -37,14 +37,14 @@ def _verify_worker_identity(root, config_path, threads, train_episodes, input_fi
     return validation
 
 
-def _initialize(identity, diagnostics, system_factory, log_factory, run_episode, critic_initialization):
+def _initialize(identity, diagnostics, system_factory, log_factory, run_episode):
     global _system, _log_factory, _run_episode, _startup_error
     try:
         validation = _verify_worker_identity(*identity)
-        _system = system_factory(validation, diagnostics=diagnostics, critic_initialization=critic_initialization)
+        _system = system_factory(validation, diagnostics=diagnostics)
         _log_factory, _run_episode = log_factory, run_episode
     except Exception as error:
-        # A raised initializer exception reaches the parent only as BrokenProcessPool.
+        # 初始化异常由子进程保留原因，避免父进程只能看见 BrokenProcessPool。
         _startup_error = error
 
 
@@ -65,8 +65,7 @@ def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_
     try:
         if _policy != policy_path or _batch.fingerprint != fingerprint:
             state = torch.load(policy_path, map_location='cpu', weights_only=True)
-            _system.networks.load_state_dict(state['state_dict'] if state.get('kind') == 'model2_mappo_evaluation_policy'
-                                           else state, strict=True)
+            _system.networks.load_state_dict(state, strict=True)
             _batch = FrozenCollectionBatch(_system.networks)
             if _batch.fingerprint != fingerprint:
                 raise ValueError('Worker policy does not match the frozen batch')
@@ -97,7 +96,7 @@ def _run(job, episode_id, directory, policy_path, fingerprint, keep_record, run_
 
 
 def _forward_child_diagnostics(log, directories, futures):
-    """Forward each worker log once and use its returned summary if no row was written."""
+    """每个子进程日志只转交一次；没有日志行时使用返回摘要。"""
     destination = getattr(log, 'diagnostic_log', None) or log
     errors = []
     for index, folder in enumerate(directories):
@@ -126,16 +125,14 @@ class EpisodeWorkers:
     def __init__(self, settings, workers, threads, environment_sha256, *,
                  system_factory, log_factory, run_episode, outcome_factory, diagnostics=False):
         identity = (settings['root'], settings['paths']['project'], threads,
-                    settings.get('train_episodes_override'), settings['input_fingerprints'],
+                    settings['input_fingerprints'],
                     settings['training_source_files'], Path(sys.executable).resolve(),
                     environment_sha256)
         self.outcome_factory = outcome_factory
         self.pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
-            initializer=_initialize, initargs=(identity, diagnostics, system_factory, log_factory, run_episode,
-                                                settings.get('critic_initialization')))
+            initializer=_initialize, initargs=(identity, diagnostics, system_factory, log_factory, run_episode))
 
-    def collect(self, system, jobs, episode_ids, log, phase, *, keep_record, on_episode=None,
-                evaluation_policy=None):
+    def collect(self, system, jobs, episode_ids, log, phase, *, keep_record, on_episode=None):
         run_directory = log.directory.resolve()
         staging = run_directory / ('worker-' + phase)
         directories = [staging/episode_id for episode_id in episode_ids]
@@ -153,9 +150,8 @@ class EpisodeWorkers:
 
         try:
             fingerprint = system.networks.fingerprint()
-            policy = evaluation_policy if evaluation_policy is not None else staging/'frozen_policy.pt'
-            if evaluation_policy is None:
-                torch.save(system.networks.state_dict(), policy)
+            policy = staging/'frozen_policy.pt'
+            torch.save(system.networks.state_dict(), policy)
             operation = 'worker_submit'
             submitting = True
             for job, episode_id, folder in zip(jobs, episode_ids, directories, strict=True):
@@ -220,7 +216,7 @@ class EpisodeWorkers:
                 if (staging.resolve() != staging or
                         not samestat(staging.stat(follow_symlinks=False), owned_directory)):
                     raise RuntimeError(f'Worker temporary directory identity changed: {staging}')
-                # Keep all staged evidence if the destination fails or a worker log cannot be read.
+                # 若输出失败或子进程日志不可读，保留暂存证据。
                 _forward_child_diagnostics(log, directories, futures)
                 rmtree(staging)
             except BaseException as cleanup_error:

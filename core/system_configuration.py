@@ -1,5 +1,5 @@
 """模型2系统配置、独立数据窗口及正式启动前检查。"""
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 import hashlib
 import json
@@ -34,7 +34,7 @@ CALIBRATION_CANDIDATE_SCHEMA = 7
 
 
 def _validate_environment_lock(path):
-    """Return the verified runtime identity and the digest of the lock bytes read."""
+    """核对当前 Conda 环境身份并返回锁文件的字节指纹。"""
     raw = path.read_bytes()
     lock = json.loads(raw.decode('utf-8-sig'))
     if (not isinstance(lock, dict) or type(lock.get('schema_version')) is not int
@@ -227,14 +227,17 @@ def load_grid3_split_manifest(path, inputs, scene_id):
     return manifest, splits, hashlib.sha256(raw).hexdigest()
 
 
-def cache_statistics_windows(system, splits, protocol=None):
-    """使用独立声明的训练统计窗口，兼容以训练回合为统计来源的配置。"""
-    jobs = (protocol or {}).get('windows', system['execution']['episodes_by_mode'].get('train'))
+def cache_statistics_windows(splits, protocol):
+    """只接受已批准的固定初始拓扑 TRAIN 统计窗口。"""
+    if (not isinstance(protocol, dict) or protocol.get('geometry') != 'fixed_initial_topology'
+            or not isinstance(protocol.get('approval_reference'), str) or not protocol['approval_reference'].strip()):
+        raise ConfigurationError('MAPPO statistics require an approved fixed_initial_topology collection protocol')
+    jobs = protocol.get('windows')
     if not isinstance(jobs, list) or not jobs:
         raise ConfigurationError('MAPPO statistics require declared training windows and task seeds')
     windows = []
     for job in jobs:
-        if not isinstance(job, dict) or not isinstance(job.get('split_id'), str) or job['split_id'] not in splits:
+        if not isinstance(job, dict) or not isinstance(job.get('split_id'), str) or job['split_id'] not in splits or splits[job['split_id']].get('role') != 'train':
             raise ConfigurationError('MAPPO statistics may consume only the declared training splits')
         seed = job.get('task_seed')
         if type(seed) is not int or seed < 0:
@@ -248,17 +251,12 @@ def cache_statistics_windows(system, splits, protocol=None):
 
 
 def load_task_reference_provider(forward, policy, *, require_lookahead=False):
-    """正式配置必须显式选择参考策略；旧标量仅在声明统一模式时可复用。"""
+    """正式 Grid3 只使用逐服务参考时延，拒绝旧统一标量。"""
     values = forward.get('task_reference')
-    legacy = forward.get('reference_time_s')
-    if isinstance(values, dict) and legacy is not None:
-        if values != {'mode': 'uniform'}:
-            raise ConfigurationError('task_reference and reference_time_s conflict')
-        values = {'mode': 'uniform', 'uniform_s': legacy}
-    provider = TaskReferenceProvider(values, require_lookahead=require_lookahead)
-    if policy is not None and policy.raw and provider.mode != 'uniform':
-        raise ConfigurationError('Raw GA mode requires the explicitly declared uniform task reference')
-    return provider
+    if (not isinstance(values, dict) or values.get('mode') != 'by_service'
+            or forward.get('reference_time_s') is not None or (policy is not None and policy.raw)):
+        raise ConfigurationError('Formal Grid3 requires a normalized by_service reference table')
+    return TaskReferenceProvider(values, require_lookahead=require_lookahead)
 
 
 def calibration_protocol(project):
@@ -274,7 +272,7 @@ def calibration_communication_sha256(project):
 
 
 def calibration_candidate_paths(root, project_path, project, schema_version):
-    """Current candidate identity is tied directly to Grid3 trajectories and tasks."""
+    """校准候选身份绑定到当前 Grid3 轨迹与冻结任务。"""
     if schema_version != CALIBRATION_CANDIDATE_SCHEMA:
         raise ConfigurationError('Historical calibration schemas are not formal Grid3 inputs')
     inputs = grid3_inputs(root)
@@ -295,7 +293,7 @@ def calibration_candidate_paths(root, project_path, project, schema_version):
 
 
 def validate_calibration_candidate(root, project_path, project, topology_id, candidate):
-    """Reject old calibration, mismatched physics, data, code or undeclared source windows."""
+    """拒绝旧校准、不匹配的物理配置、数据或源码，以及未声明的源时间窗口。"""
     settings = project['runtime']['reference_calibration']
     inputs = grid3_inputs(root)
     if (candidate.get('schema_version') != CALIBRATION_CANDIDATE_SCHEMA
@@ -370,7 +368,7 @@ def _effective_configuration_sha256(prepared):
 
 
 def verify_configuration_fingerprints(prepared):
-    """Protect the in-memory validated settings before execution."""
+    """执行前重新核对已准入输入的文件指纹。"""
     if _effective_configuration_sha256(prepared) != prepared['effective_configuration_sha256']:
         raise ConfigurationError('Effective configuration or execution plan changed after validation')
 
@@ -399,8 +397,7 @@ def validate_feature_statistics(statistics, provenance, *, node_ids, topology_id
         return [f'{prefix}: exact node IDs required']
     issues = []
     for node, values in statistics.items():
-        prefix_feature = 'upload' if quality_basis is not None else 'data'
-        keys = (prefix_feature+'_mean',prefix_feature+'_scale','cycles_mean','cycles_scale')
+        keys = ('upload_mean','upload_scale','cycles_mean','cycles_scale')
         if not isinstance(values, dict) or set(values) != set(keys):
             issues.append(f'{prefix}.{node}: exact statistics keys required')
             continue
@@ -415,7 +412,7 @@ def validate_feature_statistics(statistics, provenance, *, node_ids, topology_id
     if not isinstance(provenance, dict):
         return ['MAPPO feature statistics provenance is missing']
     collection = provenance.get('collection')
-    if (not isinstance(collection, dict) or collection.get('quality_basis') != quality_basis
+    if (quality_basis is None or not isinstance(collection, dict) or collection.get('quality_basis') != quality_basis
             or provenance != feature_statistics_provenance(
                 statistics, topology_id=topology_id, dataset_id=dataset_id, split_ids=split_ids,
                 source_hashes=source_hashes, collection=collection)
@@ -443,7 +440,7 @@ def load_rsu_popularity_settings(system):
 
 
 def required_model2_topology_issues(topology):
-    """Check the network and initial cache used by the current experiment."""
+    """检查本次实验的网络拓扑和初始部署。"""
     issues = []
     if len(topology.rsus) != 6:
         issues.append('topology.rsu.count: exactly 6 RSUs required')
@@ -464,8 +461,7 @@ def required_model2_topology_issues(topology):
     return issues
 
 
-def validate_configuration(root, config_path=None, mode='train', *, train_episodes=None,
-                           policy_checkpoint=None):
+def validate_configuration(root, config_path=None, mode='train', *, policy_checkpoint=None):
     """只检查文件、参数和几何，不推进环境，不执行GA或训练。"""
     if config_path is None:
         config_path = DEFAULT_PROJECT_CONFIG
@@ -473,9 +469,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
     standalone = mode == 'ga'
     if mode not in ('ga', 'train', 'evaluate'):
         result.issues.append('Validation target must be ga, train or evaluate')
-        return result
-    if train_episodes is not None and (mode != 'train' or type(train_episodes) is not int or train_episodes < 1):
-        result.issues.append('train_episodes requires train mode and a positive integer')
         return result
     if policy_checkpoint is not None and mode != 'evaluate':
         result.issues.append('policy_checkpoint requires evaluate mode')
@@ -568,9 +561,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         issues.append('cache.torch_random_seed: explicit valid Torch integer required for fresh training')
     ppo = construct(PPOParameters, cache.get('ppo'), 'cache.ppo') if mode == 'train' else None
     schedule = construct(TrainingSchedule, cache.get('training_schedule'), 'cache.training_schedule') if mode == 'train' else None
-    if schedule is not None and train_episodes is not None:
-        schedule = replace(schedule, max_episodes=train_episodes)
-        cache['training_schedule'] = vars(schedule).copy()
     batch_size = cache.get('complete_episodes_per_batch')
     if mode == 'train' and (isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1):
         issues.append('cache.complete_episodes_per_batch: positive integer required')
@@ -595,8 +585,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         issues.extend('experiment.ga_selection.parameters: ' + issue for issue in ga.issues())
     reference_provider = None
     try:
-        if experiment is not None and (forward.get('task_reference') or {}).get('mode') != 'by_service':
-            raise ConfigurationError('The GA-B experiment requires the selected by_service reference mode')
         reference_provider = load_task_reference_provider(forward, ga_reference_policy,
             require_lookahead=has_uavs and not standalone)
     except (ValueError, TypeError) as error:
@@ -616,7 +604,7 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         if forward.get('scenario_count') != 3 or rounds != 2:
             issues.append('uav.forward_evaluation: formal GA-B lookahead requires the frozen three scenes and two coordination rounds')
         if mode == 'train':
-            # Retained admission metadata, not a wall-clock stop rule.
+            # 保留为准入元数据，不用作墙钟时间的停止条件。
             positive(forward.get('decision_compute_budget_s'),
                      'uav.forward_evaluation.decision_compute_budget_s: offline planning budget metadata')
     communication = None
@@ -756,14 +744,17 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                 issues.append(f'execution.episode_plan_path: {error}')
         if not standalone:
             quality_basis = None
-            if cache.get('state_feature_mode') == 'communication_quality_45':
-                references = reference_provider.service_reference_times_s if reference_provider is not None else None
-                if communication is None or communication.parameters.urban is None or references is None:
-                    issues.append('cache.state_feature_mode: calibrated urban channel and by-service references required')
-                else:
-                    quality_basis = quality_statistics_basis(communication, references)
+            references = reference_provider.service_reference_times_s if reference_provider is not None else None
+            if cache.get('state_feature_mode') != 'communication_quality_45':
+                issues.append('cache.state_feature_mode: only communication_quality_45 is supported')
+            elif communication is None or communication.parameters.urban is None or references is None:
+                issues.append('cache.state_feature_mode: calibrated urban channel and by-service references required')
+            else:
+                quality_basis = quality_statistics_basis(communication, references)
             statistics_file = cache.get('training_feature_statistics_path')
-            if statistics_file is not None:
+            if not statistics_file:
+                issues.append('cache.training_feature_statistics_path: approved TRAIN artifact required')
+            else:
                 try:
                     if any(cache.get(k) is not None for k in ('training_feature_statistics_by_node', 'training_feature_statistics_provenance')):
                         raise ConfigurationError('Choose exactly one MAPPO training statistics source')
@@ -773,13 +764,21 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                     if set(artifact) != {'statistics_by_node', 'provenance'}:
                         raise ConfigurationError('Invalid MAPPO training statistics artifact schema')
                     provenance = artifact['provenance']
-                    if provenance.get('collection', {}).get('split_manifest_sha256') != manifest_sha256:
+                    collection = provenance['collection']
+                    if manifest_sha256 is None or collection.get('split_manifest_sha256') != manifest_sha256:
                         raise ConfigurationError('MAPPO feature statistics use a different split manifest')
-                    if file_hash(statistics_path) != cache.get('training_feature_statistics_sha256'):
+                    protocol = cache.get('training_feature_collection')
+                    train_splits = {key: splits[key] for key in data['feature_statistics_training_split_ids']}
+                    windows = cache_statistics_windows(train_splits, protocol)
+                    if (collection.get('protocol') != protocol or collection.get('windows') != [list(w) for w in windows]
+                            or collection.get('base_slots') != sum(end-start+1 for _,start,end,_ in windows)):
+                        raise ConfigurationError('MAPPO normalization windows differ from the approved TRAIN collection')
+                    digest = hashlib.sha256(statistics_bytes).hexdigest()
+                    if digest != cache.get('training_feature_statistics_sha256'):
                         raise ConfigurationError('MAPPO feature statistics artifact digest differs from approved configuration')
                     cache['training_feature_statistics_by_node'] = artifact['statistics_by_node']
                     cache['training_feature_statistics_provenance'] = provenance
-                    trajectory_inputs[statistics_path] = hashlib.sha256(statistics_bytes).hexdigest()
+                    trajectory_inputs[statistics_path] = digest
                 except (OSError, ValueError, TypeError, KeyError) as error:
                     issues.append(f'cache.training_feature_statistics_path: {error}')
             issues.extend(validate_feature_statistics(cache.get('training_feature_statistics_by_node'),
@@ -795,11 +794,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
             issues.append(f'system.execution.episodes_by_mode.{mode}: nonempty episode list required')
             jobs = []
         else:
-            if train_episodes is not None:
-                if train_episodes > len(jobs):
-                    issues.append(f'--train-episodes {train_episodes} exceeds the {len(jobs)} available TRAIN episodes')
-                else:
-                    jobs = jobs[:train_episodes]
             jobs = [dict(job) if isinstance(job, dict) else job for job in jobs]
         role = {'train': 'train', 'evaluate': 'evaluate'}.get(mode)
         identities = []
@@ -842,7 +836,7 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         prepared.update(environment_kwargs=kwargs, motion=motion, metadata=metadata,
                         metadata_path=metadata_path, manifest=manifest, manifest_path=manifest_path,
                         splits=splits, jobs=jobs, episode_plan_path=episode_plan,
-                        train_episodes_override=train_episodes,
+                        planned_training_episodes=planned_training_episodes,
                         node_ids=node_ids, uav_ids=uav_ids,
                         trajectory_inputs=trajectory_inputs,
                         sizes=dict(env.cache_service_sizes_bit), capacities={n.node_id: n.cache_capacity_bit for n in env.edge_nodes})
@@ -932,9 +926,7 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
             policy_metadata_path = policy_path.with_name('metadata.json')
             policy_inputs = {path: file_hash(path) for path in (policy_path, policy_metadata_path)}
             with torch.random.fork_rng():
-                metadata = json.loads(policy_metadata_path.read_text(encoding='utf-8-sig'))['metadata']
-                nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'],
-                                     critic_features=metadata.get('critic_features'))
+                nets = CacheNetworks(prepared['node_ids'], prepared['uav_ids'], network, topology_id=prepared['topology_id'])
                 policy_meta = load_policy(nets, policy_path, data.get('feature_statistics_id'), prepared['splits'],
                                           data.get('dataset_id'), require_formal=True,
                                           policy_identity=policy_identity,

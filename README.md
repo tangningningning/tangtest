@@ -18,7 +18,7 @@
 - `ga-snapshot --snapshot-slot <源秒>` 使用冻结的当期车辆和任务。晚于第 1 秒仍需显式 `--static-initial-cache`。没有有效的 Grid3 参考时延时不求解。
 - `prepare-run-inputs calibration-support --window START END` 只统计显式窗口的冻结任务，不生成任务。候选入口 `reference-candidate --window START END --output <配置中的候选路径>` 保持原三种聚合及固定点计算；候选支持显式源时段，不建立固定校准分区，不允许与已声明的评价窗重叠。
 - 将候选内容核对并批准后，`prepare-run-inputs reference-calibration --approved-candidate-sha256 <SHA256>` 只登记参考时延，不调整 UAV 或缓存触发阈值；旧 A1 校准数值不进入现行配置。
-- 尚未建立正式 MAPPO 数据分区或回合计划，也未训练模型或发布 Grid3 参考时延。
+- 尚未建立正式 MAPPO 数据分区或回合计划，也未训练 MAPPO 或发布 Grid3 参考时延。
 
 ### UAV 前瞻和实际时隙结算
 
@@ -134,6 +134,24 @@ python -B -u -X utf8 simulation_runner.py generate-grid3-vehicles --help
 新运行每 4 回合把已结算日志及恢复状态发布到 `batches/batch-<累计训练回合数>/`，每第 2 个批次写入正式完整检查点。目录中的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线读取已提交批次；续训从最近已提交的周期检查点或中间恢复状态继续，可把运行目录或该状态文件路径传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，不作为续训入口。
 
 `reports/archive/checkpoint_compat/` 中的文件记录历史实验的一次性迁移，仅供追溯。当前续训要求检查点身份与本次训练身份一致。
+
+## MAPPO 正式运行准备与入口
+
+在项目目录执行，统一使用 `config/project_config.json`。以下是入口说明，不代表已批准回合数量或已经可以开训。
+
+```powershell
+conda activate adaptive_cache_mec
+python -B -u -X utf8 simulation_runner.py validate --for-mode ga
+python -B -u -X utf8 simulation_runner.py validate --for-mode train
+python -B -u -X utf8 simulation_runner.py validate --for-mode evaluate
+```
+
+- 静态 GA：`ga-snapshot --snapshot-slot <已选源秒>`；第 1 秒之外显式加 `--static-initial-cache`，需要已批准的逐服务参考时延，不依赖 MAPPO 权重。
+- 实验制备：`prepare-run-inputs reference-candidate --window START END --output <配置登记的候选文件>`，核对后用 `reference-calibration --approved-candidate-sha256 <SHA256>` 登记。仅计算和发布逐服务参考时延，不计算或启用独立缓存供给缺口阈值。`prepare-run-inputs cache-statistics --output <正式统计文件>` 只接受显式批准的 TRAIN 源秒窗口及其方案，不拟合评价窗口。
+- 联调：`joint-trial` 使用已准入 TRAIN 计划中的首个完整回合，不再固定 60 时隙，不更新 PPO，不等同于独立评价。训练为冷启动，评价和联调可读取同一边界内的冻结历史请求；正式实验仍须决定是否统一口径。
+- 正式训练：`train` 使用批准的完整冻结计划。`--max-train-batches N` 仅于原计划的完整批次边界暂停，不把短前缀发布为正式策略。`--resume-train-checkpoint <原运行目录或最新已提交检查点>` 同时恢复参数、优化器和随机状态，要求数据、配置、源码、计划和运行身份一致。没有旧 A1 续训或热启动入口。
+- 独立评价：`evaluate --policy-checkpoint <mappo_formal/cache_policy_final.pt>`，核对该权重、同目录 `metadata.json` 及完整 TRAIN 身份，不做 PPO 更新。
+- 结果位于 `results/model2/grid3_10h/<运行ID>/`。批次以 `commit.json` 为准；绘图用 `plot-training-results --run-dir <运行目录>`（具体参数见 `--help`）。JSON、JSONL、状态枚举及检查点字段保留英文；中文进度不作为机器接口。
 
 ## 正式车辆轨迹与冻结任务
 

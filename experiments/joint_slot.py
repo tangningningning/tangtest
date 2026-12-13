@@ -110,8 +110,8 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     binding = {'slot': snapshot.environment.slot, 'snapshot_content_hash': snapshot.snapshot_content_hash}
     emit('ga_started', **binding)
     started=perf_counter()
-    # A cache trial omits the motion decision metadata bound by this actual
-    # snapshot. Do not transplant its result or mark it as settled work.
+    # 缓存试算快照不含实际快照已经绑定的运动决策元数据。
+    # 不将试算结果复用为已结算的真实卸载结果。
     actual = solve_task_offloading_ga(snapshot)
     timings['actual_ga_kkt']=perf_counter()-started
     normalized_actual_delay=normalized_delay(snapshot,actual)

@@ -1,4 +1,4 @@
-"""Dispatch admitted runs and manage their workers, outputs and finalization."""
+"""运行已通过准入的实验，管理采集进程、输出和结算。"""
 
 from datetime import datetime, timezone
 import math
@@ -18,54 +18,18 @@ from experiments.system import IntegratedSystem
 from experiments.training import train_complete_batches
 from training.batch_results import ATOMIC_BATCH_LAYOUT, COMMIT_NAME, committed_batches, latest_checkpoint, result_jsonl, selected_checkpoint
 from training.cache_mappo_training import FrozenCollectionBatch
-from training.cache_lstm_mappo import policy_state_fingerprint
-from training.mappo_checkpoint import training_identity, critic_initialization_from, load_critic_initialization
+from training.mappo_checkpoint import training_identity
 from core.run_diagnostics import failure_details, write_failure
 
 
-def prepare_warm_start(validation, path, *, diagnostics=False):
-    """Use the same strict loading path for read-only admission and the subsequent new run."""
-    try:
-        warm = load_critic_initialization(path, validation)
-    except (ValueError, KeyError, TypeError) as error:
-        raise ConfigurationError(f'Warm-start admission failed: {error}') from error
-    manifest = warm['manifest']
-    init = critic_initialization_from(manifest)
-    system = IntegratedSystem(validation, diagnostics=diagnostics, critic_initialization=init)
-    nets = system.networks
-    nets.load_state_dict(warm['networks'], strict=True)
-    if (nets.actor_fingerprint() != init['source_actor_fingerprint']
-            or nets.fingerprint() != manifest['policy_fingerprint']):
-        raise ConfigurationError('Warm-start weights do not match the initialization')
-    if 'warm_start' in init:
-        critic_id = policy_state_fingerprint(nets.critic.state_dict(), nets.topology_id)
-        trainer = system.make_trainer()
-        if (critic_id != init['warm_start']['critic_fingerprint']
-                or warm['critic_optimizer'] != trainer.critic_optimizer.state_dict()
-                or warm['actor_optimizers'] != {n: opt.state_dict() for n, opt in trainer.actor_optimizers.items()}):
-            raise ConfigurationError('Fitted Critic fingerprint or fresh optimizer state mismatch')
-    return system
-
-
 def execute_system(validation, *, max_train_batches=None, resume_train_checkpoint=None, joint_trial=False,
-                   warm_start_checkpoint=None,
                    auto_plot=False, diagnostics=False, rollout_workers=1, command_line_arguments=None):
     """显式run/train/evaluate调度；调用前必须通过同模式预检查。"""
-    init = {}
-    if warm_start_checkpoint is not None:
-        if resume_train_checkpoint is not None or joint_trial or validation.mode != 'train':
-            raise ConfigurationError('Warm start requires a separate new TRAIN run')
-        system = prepare_warm_start(validation, warm_start_checkpoint, diagnostics=diagnostics)
-    elif resume_train_checkpoint is not None:
+    if resume_train_checkpoint is not None:
+        if joint_trial or validation.mode != 'train':
+            raise ConfigurationError('Only formal TRAIN can resume a committed training boundary')
         resume_train_checkpoint = selected_checkpoint(resume_train_checkpoint)
-        saved = torch.load(resume_train_checkpoint, map_location='cpu', weights_only=True)
-        init = critic_initialization_from(saved['identity'])
-        del saved
-    elif validation.mode == 'evaluate':
-        init = critic_initialization_from(validation.require_ready()['policy_metadata'])
-    if warm_start_checkpoint is None:
-        system = IntegratedSystem(validation, joint_trial=joint_trial, diagnostics=diagnostics,
-                                  critic_initialization=init)
+    system = IntegratedSystem(validation, joint_trial=joint_trial, diagnostics=diagnostics)
     p = system.settings
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     snapshot = configuration_snapshot(system)
@@ -79,7 +43,6 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
         snapshot['training_result_layout'] = ATOMIC_BATCH_LAYOUT
         snapshot['rollout_workers'] = rollout_workers
         snapshot['auto_plot'] = auto_plot
-        snapshot['train_episodes_override'] = p['train_episodes_override']
         if resume_train_checkpoint is None and p['policy_path'] is None:
             seed = p['documents']['cache']['torch_random_seed']
             random.seed(seed)
@@ -90,9 +53,8 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
     if joint_trial:
         job = jobs[0]
         begin, end = episode_window(job, p['splits'][job['split_id']])
-        if end-begin+1 != 60:
-            raise ConfigurationError('Joint trial requires the first complete frozen 60-slot training episode')
-        snapshot['joint_trial'] = {'selected_job': job, 'ppo_update': False}
+        snapshot['joint_trial'] = {'selected_job': job, 'source_window_s': [begin, end],
+                                   'slots': end-begin+1, 'ppo_update': False}
     log = ExperimentLog(p['output_directory']/run_id, snapshot)
     outcomes = []
     status = 'interrupted'
@@ -120,7 +82,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                 from tools.plot_training_results import TrainingPlotUpdates
                 plotter = TrainingPlotUpdates(log.directory)
             except Exception as error:
-                _plot_warning(log, f'Could not initialize training plotting: {error}')
+                _plot_warning(log, f'无法初始化训练绘图：{error}')
             summary = train_complete_batches(system, log, identity, max_train_batches=max_train_batches,
                                              resume_train_checkpoint=resume_train_checkpoint,
                                              on_committed_boundary=plotter.request if auto_plot and plotter else None,
@@ -235,7 +197,7 @@ def execute_system(validation, *, max_train_batches=None, resume_train_checkpoin
                         for message in plotter.finish():
                             _plot_warning(log, message)
                     except Exception as error:
-                        _plot_warning(log, f'Could not finish training plotting: {error}')
+                        _plot_warning(log, f'无法完成训练绘图：{error}')
                 log.close()
                 _write_run_manifest(log, status)
             except BaseException as error:
@@ -259,7 +221,7 @@ def _write_run_manifest(log, status):
 
 def _plot_warning(log, message):
     try:
-        print(message, file=sys.stderr)
+        print(f'[警告] {message}', file=sys.stderr)
     except OSError:
         pass
     try:

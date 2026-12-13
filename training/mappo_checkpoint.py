@@ -16,10 +16,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 import torch
 
-from training.batch_results import ATOMIC_BATCH_LAYOUT, checkpoint_commit, result_jsonl, run_snapshot, selected_checkpoint, sha256_file
-
-
-CRITIC_WARM_START = 'critic_warm_start_20step'
+from training.batch_results import ATOMIC_BATCH_LAYOUT, checkpoint_commit, selected_checkpoint
 
 
 def training_source_paths(root):
@@ -95,7 +92,6 @@ def _training_configuration(documents):
 def training_identity(settings, source_files, rollout_workers):
     root = settings['root']
     return {
-        **settings.get('critic_initialization', {}),
         'grid3_dataset_id': settings['grid3_inputs']['dataset_id'],
         'grid3_source_sha256': settings['grid3_inputs']['source_files_sha256'],
         'inputs': {path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path): digest
@@ -118,107 +114,6 @@ def _random_state():
     return {'python': random.getstate(), 'numpy': (kind, keys.tolist(), cursor, has_gauss, cached),
             'torch_cpu': torch.get_rng_state(),
             'torch_cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else []}
-
-
-def create_critic_initialization(validation, source, features, directory):
-    """Create a separate, zero-progress initialization from a committed Actor only."""
-    from experiments.system import IntegratedSystem
-    from training.cache_lstm_mappo import policy_state_fingerprint
-    p = validation.require_ready()
-    source = Path(source).resolve()
-    commit = checkpoint_commit(source)
-    old = torch.load(source, map_location='cpu', weights_only=True)
-    identity = training_identity(p, {}, 1)
-    require_grid3_checkpoint_identity(old.get('identity'), identity)
-    if (validation.mode != 'train' or old['kind'] != 'model2_mappo_training_boundary'
-            or old['identity']['inputs'] != identity['inputs']
-            or any(old['progress'][k] != commit[k] for k in ('completed_episodes', 'ppo_updates', 'stage'))
-            or old['policy_fingerprint'] != commit['policy_fingerprint']
-            or policy_state_fingerprint(old['networks'], p['topology_id']) != old['policy_fingerprint']):
-        raise ValueError('Actor source does not match committed training identity')
-    actors = {k.removeprefix('actors.'): v for k, v in old['networks'].items() if k.startswith('actors.')}
-    actor_id = policy_state_fingerprint(actors, p['topology_id'])
-    calibration = features['source']
-    if (calibration['actor_sha256'] != actor_id or calibration['checkpoint_sha256'] != sha256_file(source)
-            or not calibration['jobs'] or any(job not in p['jobs'] or p['splits'][job['split_id']]['role'] != 'train'
-                                              for job in calibration['jobs'])):
-        raise ValueError('Critic calibration Actor or TRAIN provenance mismatch')
-    init = dict(critic_features=features, warm_start_from_episode=commit['completed_episodes'],
-                source_actor_fingerprint=actor_id, source_checkpoint_sha256=sha256_file(source))
-    system = IntegratedSystem(validation, critic_initialization=init)
-    system.networks.actors.load_state_dict(actors, strict=True)
-    if system.networks.actor_fingerprint() != actor_id:
-        raise ValueError('Warm-start Actor fingerprint mismatch')
-    seed = p['documents']['cache']['torch_random_seed']
-    random.seed(seed)
-    np.random.seed(seed % (2**32))
-    torch.manual_seed(seed)
-    trainer = system.make_trainer()
-    manifest = dict(**init, inputs=identity['inputs'], topology_id=p['topology_id'],
-                    grid3_dataset_id=identity['grid3_dataset_id'], grid3_source_sha256=identity['grid3_source_sha256'],
-                    source_policy_fingerprint=old['policy_fingerprint'], fresh_training_seed=seed,
-                    progress=vars(TrainingProgress()), policy_fingerprint=system.networks.fingerprint(),
-                    ppo=vars(p['ppo']), batch_size=identity['batch_size'],
-                    checkpoint_interval_episodes=identity['checkpoint_interval_episodes'])
-    directory = Path(directory).resolve()
-    if directory.is_relative_to(source.parents[2]):
-        raise ValueError('Initialization requires an independent output directory')
-    directory.mkdir(parents=True, exist_ok=False)
-    path = directory / 'critic_initialization.pt'
-    _atomic_save(path, dict(kind='cache_critic_initialization_v1', manifest=manifest,
-                            networks=system.networks.state_dict(), random_state=_random_state(),
-                            actor_optimizers={k: opt.state_dict() for k, opt in trainer.actor_optimizers.items()},
-                            critic_optimizer=trainer.critic_optimizer.state_dict()))
-    with (directory / 'configuration_snapshot.json').open('x', encoding='utf-8') as stream:
-        json.dump(dict(**manifest, checkpoint_sha256=sha256_file(path)), stream, indent=2, allow_nan=False)
-    return path
-
-
-def critic_initialization_from(metadata):
-    if 'critic_features' not in metadata:
-        return {}
-    init = {key: metadata[key] for key in ('critic_features', 'warm_start_from_episode',
-                                          'source_actor_fingerprint', 'source_checkpoint_sha256')}
-    if 'warm_start' in metadata:
-        init['warm_start'] = metadata['warm_start']
-    return init
-
-
-def warm_start_sources(settings):
-    """Pin the runtime sources and verify the two frozen CSV files behind the episode inputs."""
-    root = settings['root']
-    for path, digest in settings['grid3_inputs']['fingerprints'].items():
-        if sha256_file(path) != digest:
-            raise ValueError(f'Frozen Grid3 input differs from its admitted source: {path}')
-    return {path.relative_to(root).as_posix(): sha256_file(path)
-            for path in training_source_paths(root).values()}
-
-
-def load_critic_initialization(path, validation):
-    path = Path(path).resolve()
-    data = torch.load(path, map_location='cpu', weights_only=True)
-    snapshot = run_snapshot(path.parent)
-    p = validation.require_ready()
-    require_grid3_checkpoint_identity(data.get('manifest'), training_identity(p, {}, 1))
-    if (data.get('kind') not in ('cache_critic_initialization_v1', CRITIC_WARM_START) or validation.mode != 'train'
-            or snapshot.get('batch_size') != p['documents']['cache']['complete_episodes_per_batch']
-            or snapshot.get('checkpoint_interval_episodes') != p['documents']['cache']['checkpoint_interval_episodes']
-            or snapshot.pop('checkpoint_sha256', None) != sha256_file(path)
-            or snapshot != data['manifest'] or snapshot['progress'] != vars(TrainingProgress())
-            or snapshot['inputs'] != training_identity(p, {}, 1)['inputs']
-            or snapshot['topology_id'] != p['topology_id'] or snapshot['ppo'] != vars(p['ppo'])
-            or snapshot['fresh_training_seed'] != p['documents']['cache']['torch_random_seed']):
-        raise ValueError('Invalid or incompatible Critic initialization')
-    if data['kind'] == CRITIC_WARM_START:
-        warm = snapshot['warm_start']
-        if (warm['kind'] != CRITIC_WARM_START or warm['critic_steps'] != 20
-                or warm['episodes'] != len(p['jobs']) or snapshot['jobs'] != p['jobs']
-                or snapshot['configurations'] != p['documents']
-                or warm['effective_configuration_sha256'] != p['effective_configuration_sha256']
-                or warm['environment_sha256'] != p['runtime_environment_sha256']
-                or warm['python_sha256'] != warm_start_sources(p)):
-            raise ValueError('Fitted Critic requires its pinned TRAIN plan, configuration, environment and source')
-    return data
 
 
 def save_training_checkpoint(path, identity, trainer, progress, *, log_boundary=None):
@@ -284,76 +179,33 @@ def restore_training_checkpoint(path, identity, trainer):
     """严格核对冻结输入与边界账目，然后还原网络、优化器及随机状态。"""
     path = selected_checkpoint(path)
     payload = torch.load(path, map_location='cpu', weights_only=True)
-    if payload.get('kind') != 'model2_mappo_training_boundary':
-        raise ValueError('Unsupported training checkpoint kind')
-    boundary = payload.get('log_boundary') or {}
-    if boundary.get('result_layout') == ATOMIC_BATCH_LAYOUT:
-        commit = checkpoint_commit(path)
-        if (commit['run_id'] != boundary.get('run_id')
-                or commit['batch_id'] != boundary.get('batch_id')
-                or commit['policy_fingerprint'] != payload['policy_fingerprint']
-                or any(commit[key] != payload['progress'][key]
-                       for key in ('completed_episodes', 'ppo_updates', 'stage'))):
-            raise ValueError('Training checkpoint does not match its committed batch')
-    elif run_snapshot(path.parent).get('mode') == 'train' and payload['progress']['completed_episodes']:
-        end = list(result_jsonl(path.parent / 'training_boundaries.jsonl'))
-        if not end or any(end[-1].get(key) != payload['progress'][key]
-                          for key in ('completed_episodes', 'ppo_updates', 'stage')):
-            raise ValueError('Legacy training checkpoint is ahead of its recorded complete boundary')
-    if payload.get('schema_version') != 2:
-        raise ValueError('Unsupported training checkpoint schema version')
+    if payload.get('kind') != 'model2_mappo_training_boundary' or payload.get('schema_version') != 2:
+        raise ValueError('Unsupported training checkpoint kind or schema')
     saved_identity = payload.get('identity')
     require_grid3_checkpoint_identity(saved_identity, identity)
-    if critic_initialization_from(saved_identity) != critic_initialization_from(identity):
-        raise ValueError('Training checkpoint Critic statistics or Actor provenance mismatch')
     if saved_identity != identity:
-        # 历史检查点仅在训练任务、模型配置及必要输入仍一致时允许恢复。
-        saved_jobs = saved_identity.get('jobs') if isinstance(saved_identity, Mapping) else None
-        current_jobs = identity['jobs']
-        runtime = ('numpy', 'torch', 'environment_sha256', 'torch_cpu_threads',
-                   'rollout_workers', 'ppo_epochs')
-        run = path.parent.parent.parent if boundary.get('result_layout') == ATOMIC_BATCH_LAYOUT else path.parent
-        old_configuration = run_snapshot(run).get('configurations')
-        old_inputs = saved_identity.get('inputs') if isinstance(saved_identity, Mapping) else None
-        old_code = saved_identity.get('code') if isinstance(saved_identity, Mapping) else None
-        cleanup_sources = {'code:simulation_runner.py', 'code:system_configuration.py',
-                           'code:training.py', 'code:mappo_checkpoint.py',
-                           'code:batch_results.py', 'code:plot_training_results.py'}
-        source_keys = (old_code.keys() | identity['code'].keys()) if isinstance(old_code, Mapping) else ()
-        input_keys = (old_inputs.keys() | identity['inputs'].keys()) if isinstance(old_inputs, Mapping) else ()
-        if (not isinstance(saved_identity, Mapping)
-                or not isinstance(saved_jobs, list) or not saved_jobs
-                or saved_jobs != current_jobs[:len(saved_jobs)]
-                or len(saved_jobs) > len(current_jobs)
-                or saved_identity.get('batch_size') != identity['batch_size']
-                or not isinstance(saved_identity.get('schedule'), Mapping)
-                or type(saved_identity['schedule'].get('max_episodes')) is not int
-                or not len(saved_jobs) <= saved_identity['schedule']['max_episodes'] <= identity['schedule']['max_episodes']
-                or not isinstance(saved_identity.get('runtime'), Mapping)
-                or any(saved_identity['runtime'].get(key) != identity['runtime'][key] for key in runtime)
-                or not isinstance(old_configuration, Mapping)
-                or _training_configuration(old_configuration) != identity['model_configuration']
-                or not isinstance(old_inputs, Mapping)
-                or any(old_inputs.get(key) != identity['inputs'].get(key) for key in input_keys
-                       if key != 'config/project_config.json')
-                or not isinstance(old_code, Mapping)
-                or any(old_code.get(key) != identity['code'].get(key) for key in source_keys
-                       if key not in cleanup_sources)):
-            raise ValueError('Training checkpoint identity mismatch: '
-                             + _identity_differences(saved_identity, identity))
+        raise ValueError('Training checkpoint identity mismatch: ' + _identity_differences(saved_identity, identity))
+    boundary = payload.get('log_boundary') or {}
+    if boundary.get('result_layout') != ATOMIC_BATCH_LAYOUT:
+        raise ValueError('Formal resume requires an atomic committed training boundary')
+    commit = checkpoint_commit(path)
+    if (commit['run_id'] != boundary.get('run_id')
+            or commit['batch_id'] != boundary.get('batch_id')
+            or commit['policy_fingerprint'] != payload['policy_fingerprint']
+            or any(commit[key] != payload['progress'][key]
+                   for key in ('completed_episodes', 'ppo_updates', 'stage'))):
+        raise ValueError('Training checkpoint does not match its committed batch')
     saved_progress = payload['progress']
     progress = TrainingProgress(**{key: saved_progress[key] for key in vars(TrainingProgress())})
     size, count = identity['batch_size'], len(identity['jobs'])
     completed = progress.completed_episodes
-    if (type(completed) is not int or not 0 <= completed <= count or completed % size
+    if (type(completed) is not int or not 1 <= completed <= count or (completed != count and completed % size)
             or type(progress.ppo_updates) is not int or not 0 <= progress.ppo_updates <= (completed + size - 1) // size):
         raise ValueError('Invalid completed batch progress in training checkpoint')
     expected_stage = 'completed' if completed == count else 'between_batches'
-    old_complete_prefix = (progress.stage == 'completed'
-                           and len(saved_identity['jobs']) == completed < count)
-    if progress.stage != expected_stage and not old_complete_prefix:
+    if (progress.stage != expected_stage or type(progress.trained) is not bool
+            or progress.trained != (progress.ppo_updates > 0)):
         raise ValueError('Training checkpoint stage does not match settled progress')
-    progress.stage = expected_stage
     if set(payload['actor_optimizers']) != set(trainer.actor_optimizers):
         raise ValueError('Training checkpoint actor optimizers do not match network nodes')
     trainer.networks.load_state_dict(payload['networks'], strict=True)

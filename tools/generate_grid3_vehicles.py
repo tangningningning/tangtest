@@ -1,4 +1,4 @@
-"""Generate only the project's SUMO 3x3 traffic, in the DHMA input layout."""
+"""只按 DHMA 输入布局生成本项目的 SUMO 3×3 车辆轨迹。"""
 import argparse
 import csv
 import hashlib
@@ -12,7 +12,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 NET = ROOT / 'data/sumo/scenario_A_3x3/network/scenario_A.net.xml'
-# Reference IDs in geographical order: north to south, west to east.
+# 参考编号按地理顺序排列：从北到南，从西到东。
 NODES = ('J11','J12','J02','J01','J21','J22','J20','J10','J00')
 FLOWS = ((6,7,8,3,2), (7,0,4,5), (8,7,0,1), (4,0,3,2), (6,7,8,3), (5,1,0,7,8))
 SECONDS, PERIOD, SEED = 36000, 18, 20261213
@@ -31,7 +31,7 @@ def write_routes(path, edges):
         ids = [edges[NODES[a],NODES[b]] for a,b in zip(seq,seq[1:])]
         ET.SubElement(routes,'route',id=f'r{i}',edges=' '.join(ids))
     for i in range(6):
-        # Flows 0 and 4 share the first single-lane road on this map.
+        # 该路网的第 0 与第 4 股车流共用首条单车道路。
         ET.SubElement(routes,'flow',id=f'f_{i}',type='car',route=f'r{i}',begin='0',end=str(SECONDS),
                       period=str(PERIOD),departPos='16' if i==0 else '5.1',departSpeed='0')
     ET.indent(routes)
@@ -103,7 +103,7 @@ def main(argv=None):
         (out/'generation.json').write_text(json.dumps(stats,indent=2),encoding='utf-8')
         target.parent.mkdir(parents=True,exist_ok=True)
         grid.rename(target)
-        print(stats['vehicles'],stats['rows'],stats['hourly_means'])
+        print(f'[数据生成] 车辆 {stats["vehicles"]}，轨迹记录 {stats["rows"]}，分小时平均在线车辆：{stats["hourly_means"]}')
 
 
 if __name__=='__main__':

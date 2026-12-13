@@ -1,4 +1,4 @@
-"""Read-only UAV diagnostics; no decisions, random draws or solver calls."""
+"""读取 UAV 诊断；不做决策、随机采样或求解。"""
 
 import math
 
@@ -21,7 +21,7 @@ def search_diagnostic(motion):
         outcome = 'no_positive_gain'
     else:
         outcome = 'selected_target'
-    # Orthogonal flags preserve e.g. no positive gain while following an old target.
+    # 分开记录未找到正收益与继续跟踪旧目标，两者可同时出现。
     return dict(outcome=outcome, target_changed=changed, initial_target_selected=previous is None
                 and trigger.get('search_started', False), target_held=changed is False,
                 actual_displacement=moving, target_changed_without_displacement=changed is True and not moving,

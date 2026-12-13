@@ -441,14 +441,14 @@ def main(argv=None):
     try:
         mode = _snapshot(args.run_dir).get('mode')
         if mode != 'train':
-            print(f'No formal MAPPO training data in {args.run_dir} (mode: {mode or "unknown"}).')
+            print(f'[绘图] {args.run_dir} 没有正式 MAPPO 训练数据（模式：{mode or "未知"}）。')
             return 0
         train, ppo = read_training_curves(args.run_dir,
                                           notice=lambda message: print(message, file=sys.stderr))
         count = write_results(args.run_dir, train, ppo, args.smooth_window,
                               args.ppo_smooth_window)
     except (ValueError, KeyError, TypeError, OSError, ImportError) as error:
-        print(f'Could not plot training results: {error}', file=sys.stderr)
+        print(f'[错误] 无法绘制训练结果：{error}', file=sys.stderr)
         return 1
-    print(f'Wrote {count} training figures (PNG and PDF) and two curve CSV files.')
+    print(f'[绘图完成] 已保存 {count} 张训练图（PNG 和 PDF）及两份曲线 CSV。')
     return 0

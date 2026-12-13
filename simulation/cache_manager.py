@@ -40,7 +40,7 @@ def _normalise_service_map(
 
 
 def deployment_bits(service_sizes_bit, flags):
-    """Capacity and update accounting use service-instance bits, not task sizes."""
+    """部署容量与新增数据量均使用服务实例大小（bit），不用任务输入大小。"""
     return sum(service_sizes_bit[f] * flag for f, flag in zip(TASK_TYPES, flags, strict=True))
 
 
@@ -174,9 +174,8 @@ def observe_local_unmet_demand(
     slot, potential_rates, previous_ema, ema_delta, *, baseline_ema=None, reset_satisfied=False
 ):
     """统计节点潜在服务区域的请求及其剩余边缘供给缺口，并更新缺口 EMA。"""
-    # A request is unmet only when no radio-qualified edge serves its type.
-    # Attribute that indicator to each potential receiver, separately from
-    # nearest-RSU request counts. No potential receiver means no local event.
+    # 没有通过无线接入筛选的边缘节点部署所需服务时，才计为未满足。
+    # 该标识计到各潜在接收节点，与最近 RSU 请求计数不同；没有潜在节点就不产生局部事件。
     counts = {}
     for task in slot.tasks:
         service = task.service_type
@@ -199,23 +198,3 @@ def observe_local_unmet_demand(
             continue
         previous_ema[key] = ema_delta * baseline.get(key, observed) + (1 - ema_delta) * observed
     return counts
-
-
-def service_supply_gap(slot, potential_rates):
-    """仅对已命中服务测量由缓存而非传播引起的独占上传代价增量。"""
-    seconds = dict.fromkeys(TASK_TYPES,0.)
-    no_radio = unavailable = degraded = 0
-    for task in slot.tasks:
-        rates = {n: potential_rates[task.vehicle_id,n] for n in slot.cache_state
-                 if (task.vehicle_id,n) in potential_rates}
-        if not rates:
-            no_radio += 1
-            continue
-        present = [r for n,r in rates.items() if slot.cache_state[n].service_instances[task.service_type]]
-        if not present:
-            unavailable += 1
-            continue
-        difference = task.data_bits * (1/max(present)-1/max(rates.values()))
-        seconds[task.service_type] += difference
-        degraded += difference > 0
-    return seconds, dict(no_radio=no_radio, unavailable=unavailable, degraded=degraded)

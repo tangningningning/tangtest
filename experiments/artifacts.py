@@ -1,4 +1,4 @@
-"""Run artifacts, JSONL logs and reproducible experiment snapshots."""
+"""管理实验制品、JSONL 日志和可复现实验快照。"""
 
 from collections.abc import Mapping
 from dataclasses import is_dataclass
@@ -176,12 +176,6 @@ def experiment_version(prepared):
 def configuration_snapshot(system):
     """保存配置内容、代码和制品标识，不扫描或泄漏未来车辆状态。"""
     p = system.settings
-    warm = p.get('critic_initialization', {}).get('warm_start')
-    if warm and system.mode == 'train':
-        from training.mappo_checkpoint import training_source_paths
-        sources = {key: {'path': str(path), 'sha256': file_hash(path)}
-                   for key, path in training_source_paths(p['root']).items()}
-        p = dict(p, training_source_files=sources)
     paths = dict(p['paths'])
     paths.update(p['informer_artifact_paths'])
     paths.update({path.name: path for path in p['reference_artifacts']})
@@ -191,7 +185,7 @@ def configuration_snapshot(system):
         paths['cache_policy_metadata'] = p['policy_path'].with_name('metadata.json')
     source_files = {key: {'path': str(path), 'sha256': p['input_fingerprints'].get(path)} for key, path in paths.items()}
     source_files.update(p['training_source_files'])
-    return {**p.get('critic_initialization', {}), 'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
+    return {'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
             'effective_configuration_sha256': p['effective_configuration_sha256'],
             'node_index_by_id': dict(p['topology'].node_index_by_id),
             'edge_index_by_id': dict(p['topology'].edge_index_by_id),

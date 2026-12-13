@@ -5,13 +5,14 @@ import os
 import sys
 from importlib import import_module
 from pathlib import Path
+from time import perf_counter
 
 import torch
 
 from core.project_configuration import DEFAULT_PROJECT_CONFIG
 from core.system_configuration import ConfigurationError, validate_configuration
 from experiments.artifacts import experiment_version, json_value
-from experiments.execution import execute_system, prepare_warm_start
+from experiments.execution import execute_system
 from experiments.system import _validated_settings, grid3_episode_environment, snapshot_provenance
 from optimization.offloading_ga import normalized_fitness_for_system, solve_task_offloading_ga
 from optimization.offloading_inputs import ga_snapshot_identity, validate_current_tasks
@@ -131,36 +132,32 @@ def main(argv=None):
         command, *tool_args = argv
         return dispatch_offline_command(command, tool_args)
     parser = argparse.ArgumentParser(
-        description='Model 2 integrated system', formatter_class=argparse.RawDescriptionHelpFormatter,
+        description='模型二 3×3 联合实验', formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            'Online experiments: train (fixed TRAIN batches), evaluate (independent final evaluation).\n'
-            'Read-only admission: validate. Experiment diagnostics: ga-snapshot, joint-trial (no PPO).\n'
-            'Offline preparation: prepare-run-inputs, prepare-task-arrivals,\n'
+            '正式实验：train（冻结 TRAIN 批次）、evaluate（独立评价）。\n'
+            '只读准入：validate。联调诊断：ga-snapshot、joint-trial（不更新 PPO）。\n'
+            '离线制备：prepare-run-inputs、prepare-task-arrivals、\n'
             '  prepare-informer-data, train-informer, generate-grid3-vehicles.\n'
-            'Offline result analysis: plot-training-results.'))
+            '离线结果分析：plot-training-results。'))
     parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'train', 'evaluate', 'joint-trial',
                                                      *OFFLINE_COMMANDS),
                         default='validate')
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
-    parser.add_argument('--config', help=f'The unique formal configuration: {DEFAULT_PROJECT_CONFIG}')
+    parser.add_argument('--config', help=f'唯一正式配置： {DEFAULT_PROJECT_CONFIG}')
     parser.add_argument('--for-mode', choices=('ga', 'train', 'evaluate'))
     parser.add_argument('--snapshot-slot', type=int, help='Source second in the frozen 3×3 data (1–36000)')
     parser.add_argument('--static-initial-cache', action='store_true')
     parser.add_argument('--max-train-batches', type=int)
-    parser.add_argument('--train-episodes', type=int, default=None, metavar='N',
-                        help='Use the first N frozen TRAIN episodes as the target')
     parser.add_argument('--policy-checkpoint', type=Path,
-                        help='Final trained policy for independent evaluate or validate --for-mode evaluate')
-    start = parser.add_mutually_exclusive_group()
-    start.add_argument('--resume-train-checkpoint', type=Path)
-    start.add_argument('--warm-start-checkpoint', type=Path,
-                       help='Initialize a new run with saved Actor and Critic, fresh optimizers and zero progress')
+                        help='独立评价或评价准入使用的最终训练策略')
+    parser.add_argument('--resume-train-checkpoint', type=Path,
+                        help='从同一冻结 TRAIN 计划最后一个原子批次续训')
     parser.add_argument('--auto-plot', action=argparse.BooleanOptionalAction,
-                        help='Refresh MAPPO figures after each batch; final figures are always generated')
+                        help='每批更新 MAPPO 图表；训练结束仍生成最终图表')
     parser.add_argument('--diagnostics', action='store_true',
-                        help='Save full diagnostics during train or evaluate (default for joint-trial)')
+                        help='保存完整诊断；联调默认启用，静态 GA 可输出额外进度')
     parser.add_argument('--rollout-workers', type=int, default=1,
-                        help='Independent CPU processes collecting frozen MAPPO episodes')
+                        help='使用独立 CPU 进程采集冻结策略回合')
     args = parser.parse_args(argv)
     if args.mode in OFFLINE_COMMANDS:
         parser.error(f'Place {args.mode} before its options')
@@ -168,22 +165,14 @@ def main(argv=None):
         parser.error('--for-mode requires validate mode')
     if args.mode != 'train' and (args.max_train_batches is not None or args.resume_train_checkpoint is not None):
         parser.error('Batch limits and checkpoint resume require train mode')
-    if args.warm_start_checkpoint is not None and not (args.mode == 'train' or
-            (args.mode == 'validate' and args.for_mode in (None, 'train'))):
-        parser.error('--warm-start-checkpoint requires train or validate --for-mode train')
     if args.mode != 'train' and args.auto_plot is not None:
         parser.error('--auto-plot and --no-auto-plot require train mode')
-    if args.diagnostics and args.mode not in ('train', 'evaluate', 'joint-trial'):
-        parser.error('--diagnostics requires train, evaluate or joint-trial')
+    if args.diagnostics and args.mode not in ('train', 'evaluate', 'joint-trial', 'ga-snapshot'):
+        parser.error('--diagnostics 适用于 train、evaluate、joint-trial 或 ga-snapshot')
     if args.rollout_workers < 1 or (args.mode != 'train' and args.rollout_workers != 1):
         parser.error('--rollout-workers must be positive and parallel rollout requires train mode')
     if args.max_train_batches is not None and args.max_train_batches < 1:
         parser.error('--max-train-batches must be positive')
-    if args.train_episodes is not None:
-        if args.train_episodes < 1:
-            parser.error('--train-episodes must be a positive integer')
-        if args.mode != 'train' and not (args.mode == 'validate' and args.for_mode == 'train'):
-            parser.error('--train-episodes requires train or validate --for-mode train')
     if args.mode == 'ga-snapshot' and args.snapshot_slot is None:
         parser.error('ga-snapshot requires --snapshot-slot')
     if args.mode != 'ga-snapshot' and (args.snapshot_slot is not None or args.static_initial_cache):
@@ -192,26 +181,29 @@ def main(argv=None):
     if args.policy_checkpoint is not None and target_mode != 'evaluate':
         parser.error('--policy-checkpoint requires evaluate or validate --for-mode evaluate')
     validation = validate_configuration(args.project_root, args.config,
-                                        target_mode, train_episodes=args.train_episodes,
+                                        target_mode,
                                         policy_checkpoint=args.policy_checkpoint)
     if args.mode == 'validate' or not validation.ready:
         report = validation.as_dict()
-        if validation.ready and args.warm_start_checkpoint is not None:
-            try:
-                system = prepare_warm_start(validation, args.warm_start_checkpoint)
-                report['warm_start_policy_fingerprint'] = system.networks.fingerprint()
-            except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
-                validation.issues.append(str(error))
-                report = validation.as_dict()
+        if sys.stderr.isatty():
+            label = '通过' if validation.ready else '未通过'
+            print(f'[运行准入] {target_mode}：{label}，问题 {len(report["issues"])}，警告 {len(report["warnings"])}。',
+                  file=sys.stderr)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if validation.ready else 2
     if args.mode == 'ga-snapshot':
+        started = perf_counter()
         try:
             result = run_registered_ga_snapshot(validation, args.snapshot_slot,
                                                 static_initial_cache=args.static_initial_cache)
         except (OSError, ValueError, TypeError) as error:
             print(json.dumps({'status': 'blocked', 'reason': str(error)}, ensure_ascii=False, indent=2))
             return 2
+        if args.diagnostics:
+            solved = result['result']
+            print(f'[任务卸载] 源秒 {result["source_time_s"]} | 任务 {len(solved.legal_sets.task_ids)}'
+                  f' | 最优平均归一化时延 {solved.best_fitness} | 遗传代数 {solved.iterations}'
+                  f' | 耗时 {perf_counter()-started:.2f} s', file=sys.stderr)
         print(json.dumps(json_value(result), ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if result['result'].evaluation is not None else 1
     if args.rollout_workers > 1:
@@ -220,18 +212,17 @@ def main(argv=None):
         torch.set_num_threads(1)
     try:
         result = execute_system(validation, max_train_batches=args.max_train_batches,
-                                warm_start_checkpoint=args.warm_start_checkpoint,
                                 resume_train_checkpoint=args.resume_train_checkpoint, joint_trial=args.mode == 'joint-trial',
                                 auto_plot=bool(args.auto_plot), diagnostics=args.diagnostics, rollout_workers=args.rollout_workers,
                                 command_line_arguments=argv)
-    except (ConfigurationError, OSError) as error:
+    except (ValueError, OSError) as error:
         print(json.dumps({'status': 'blocked', 'reason': str(error)}, ensure_ascii=False, indent=2))
         return 2
     if args.mode != 'train':
         print(json.dumps(json_value(result), ensure_ascii=False, indent=2))
     elif result['status'] == 'interrupted':
-        reason = ' '.join(result['reason'].splitlines()) or 'see diagnostics.jsonl'
-        print_progress(f'[INTERRUPTED] {reason} | Run {result["output_directory"]}')
+        reason = ' '.join(result['reason'].splitlines()) or '见 diagnostics.jsonl'
+        print_progress(f'[运行中断] {reason} | 结果目录 {result["output_directory"]}')
     return 0 if result['status'] in ('completed', 'paused') else 1
 
 

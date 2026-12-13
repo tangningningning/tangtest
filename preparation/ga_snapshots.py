@@ -78,8 +78,7 @@ def validate_arrival_archive(root, settings, source, source_path, baseline, topo
     }
     if any(manifest[k] != v for k, v in expected.items()):
         raise ValueError('Frozen arrival manifest and experiment inputs disagree')
-    # The archived split is checked above by its actual role, bounds and source
-    # identity. Informer/selection metadata may change without changing GA tasks.
+    # 上面已按归档角色、边界及数据来源核对；预测或选模元数据变化不改变该 GA 快照的任务。
     for name, input_path in (('model', root/'模型2.pdf'), ('task_generator', root/'simulation/task_generation.py')):
         if file_hash(input_path) != manifest['input_fingerprints'][name]['sha256']:
             raise ValueError(f'Frozen arrival source fingerprint changed: {name}')

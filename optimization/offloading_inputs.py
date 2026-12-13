@@ -187,7 +187,7 @@ def validate_current_tasks(slot):
 
 
 def build_legal_node_sets(slot: EnvironmentSlot, *, communication=None, gains=None) -> LegalNodeSets:
-    """Use slot state in RSU/UAV order; Cloud is the sole fallback when no edge qualifies."""
+    """按当前 RSU/UAV 顺序检查可行节点；没有合格边缘节点时仅由 Cloud 兜底。"""
     tasks = validate_current_tasks(slot)
     edges = (*slot.rsus, *slot.uavs)
     ids = [node.node_id for node in edges] + [slot.cloud.node_id]

@@ -1,4 +1,4 @@
-"""Orchestrate complete TRAIN batches and recoverable checkpoints."""
+"""管理完整 TRAIN 批次和可恢复检查点。"""
 
 from copy import deepcopy
 import json
@@ -80,7 +80,8 @@ def collect_training_batch(system, jobs, log, batch_id, trainer, workers=None, *
 
 def publish_final_policy(system, directory, progress, checkpoint_path, *, training_environment_sha256):
     """从最终完整 PPO 边界保存唯一正式推理策略。"""
-    if progress.stage != 'completed' or progress.completed_episodes != len(system.settings['jobs']):
+    if (progress.stage != 'completed' or progress.completed_episodes != len(system.settings['jobs'])
+            or progress.completed_episodes != system.settings['planned_training_episodes']):
         raise ConfigurationError('Final policy requires the completed frozen TRAIN plan')
     if not progress.trained:
         raise ConfigurationError('No PPO update was applied; cannot publish an untrained policy')
@@ -101,7 +102,6 @@ def publish_final_policy(system, directory, progress, checkpoint_path, *, traini
                                 if checkpoint_path.is_relative_to(directory) else str(checkpoint_path)),
         'training_configuration_sha256': p['input_fingerprints'][p['paths']['project']]}
     metadata.update(p['policy_identity'])
-    metadata.update(p.get('critic_initialization', {}))
     checkpoint = {'metadata': metadata, 'state_dict': system.networks.state_dict()}
     final = Path(directory)/'mappo_formal'
     if final.exists():
@@ -143,9 +143,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
     trainer = system.make_trainer()
     checkpoint_path = resume_train_checkpoint
     if resume_train_checkpoint is None:
-        initial = p['policy_metadata'] or {}
-        progress = TrainingProgress(trained=bool(initial.get('trained')),
-                                    training_split_ids=sorted(initial.get('training_split_ids', ())))
+        progress = TrainingProgress()
     else:
         progress = restore_training_checkpoint(resume_train_checkpoint, identity, trainer)
         if progress.stage not in ('between_batches', 'completed'):
@@ -155,13 +153,17 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
     batch_total = (len(jobs) + size - 1)//size
     checkpoint_total = (len(jobs) + checkpoint_interval - 1)//checkpoint_interval
     topology = p['topology']
-    window = jobs[0].get('window_time_s') or [p['splits'][jobs[0]['split_id']]['start_time_s'],
-                                            p['splits'][jobs[0]['split_id']]['end_time_s']]
-    print_progress('================ MAPPO TRAINING ================\n'
-                   f'Episodes: {len(jobs)} | Slots: {window[1]-window[0]+1} | Batch: {size}\n'
-                   f'RSUs: {len(topology.rsus)} | UAVs: {len(topology.uavs)} | '
-                   f'Radius: {topology.rsus[0].communication_radius_m:g}m\n'
-                   f'PPO Updates: {batch_total} | Checkpoint Interval: {checkpoint_interval}\n'
+    slot_counts = []
+    for job in jobs:
+        split = p['splits'][job['split_id']]
+        begin, finish = job.get('window_time_s', (split['start_time_s'], split['end_time_s']))
+        slot_counts.append(finish-begin+1)
+    shortest, longest = min(slot_counts), max(slot_counts)
+    lengths = str(shortest) if shortest == longest else f'{shortest}–{longest}'
+    print_progress('================ MAPPO正式训练 ================\n'
+                   f'数据集：{identity["grid3_dataset_id"]} | 回合：{len(jobs)} | 每回合时隙：{lengths} | 每批回合：{size}\n'
+                   f'RSU：{len(topology.rsus)} | UAV：{len(topology.uavs)} | 服务类型：{len(p["sizes"])} | 设备：CPU\n'
+                   f'PPO批次机会：{batch_total} | 检查点间隔：{checkpoint_interval} 回合\n'
                    '================================================')
     log.write('training_boundaries', {'completed_episodes': starting_episode, 'ppo_updates': progress.ppo_updates,
                                      'stage': progress.stage, 'resumed_from': resume_train_checkpoint,
@@ -224,7 +226,7 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
                 checkpoint_path = destination/state_name
                 if checkpoint_due:
                     saved_count += 1
-                    print_progress(f'Checkpoint Saved | Episode: {completed:03d}/{len(jobs)}')
+                    print_progress(f'[检查点] 已保存 | 回合 {completed:03d}/{len(jobs)}')
             except BaseException as error:
                 failure = error
                 write_failure(log, error, failure_details(
@@ -258,17 +260,17 @@ def train_complete_batches(system, log, identity, *, max_train_batches=None, res
         formal_policy = publish_final_policy(system, log.directory, progress, checkpoint_path,
             training_environment_sha256=identity['runtime']['environment_sha256'])
     if status == 'completed':
-        print_progress('================ TRAINING COMPLETED ================\n'
-                       f'Episodes Completed: {progress.completed_episodes}/{len(jobs)}\n'
-                       f'PPO Update Opportunities: {batch_total}/{batch_total}\n'
-                       f'Actual PPO Updates: {progress.ppo_updates}\n'
-                       f'Checkpoints Saved: {total_saved}/{checkpoint_total}\n'
-                       f'Final Model: {formal_policy.name}\n'
-                       f'Training Checkpoint: {checkpoint_path.name}\n'
+        print_progress('================ 训练完成 ================\n'
+                       f'已完成回合： {progress.completed_episodes}/{len(jobs)}\n'
+                       f'PPO更新机会： {batch_total}/{batch_total}\n'
+                       f'实际PPO更新： {progress.ppo_updates}\n'
+                       f'检查点： {total_saved}/{checkpoint_total}\n'
+                       f'最终策略： {formal_policy.name}\n'
+                       f'续训检查点： {checkpoint_path.name}\n'
                        '=====================================================')
     else:
-        print_progress(f'[PAUSED] Episodes {progress.completed_episodes}/{end} | PPO Updates {progress.ppo_updates}'
-                       f' | Training Checkpoint {checkpoint_path}')
+        print_progress(f'[暂停] 回合 {progress.completed_episodes}/{end} | 已更新 {progress.ppo_updates}'
+                       f' | 检查点 {checkpoint_path}')
     return {'status': status, 'training_stage': progress.stage,
             'episode_count': progress.completed_episodes-starting_episode,
             'completed_training_episodes': progress.completed_episodes, 'planned_training_episodes': len(jobs),

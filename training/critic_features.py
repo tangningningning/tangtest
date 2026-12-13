@@ -1,4 +1,4 @@
-"""Frozen, TRAIN-only preprocessing for the centralized cache value function."""
+"""集中式缓存价值函数的冻结特征变换，统计量只来自 TRAIN。"""
 from hashlib import sha256
 import json
 import math
@@ -17,7 +17,7 @@ def digest(value):
 
 
 def layout(nodes, uavs, capacity):
-    """Each continuous kind shares one scale across equivalent nodes or task rows."""
+    """相同类型的节点或任务连续特征使用同一尺度。"""
     for node in nodes:
         for service in TASK_TYPES:
             yield f'{node}.cache.{service}', 'binary'
@@ -43,7 +43,7 @@ def layout(nodes, uavs, capacity):
 
 
 def expand_state(base, nodes, capacity, ema, triggered, remaining):
-    """Expand the original pre-action tuple. Padding is excluded from fitting and scaling."""
+    """展开动作前特征；填充行不参与拟合及缩放。"""
     start = len(nodes) * (len(TASK_TYPES) + 1)
     values = list(base[:start])
     for offset in range(start, start + 6 * capacity, 6):

@@ -1,10 +1,11 @@
-"""Train, validate and independently test the frozen Grid3 XY Informer."""
+"""使用冻结 Grid3 数据训练、验证及独立测试 XY Informer。"""
 from dataclasses import asdict, dataclass
 from pathlib import Path
 import argparse
 import json
 import math
 import random
+import sys
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
@@ -41,7 +42,7 @@ class TrainingParameters:
 
 
 class TrajectoryDataset(Dataset):
-    """Use one sample/normalization contract for all three source windows."""
+    """训练、验证、测试共用样本与归一化接口。"""
 
     def __init__(self, path, split, transform, calendar):
         self.history, self.future = read_arrays(path, split, calendar)
@@ -109,6 +110,14 @@ def dataset_artifacts(prepared):
             for role, item in prepared['arrays'].items()}
 
 
+def _training_progress(message):
+    """进度写到 stderr，不改变正式 JSON 或训练生命周期。"""
+    try:
+        print(message, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def select_device(name):
     device = torch.device(name)
     if device.type not in ('cpu', 'cuda') or (device.type == 'cuda' and not torch.cuda.is_available()):
@@ -131,13 +140,12 @@ def finite(value, name):
 
 @torch.inference_mode()
 def evaluate(model, loader, transform, device, seed):
-    """Measure normalized coordinate errors and displacement in metres."""
+    """计算标准化坐标误差与以米计的位移误差。"""
     model.eval()
     squared = absolute = displacement = final_displacement = 0.
     samples = steps = elements = 0
     cuda_devices = [device.index if device.index is not None else torch.cuda.current_device()] if device.type == 'cuda' else []
-    # ProbSparse samples indices even in eval mode. Use a fixed evaluation stream
-    # without changing the RNG used for subsequent optimizer steps.
+    # ProbSparse 在评价时仍抽样，使用独立固定随机流，不改变后续优化的随机状态。
     with torch.random.fork_rng(devices=cuda_devices):
         torch.random.default_generator.manual_seed(seed)
         if cuda_devices:
@@ -172,7 +180,7 @@ def evaluate(model, loader, transform, device, seed):
 
 
 def best_candidate(best, *, epoch, steps, validation, model):
-    # Stable tie break: retain the earliest checkpoint at equal validation MSE.
+    # 验证 MSE 相同时保留最早轮次。
     if best is None or validation['normalized_mse'] < best['validation']['normalized_mse']:
         return {'epoch': epoch, 'optimizer_steps': steps, 'validation': validation,
                 'state_dict': {name: value.detach().cpu().clone()
@@ -244,8 +252,7 @@ def train(prepared, device_name):
     output = prepared['output']
     output.parent.mkdir(parents=True, exist_ok=True)
     steps, completed_epochs, best = 0, 0, None
-    # Publish logs, model, checksums and completion status together by renaming
-    # a same-volume staging directory only after the entire run succeeds.
+    # 全程成功后，在同卷重命名暂存目录，一并发布日志、模型、校验和完成状态。
     with TemporaryDirectory(prefix='.informer-training-', dir=output.parent) as folder:
         staging = Path(folder) / 'informer'
         staging.mkdir()
@@ -278,6 +285,10 @@ def train(prepared, device_name):
                        'optimizer_steps': steps, 'device': str(device)}
                 log.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + '\n')
                 log.flush()
+                _training_progress(f'[Informer训练] 第 {epoch}/{prepared["parameters"].max_epochs} 轮'
+                      f' | 训练MSE {row["training_loss"]:.6f} | 验证MSE {validation["normalized_mse"]:.6f}'
+                      f' | ADE {validation["ade_m"]:.3f} m | FDE {validation["fde_m"]:.3f} m'
+                      f' | 累计优化器更新 {steps}')
         staged_weights = staging / FORMAL_INFORMER_CHECKPOINT
         save_checkpoint(staged_weights, best, prepared, completed_epochs=completed_epochs, optimizer_steps=steps)
         verified_checkpoint(staged_weights)
@@ -290,6 +301,8 @@ def train(prepared, device_name):
         if formal_training_issues(prepared):
             raise ValueError('Official Informer output path changed during training')
         staging.rename(output)
+    _training_progress(f'[训练完成] 共 {completed_epochs} 轮 | 最优第 {best["epoch"]} 轮'
+          f' | 最优验证MSE {best["validation"]["normalized_mse"]:.6f} | 模型：{prepared["weights_path"]}')
     return status
 
 
@@ -309,7 +322,7 @@ def test(prepared, device_name):
 
 
 def readiness(prepared, device_name):
-    # Exercise all three real artifact readers without model inference or training.
+    # 检查三个真实制品的读取，不执行模型推理或训练。
     counts = {role: len(make_dataset(prepared, role)) for role in ROLES}
     issues = formal_training_issues(prepared)
     select_device(device_name)

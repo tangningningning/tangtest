@@ -1,1 +1,1 @@
-"""Model 2 experiment assembly, execution and reporting."""
+"""模型二的实验装配、执行及结果汇总。"""

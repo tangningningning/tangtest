@@ -232,7 +232,7 @@ class SolverRegression(unittest.TestCase):
             self.assertEqual(result.status, 'snapshot_not_ready')
             self.assertEqual(result.work.kkt_evaluations, 0)
 
-        # All-cloud and mixed-KKT paths use the same per-task normalization and constraints.
+        # 纯 Cloud 与混合卸载均检查逐任务归一化及资源容量。
         no_services = replace(slot, cache_state={key: replace(cache,
             service_instances=dict.fromkeys(TASK_TYPES, 0)) for key, cache in slot.cache_state.items()})
         for state in (slot, no_services):
@@ -456,7 +456,7 @@ class CacheTriggerRegression(unittest.TestCase):
         topo, *_ = fixture()
         node = topo.rsus[0].node_id
         history = RSUServicePopularity(120, 1., strategy=NEAREST_COVERED_RSU)
-        # The one bounded source second has an unknown association, not a verified zero.
+        # 历史窗口唯一源秒的请求归属未决，不能当成已确认的零请求。
         undecided = RequestEvent('1:1', 'v1', 3, 1, 500., None, 'coverage_unknown', (node,))
         def slot(local, second):
             return replace(topo, slot=local, source_time_s=float(second))
@@ -623,6 +623,42 @@ class CacheTriggerRegression(unittest.TestCase):
 
 
 class TrainingArtifactRegression(unittest.TestCase):
+    def test_resume_requires_exact_committed_identity_and_accepts_complete_tail(self):
+        from copy import deepcopy
+        from training import mappo_checkpoint as ck
+        from training.batch_results import ATOMIC_BATCH_LAYOUT
+        from training.cache_lstm_mappo import CacheNetworks, NetworkParameters
+        from training.cache_mappo_training import CachePPOTrainer, PPOParameters
+
+        with torch.random.fork_rng(devices=[]):
+            net = CacheNetworks(('R',), (), NetworkParameters(4,4,1), topology_id='fixture')
+            trainer = CachePPOTrainer(net, PPOParameters(.2,.0002,.0003,1,1.,.5,.02),
+                                      dict.fromkeys(TASK_TYPES,1), {'R':2})
+            identity = {'grid3_dataset_id':'grid3_fixture', 'grid3_source_sha256':{'trajectory':'abc'},
+                        'code':{'module.py':'original'}, 'inputs':{}, 'jobs':[1,2,3,4,5], 'batch_size':4}
+            progress = dict(completed_episodes=5, ppo_updates=2, trained=True,
+                            training_split_ids=['fixture'], stage='completed')
+            payload = dict(kind='model2_mappo_training_boundary', schema_version=2,
+                           identity=deepcopy(identity), progress=progress, policy_fingerprint=net.fingerprint(),
+                           networks=net.state_dict(), actor_optimizers={'R':trainer.actor_optimizers['R'].state_dict()},
+                           critic_optimizer=trainer.critic_optimizer.state_dict(), random_state=ck._random_state(),
+                           log_boundary={'result_layout':ATOMIC_BATCH_LAYOUT,'run_id':'run','batch_id':'batch-2'})
+            commit = dict(run_id='run',batch_id='batch-2',policy_fingerprint=net.fingerprint(),
+                          **{k:progress[k] for k in ('completed_episodes','ppo_updates','stage')})
+            with (patch.object(ck,'selected_checkpoint',return_value=Path('unused.pt')),
+                  patch.object(ck.torch,'load',return_value=payload),
+                  patch.object(ck,'checkpoint_commit',return_value=commit) as check):
+                changed = {**identity,'code':{'module.py':'differs'}}
+                with self.assertRaisesRegex(ValueError,'identity mismatch'):
+                    ck.restore_training_checkpoint(Path('unused.pt'),changed,trainer)
+                check.assert_not_called()
+                restored = ck.restore_training_checkpoint(Path('unused.pt'),identity,trainer)
+                self.assertEqual(restored.completed_episodes,5)
+                self.assertEqual(restored.stage,'completed')
+                payload['log_boundary'] = {}
+                with self.assertRaisesRegex(ValueError,'atomic committed'):
+                    ck.restore_training_checkpoint(Path('unused.pt'),identity,trainer)
+
     def test_committed_log_reader_rejects_same_length_modified_record(self):
         from training.batch_results import (
             ATOMIC_BATCH_LAYOUT, CHECKPOINT_NAME, COMMIT_NAME, batch_directory,

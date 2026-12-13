@@ -52,8 +52,7 @@ def predicted_demand(slot,forecast,total_slots):
     if not rsus:raise ValueError('RSU statistical regions are required')
     mean_bits=sum(float(p)*task_parameters(f)[0] for f,p in zip(TASK_TYPES,ZIPF_PROBABILITIES))
     mean_cycles=sum(float(p)*task_parameters(f)[1] for f,p in zip(TASK_TYPES,ZIPF_PROBABILITIES))
-    # Validate complete paths once; any out-of-bounds point is excluded only from
-    # its prediction step, never replaced with a future observed position.
+    # 完整预测只校验一次；越界点仅从对应预测步排除，不用未来观测补值。
     for path in forecast.positions_by_vehicle.values():
         if len(path)!=8 or any(len(p)!=2 or not all(math.isfinite(v) for v in p) for p in path[:expected]):
             raise ValueError('Effective predictions must be finite over the complete evaluation window')
@@ -149,7 +148,7 @@ def stream_seed(master,*labels):
 
 
 def expected_scenario_delay(sums, counts):
-    """Equal-probability scenario expectation, each scenario normalized by its own tasks."""
+    """先在每个预测场景内按任务等权平均，再按场景等概率求期望。"""
     if (not sums or len(sums) != len(counts)
             or any(type(n) is not int or n <= 0 for n in counts)
             or any(not math.isfinite(value) or value < 0 for value in sums)):
@@ -275,7 +274,7 @@ class ForwardEvaluator:
             joint_trajectory(positions,targets,self.total_slots,self.slot.slot,self.motion,self.old_targets,self.demand.horizon))
         if not ok:raise MotionUnavailable(reason)
         p=self.parameters
-        # Geometry is invariant across scenarios for each candidate and prediction step.
+        # 同一候选和预测步的几何条件不随任务场景变化。
         geometries = {}
         link_geometry_cache, gain_cache = {}, {}
         scenario_sums=[]
@@ -426,9 +425,7 @@ class UAVTargetOptimizer:
         except EvaluationUnavailable as error:return fallback(str(error),'evaluation_unavailable')
         if isinstance(self.rounds,bool) or not isinstance(self.rounds,int) or self.rounds<1:return fallback('coordination_budget_missing','invalid_coordination_budget')
         candidates = candidate_targets(slot,demand,self.motion,old_targets)
-        # Exact per-UAV tracks are local to this decision. The joint validation
-        # result is passed directly to its evaluation; no full paths are kept
-        # in a second per-candidate cache.
+        # 单机精确轨迹只在本次决策复用；联合校验结果直接送评价，不为每个组合重复存路径。
         tracks, infeasible, seen, trials = {}, set(), set(), []
 
         def validate_target(target):

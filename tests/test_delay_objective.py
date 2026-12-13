@@ -1,4 +1,4 @@
-"""Targeted checks for the task-weighted objective and exact UAV search."""
+"""定向验证任务等权目标与精确 UAV 前瞻搜索。"""
 from dataclasses import replace
 from types import SimpleNamespace
 import math
@@ -16,7 +16,7 @@ from uav.uav_target_optimizer import expected_scenario_delay, EvaluationUnavaila
 
 class DelayObjectiveRegression(unittest.TestCase):
     def test_episode_task_weighting_and_event_gae(self):
-        # Slot means 1 and 3 with 1 and 3 tasks: task mean 2.5, slot mean 2.
+        # 两个时隙分别有 1 和 3 项任务，均值为 1 和 3：任务等权为 2.5，时隙等权为 2。
         means, counts = [1., 3.], [1, 3]
         rewards = [task_weighted_delay_reward(m, n, 4) for m, n in zip(means, counts)]
         self.assertEqual(math.fsum(rewards), -2.5)

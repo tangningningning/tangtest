@@ -38,14 +38,14 @@ def check_traffic(df):
     if (delta.time != 1).any():
         raise ValueError("同车重复记录或中途缺秒")
     step = np.hypot(delta.pos_x, delta.pos_y)
-    print('records, vehicles, seconds, last:', len(df), len(expected), len(online), online.iloc[-1])
-    print('step max, >9.01 m:', step.max(), (step > 9.01).sum())
+    print('记录数、车辆数、秒数、末秒在线数：', len(df), len(expected), len(online), online.iloc[-1])
+    print('最大单步位移及超过 9.01 m 的记录数：', step.max(), (step > 9.01).sum())
     if not (ROOT / 'cankao/DHMA-main' / CSV).exists():
-        print('online min/mean/max:', online.min(), online.mean(), online.max())
+        print('在线车辆最少/平均/最多：', online.min(), online.mean(), online.max())
         return
     ref = pd.read_csv(ROOT / 'cankao/DHMA-main' / CSV, usecols=['time'])
     ref_mean = ref.time.value_counts().reindex(range(1, SECONDS + 1), fill_value=0).mean()
-    print('online min/mean/max, DHMA mean, change %:', online.min(), online.mean(),
+    print('在线车辆最少/平均/最多、DHMA均值及变化百分比：', online.min(), online.mean(),
           online.max(), ref_mean, 100 * (online.mean() / ref_mean - 1))
 
 
@@ -53,14 +53,14 @@ def check_coverage(df):
     topology = build_baseline_environment_kwargs(ROOT)['topology'].require_complete()
     # 只平移原始车辆坐标，节点位置已经使用模型坐标系。
     x, y = (df[['pos_x', 'pos_y']].to_numpy() + topology.sumo_shift_xy_m).T
-    print('model x/y bounds:', x.min(), x.max(), y.min(), y.max())
+    print('模型坐标 x/y 范围（m）：', x.min(), x.max(), y.min(), y.max())
     count = np.zeros(len(df), dtype=int)
     for node in topology.rsus:
         nx, ny = node.position_xy_m
         covered = np.hypot(x - nx, y - ny) <= node.communication_radius_m
         count += covered
         print(node.node_id, covered.sum(), covered.sum() / SECONDS)
-    print('RSU multiplicity:', np.bincount(count))
+    print('车辆同时落入各数量 RSU 覆盖的计数：', np.bincount(count))
 
     def show(name, mask):
         print(name, mask.sum(), 100 * mask.mean(), '%')

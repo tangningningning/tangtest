@@ -9,12 +9,11 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from training.cache_lstm_mappo import node_demand_loads, service_report_totals, service_upload_costs, slot_local_reports
+from training.cache_lstm_mappo import service_report_totals, service_upload_costs, slot_local_reports
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import build_legal_node_sets
 from core.parameter_initialization import build_baseline_environment_kwargs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
-from simulation.cache_manager import service_supply_gap
 from experiments.system import grid3_episode_environment
 from preparation.prepare_task_arrivals import grid3_inputs
 from simulation.trajectory_replay import GRID3_SECONDS
@@ -26,12 +25,13 @@ from core.system_configuration import (
     validate_calibration_candidate, verify_reference_artifacts,
 )
 from simulation.task_generation import TASK_TYPES, task_parameters
-from uav.uav_mobility_controller import load_imbalance
 
 
 def load_inputs(project_root, config_path):
-    """Use only the frozen Grid3 trajectory/task pair and current physical parameters."""
+    """只读取冻结 Grid3 轨迹、任务及当前物理参数。"""
     root, docs, paths = load_configuration(project_root, config_path)
+    if paths['project'] != root / DEFAULT_PROJECT_CONFIG:
+        raise ConfigurationError('离线实验制备只接受唯一正式项目配置')
     inputs = grid3_inputs(root)
     data = docs['system']['data']
     if inputs['dataset_id'] != data['dataset_id']:
@@ -83,7 +83,7 @@ def verify_sources(inputs):
 
 
 def calibration_support(inputs, windows):
-    """Report actual frozen task support for explicitly chosen source windows."""
+    """统计显式指定的源秒窗口内各服务实际冻结任务量。"""
     count = Counter()
     seconds = 0
     for window in checked_calibration_windows(inputs, windows):
@@ -95,37 +95,6 @@ def calibration_support(inputs, windows):
     verify_sources(inputs)
     return dict(status='frozen_task_support_only', slots=seconds, tasks_by_service=dict(count),
                 source_windows=windows, generated_tasks=0, dataset_id=inputs['grid3']['dataset_id'])
-
-
-def summarize_reference_delays(slots):
-    """对同一组槽内完成秒数汇总 A、B、C 三种口径。"""
-    terms = {f: [] for f in TASK_TYPES}
-    for vehicle_count, delays_by_service in slots:
-        if (vehicle_count <= 0 or delays_by_service.keys() - terms.keys() or
-                sum(map(len, delays_by_service.values())) != vehicle_count):
-            raise ConfigurationError('Calibration delays must cover the entire positive slot task population')
-        for service, delays in delays_by_service.items():
-            if not delays or any(not math.isfinite(delay) or delay <= 0 for delay in delays):
-                raise ConfigurationError(f'Calibration requires positive completion seconds for service {service}')
-            terms[service].append((math.fsum(delays), len(delays), vehicle_count))
-
-    results = {}
-    for service, rows in terms.items():
-        if not rows:
-            raise ConfigurationError(f'Calibration has no samples for service {service}')
-        tasks = sum(n for _, n, _ in rows)
-        total = math.fsum(seconds for seconds, _, _ in rows)
-        slot_sum = math.fsum(seconds / n for seconds, n, _ in rows)
-        weighted_total = math.fsum(seconds / v for seconds, _, v in rows)
-        weighted_count = math.fsum(n / v for _, n, v in rows)
-        results[service] = dict(
-            tasks=tasks, service_slots=len(rows),
-            task_pooled_s=total / tasks,
-            equal_nonempty_slot_s=slot_sum / len(rows),
-            system_vehicle_weighted_s=weighted_total / weighted_count,
-            task_total_s=total, slot_mean_sum_s=slot_sum,
-            system_weighted_delay_s=weighted_total, system_weight=weighted_count)
-    return results
 
 
 def solve_reference_fixed_point(coefficients, *, tolerance=1e-11):
@@ -187,7 +156,7 @@ def _calibration_coefficients(slot, model, gains=None):
     return counts, terms, assignments
 
 
-def calibration_candidates(inputs, windows, *, ema_delta=None):
+def calibration_candidates(inputs, windows):
     """独立任务批次的三种自洽参考时延和同场景触发统计。"""
     windows = checked_calibration_windows(inputs, windows)
     kwargs = inputs['kwargs']
@@ -207,7 +176,6 @@ def calibration_candidates(inputs, windows, *, ema_delta=None):
     numerators = np.zeros((len(methods),size,size),dtype=np.float64)
     denominators = np.zeros((len(methods),size),dtype=np.float64)
     observed_windows = []
-    imbalance_observations, gap_terms, ground_terms = [], [], []
     for window in windows:
         seen = empty_slots = 0
         with open_input_window(inputs, window, urban) as env:
@@ -217,21 +185,10 @@ def calibration_candidates(inputs, windows, *, ema_delta=None):
                     empty_slots += 1
                     continue
                 gains = model.precompute_channel_gains(slot) if urban else None
-                counts, terms, assignments = _calibration_coefficients(slot,model,gains)
+                counts, terms, _ = _calibration_coefficients(slot,model,gains)
                 vehicles = len(slot.active_vehicle_ids)
                 if sum(counts) != vehicles:
                     raise ConfigurationError(f'Calibration task/vehicle mismatch at slot {slot.slot}')
-                if ema_delta is not None:
-                    potential = model.potential_solo_rates(slot,gains)
-                    loads = node_demand_loads(slot, assignments, env.step_length_s)
-                    imbalance_observations.append(load_imbalance(loads, loads))
-                    if urban:
-                        from network.urban_adaptation import ground_quality_gap
-                        seconds,_ = service_supply_gap(slot,potential)
-                        gap_terms.append(tuple(seconds[f]/vehicles for f in TASK_TYPES))
-                        ground_terms.append(ground_quality_gap(slot.active_vehicle_ids,slot.rsus,potential,
-                                            model.parameters.edge_bandwidth_hz_by_node,
-                                            model.parameters.max_spectral_efficiency_bps_hz))
                 observed = counts>0
                 equal_slot = np.divide(1.,counts,out=np.zeros(size),where=observed)
                 numerators += np.stack((terms,terms*equal_slot[:,None],terms/vehicles))
@@ -246,30 +203,6 @@ def calibration_candidates(inputs, windows, *, ema_delta=None):
         refs,steps,residual = solve_reference_fixed_point(numerator/denominator[:,None])
         candidates[method] = dict(seconds=dict(zip(TASK_TYPES,refs.tolist())),iterations=steps,
                                   maximum_log_residual=residual,denominator=denominator.tolist())
-    thresholds = None
-    if ema_delta is not None:
-        thresholds = dict(
-            ema_delta=ema_delta,
-            cache_trigger_granularity='node_service',
-            cache_trigger_strategy='node_service_unmet_demand_ema_v1',
-            unmet_demand_threshold=0.0,
-            rising_edge_only=False,
-            load_imbalance_threshold=calibration_quantile(imbalance_observations, 0.75))
-        if urban:
-            from network.urban_adaptation import centered_ema
-            reference = candidates['system_vehicle_weighted_s']['seconds']
-            raw_gap = np.asarray(gap_terms) @ (1/np.asarray([reference[f] for f in TASK_TYPES]))
-            active_slots = [window['active_slots'] for window in observed_windows]
-            boundaries = np.r_[0,np.cumsum(active_slots)]
-            gap = np.asarray([v for a,b in zip(boundaries[:-1],boundaries[1:]) for v in centered_ema(raw_gap[a:b],ema_delta)])
-            ground = [v for a,b in zip(boundaries[:-1],boundaries[1:]) for v in centered_ema(ground_terms[a:b],ema_delta)]
-            thresholds['supply_gap_threshold'] = calibration_quantile(gap,.75)
-            thresholds['ground_quality_gap_diagnostic_threshold'] = calibration_quantile(ground,.75)
-            eligible = np.ones(len(gap),dtype=bool)
-            eligible[boundaries[1:]-1] = False
-            supply = (gap > thresholds['supply_gap_threshold']['value'])[eligible]
-            thresholds['diagnostic_exceedance'] = dict(gap=float(supply.mean()),
-                eligible_slots=int(eligible.sum()),gap_count=int(supply.sum()))
     verify_sources(inputs)
     return dict(status='candidate_only_approval_required',formal_reference_frozen=False,
         topology_id=topology.topology_id,protocol=('nearest_legal_static_urban_orthogonal_kkt_self_consistent_abc_v1'
@@ -279,7 +212,7 @@ def calibration_candidates(inputs, windows, *, ema_delta=None):
             tasks_by_service=dict(zip(TASK_TYPES,denominators[0].astype(int).tolist())),
             service_slots=dict(zip(TASK_TYPES,denominators[1].astype(int).tolist()))),
         input_fingerprints={str(path):digest for path,digest in inputs['fingerprints'].items()},
-        candidates=candidates,event_thresholds=thresholds)
+        candidates=candidates,event_thresholds=None)
 
 
 def prepare_reference_candidate(inputs, config_path, windows):
@@ -305,18 +238,8 @@ def prepare_reference_candidate(inputs, config_path, windows):
     return result
 
 
-def calibration_quantile(values, probability):
-    """保存线性分位数、样本量及观测范围，拒绝空或非有限输入。"""
-    samples = np.asarray(values, dtype=np.float64)
-    if not len(samples) or not np.isfinite(samples).all():
-        raise ConfigurationError('Event threshold calibration requires finite, nonempty observations')
-    return dict(value=float(np.quantile(samples, probability, method='linear')),
-                quantile=probability, method='linear', samples=len(samples),
-                minimum=float(samples.min()), maximum=float(samples.max()))
-
-
 def publish_reference_calibration(inputs, config_path, approved_candidate_sha256):
-    """Only publish the explicitly approved reference times; never tune any trigger threshold."""
+    """只发布明确审批的参考时延，不调整触发阈值。"""
     root, project, path = read_project_config(inputs['root'], config_path)
     if path != root/DEFAULT_PROJECT_CONFIG:
         raise ConfigurationError('Use the unique formal configuration to publish calibration')
@@ -349,7 +272,7 @@ def publish_reference_calibration(inputs, config_path, approved_candidate_sha256
                 thresholds_changed=False)
 
 
-def summarize_training_reports(slots, node_ids, *, communication=None, references=None):
+def summarize_training_reports(slots, node_ids, *, communication, references):
     """为每节点的每槽服务总量流式计算总体均值和标准差。"""
     shape = (len(node_ids), 2, len(TASK_TYPES))
     mean, sum_of_squares = np.zeros(shape), np.zeros(shape)
@@ -358,12 +281,12 @@ def summarize_training_reports(slots, node_ids, *, communication=None, reference
     for slot in slots:
         if not slot.active_vehicle_ids or slot.coordinate_anomalies:
             raise ConfigurationError(f'Invalid node statistics slot: {slot.slot}')
-        potential = communication.potential_solo_rates(slot) if communication is not None else None
+        potential = communication.potential_solo_rates(slot)
         reports = slot_local_reports(slot,potential_rates=potential)
         if set(reports) != set(node_ids):
             raise ConfigurationError('Node statistics encountered a different edge topology')
         values = np.asarray([(service_upload_costs(n,reports[n],potential,references),service_report_totals(reports[n])[2])
-            if communication is not None else service_report_totals(reports[n])[1:] for n in node_ids],dtype=np.float64)
+            for n in node_ids],dtype=np.float64)
         count += 1
         valid = np.isfinite(values)
         observations += valid
@@ -374,8 +297,7 @@ def summarize_training_reports(slots, node_ids, *, communication=None, reference
         raise ConfigurationError('Node statistics require nonempty training snapshots')
     raw_scale = np.sqrt(sum_of_squares/np.maximum(observations,1))
     scale = np.where(raw_scale == 0, 1., raw_scale)
-    prefix = 'upload' if communication is not None else 'data'
-    result = {n:{prefix+'_mean':mean[i,0].tolist(),prefix+'_scale':scale[i,0].tolist(),
+    result = {n:{'upload_mean':mean[i,0].tolist(),'upload_scale':scale[i,0].tolist(),
                  'cycles_mean':mean[i,1].tolist(),'cycles_scale':scale[i,1].tolist()} for i,n in enumerate(node_ids)}
     return count, result
 
@@ -384,28 +306,25 @@ def prepare_cache_statistics(inputs):
     """在批准的静态初始几何上回放训练任务，沿用生产节点覆盖上报。"""
     docs, kwargs = inputs['docs'], inputs['kwargs']
     protocol = docs['cache'].get('training_feature_collection')
-    if (not isinstance(protocol, dict) or protocol.get('geometry') != 'fixed_initial_topology'
-        or not isinstance(protocol.get('approval_reference'), str) or not protocol['approval_reference'].strip()):
-        raise ConfigurationError('MAPPO statistics require an approved fixed_initial_topology collection protocol')
     topology = kwargs['topology']
     if any(u.fixed_altitude_m is None or u.max_3d_communication_distance_m is None for u in topology.uavs):
         raise ConfigurationError('MAPPO statistics require actual UAV altitude and three-dimensional communication range')
     splits = {s['id']: s for s in selected_splits(inputs, 'feature_statistics_training_split_ids', 'train')}
-    windows = cache_statistics_windows(docs['system'], splits, protocol)
-    quality = docs['cache'].get('state_feature_mode') == 'communication_quality_45'
-    model = references = None
-    if quality:
-        from core.parameter_initialization import TaskReferenceProvider
-        verify_reference_artifacts(inputs['root'], DEFAULT_PROJECT_CONFIG, topology.topology_id)
-        model = CommunicationModel(communication_parameters_for_topology(topology, docs['system']['communication'],project_root=inputs['root']))
-        references = TaskReferenceProvider(docs['uav']['forward_evaluation']['task_reference'],
-                                           require_lookahead=True).service_reference_times_s
-        if model.parameters.urban is None or references is None:
-            raise ConfigurationError('Quality statistics require approved urban channel and by-service reference values')
+    windows = cache_statistics_windows(splits, protocol)
+    if docs['cache'].get('state_feature_mode') != 'communication_quality_45':
+        raise ConfigurationError('正式 MAPPO 只使用 communication_quality_45')
+    from core.parameter_initialization import TaskReferenceProvider
+    verify_reference_artifacts(inputs['root'], DEFAULT_PROJECT_CONFIG, topology.topology_id)
+    model = CommunicationModel(communication_parameters_for_topology(
+        topology, docs['system']['communication'], project_root=inputs['root']))
+    references = TaskReferenceProvider(docs['uav']['forward_evaluation']['task_reference'],
+                                       require_lookahead=True).service_reference_times_s
+    if model.parameters.urban is None or references is None:
+        raise ConfigurationError('特征统计需要已批准的城市信道和逐服务参考时延')
 
     def read_slots():
         for _, start, end, _ in windows:
-            with open_input_window(inputs, (start, end), model.parameters.urban if model else None) as env:
+            with open_input_window(inputs, (start, end), model.parameters.urban) as env:
                 for _ in range(env.num_slots):
                     yield env.step()
 
@@ -421,8 +340,7 @@ def prepare_cache_statistics(inputs):
         source_hashes=inputs['manifest']['source_files_sha256'],
         collection=dict(protocol=protocol, windows=[list(w) for w in windows], base_slots=count,
                         split_manifest_sha256=inputs['fingerprints'][inputs['manifest_path']],
-                        **({'quality_basis': quality_statistics_basis(model, references)}
-                           if quality else {})))
+                        quality_basis=quality_statistics_basis(model, references)))
     return dict(statistics_by_node=stats, provenance=provenance,
                 source_code_sha256={p.relative_to(inputs['root']).as_posix(): digest
                                     for p, digest in inputs['fingerprints'].items() if p.suffix == '.py'},

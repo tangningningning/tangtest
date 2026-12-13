@@ -145,22 +145,21 @@ def print_progress(message):
 
 
 def _number(value, spec='.3f'):
-    return format(value, spec) if value is not None else 'n/a'
+    return format(value, spec) if value is not None else '无'
 
 
 def print_episode(number, total, summary):
-    heading = f'Episode {number:04d}/{total:04d}'
+    heading = f'[训练回合] {number:04d}/{total:04d}'
     if summary['status'] != 'completed':
-        reason = ' '.join(str(summary.get('reason', 'see diagnostics.jsonl')).splitlines())
-        print_progress(f'{heading} | {summary["status"]} | {reason}')
+        reason = ' '.join(str(summary.get('reason', '见 diagnostics.jsonl')).splitlines())
+        print_progress(f'{heading} | 未完成（{summary["status"]}） | {reason}')
         return
-    print_progress(f'{heading} | Reward: {summary["cumulative_reward"]:.3f}'
-                   f' | Delay: {summary["mean_completion_delay_s"]:.3f}s'
-                   f' | NormDelay: {summary["mean_task_weighted_normalized_delay"]:.3f}'
-                   f' | Hit: {summary["mean_actual_hit_rate"]:.2%}'
-                   f' | Cache: {summary["cache_configuration_changes"]}'
-                   f' | UAV: {summary["uav_events"]}'
-                   f' | Time: {summary["episode_wall_seconds"]:.2f}s')
+    print_progress(f'{heading} | 平均归一化时延 {summary["mean_task_weighted_normalized_delay"]:.3f}'
+                   f' | 平均任务完成时延 {summary["mean_task_weighted_completion_delay_s"]:.3f} s'
+                   f' | 累计奖励 {summary["cumulative_reward"]:.3f} | 缓存命中率 {summary["mean_actual_hit_rate"]:.2%}'
+                   f' | 缓存事件 {summary.get("cache_events", 0)} / 实际更新 {summary["cache_configuration_changes"]}'
+                   f' | UAV负载触发 {summary["uav_events"]} | 任务 {summary["tasks_evaluated"]}'
+                   f' | 耗时 {summary["episode_wall_seconds"]:.2f} s')
 
 
 def system_summary(outcomes):
@@ -186,23 +185,24 @@ def system_summary(outcomes):
     updates = sum(s['cache_configuration_changes'] for s in summaries)
     controls = sum(s['uav_events'] for s in summaries)
     return (
-        f'TRAIN | CPU allocated RSU/UAV/Cloud {"/".join(cpu)} | BW allocated Edge/Cloud uplink {edge}/{cloud}'
-        f' | UAV mean {_number(distance, ".2f")}m/{_number(energy_mean, ".2f")}J'
-        f' | Cache {updates} | Control {controls}'
+        f'[批次统计] CPU 分配 RSU/UAV/Cloud {"/".join(cpu)} | 带宽分配 边缘/Cloud {edge}/{cloud}'
+        f' | UAV 平均 {_number(distance, ".2f")}m/{_number(energy_mean, ".2f")}J'
+        f' | 缓存更新 {updates} | UAV事件 {controls}'
     )
 
 
 def print_ppo(number, total, metrics):
-    heading = f'PPO Update {number:03d}/{total:03d}'
+    heading = f'[PPO更新] 批次 {number:03d}/{total:03d} | 累计更新 {metrics["ppo_update_count"]}'
     if metrics['skipped']:
-        reason = metrics.get('reason') or f'{metrics.get("event_count", 0)} cache events'
-        print_progress(f'{heading} | Skipped: {reason} | Applied Updates: {metrics["ppo_update_count"]}')
+        reason = metrics.get('reason') or f'{metrics.get("event_count", 0)} 个缓存事件'
+        print_progress(f'{heading} | 跳过：{reason}')
         return
     last = metrics['epochs'][-1]
     policy_losses = list(last['actor_losses'].values())
-    print_progress(f'{heading} | Actor Loss: {_number(mean(policy_losses) if policy_losses else None, ".4f")}'
-                   f' | Critic Loss: {last["critic_loss"]:.4f}'
-                   f' | KL Mean/Max: {last["approximate_kl"]:.6f}'
+    print_progress(f'{heading} | 缓存事件 {metrics["event_count"]} | 有效Actor样本 {metrics["actor_valid_samples_total"]}'
+                   f' | Actor损失 {_number(mean(policy_losses) if policy_losses else None, ".4f")}'
+                   f' | Critic损失 {last["critic_loss"]:.4f}'
+                   f' | 近似KL 均值/最大 {last["approximate_kl"]:.6f}'
                    f'/{max(last["approximate_kl_by_node"].values(), default=0.):.6f}'
-                   f' | EV: {_number(last["explained_variance"], ".4f")}'
-                   f' | Epochs: {metrics["actual_ppo_epochs"]}')
+                   f' | 价值解释方差 {_number(last["explained_variance"], ".4f")}'
+                   f' | 实际更新轮数 {metrics["actual_ppo_epochs"]}')

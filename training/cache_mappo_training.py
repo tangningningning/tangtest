@@ -125,9 +125,7 @@ class CacheEpisodeRunner:
         self.cache_signal = None
         self.communication = communication
         self.service_references = service_references
-        self.channel_observation = (any('upload_mean' in stat for stat in self.statistics.values())
-                                    or (communication is not None and communication.quality_gate))
-        if communication is None or (self.channel_observation and service_references is None):
+        if communication is None or service_references is None:
             raise ValueError('Communication-aware observation requires the active channel and per-service references')
         self.pending = None
         self._settled_hit_rates = None
@@ -149,7 +147,7 @@ class CacheEpisodeRunner:
         ema_before_observation = dict(self.local_unmet_ema)
         counts = observe_local_unmet_demand(slot, potential, self.local_unmet_ema,
                                             self.trigger.ema_delta)
-        observation_rates = potential if self.channel_observation else None
+        observation_rates = potential
         inputs = slot_local_inputs(slot, self.loads, self.statistics,
                                    potential_rates=observation_rates,references=self.service_references)
         with torch.no_grad():
@@ -208,7 +206,7 @@ class CacheEpisodeRunner:
                     slot, actual_added = self.environment.apply_cache_event(slot, vectors)
                     if actual_added != added or slot.cache_state != preview.cache_state:
                         raise ValueError('Committed cache differs from the evaluated proposal')
-                    # Reconcile the same observation against the accepted deployment, not a second EMA step.
+                    # 对已接受的部署重算同一观测，不把同一时隙作为第二次 EMA 更新。
                     observe_local_unmet_demand(
                         slot, potential, self.local_unmet_ema, self.trigger.ema_delta,
                         baseline_ema=ema_before_observation, reset_satisfied=True)
@@ -305,7 +303,14 @@ def validate_lambda_gae(value):
         raise ValueError('lambda_gae must be explicitly configured in [0,1]')
 
 
-def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False, *, entropy_by_node=None, nodes=None):
+def replay_candidates(episode, nodes, sizes, capacities):
+    """动作可行域由采集时记录的动作前部署与触发集合唯一确定。"""
+    return {(event.slot, node): feasible_cache_actions(sizes, capacities[node], event.previous_cache[node],
+                                                        event.triggered_services[node])
+            for event in episode.events for node in nodes}
+
+
+def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False, *, entropy_by_node=None, nodes=None, candidates_by_event=None):
     """从零状态重算完整循环计算图，保持已采样动作不变。"""
     if not episode.terminal:
         raise ValueError('Need a complete terminal episode')
@@ -326,8 +331,9 @@ def replay_episode(networks, episode, sizes, capacities, verify_old_hidden=False
                     raise ValueError('Stored hidden/memory state differs from old-policy replay')
             if index in events:
                 event = events[index]
-                candidates = feasible_cache_actions(sizes, capacities[node], event.previous_cache[node],
-                                                    event.triggered_services[node])
+                candidates = (candidates_by_event[index, node] if candidates_by_event is not None else
+                    feasible_cache_actions(sizes, capacities[node], event.previous_cache[node],
+                                           event.triggered_services[node]))
                 _, logp, masks = actor.configuration(state[0], candidates, event.actions[node])
                 if masks != event.masks[node]:
                     raise ValueError('Recorded action-prefix masks cannot be restored')
@@ -372,7 +378,7 @@ class TrainingSchedule:
 
 
 def value_statistics(values, targets):
-    """Paired scalar team values, one per event. Constant returns have undefined EV."""
+    """每个事件有一对集中价值估计和目标；目标恒定时解释方差无定义。"""
     values, targets = values.detach().double(), targets.detach().double()
     if (values.ndim != 1 or values.shape != targets.shape or not values.numel()
             or not torch.isfinite(values).all() or not torch.isfinite(targets).all()):
@@ -406,14 +412,15 @@ class CachePPOTrainer:
         if any(vars(e).get('training_semantics') != CACHE_TRAINING_SEMANTICS for e in episodes):
             raise ValueError('Legacy Monte Carlo rollouts cannot be used as event-GAE training data')
         count = sum(len(e.events) for e in episodes)
+        domains = tuple(replay_candidates(episode, self.networks.node_ids, self.sizes, self.capacities)
+                        for episode in episodes)
         valid_masks = tuple({node: tuple(
-            len(feasible_cache_actions(self.sizes, self.capacities[node], event.previous_cache[node],
-                                       event.triggered_services[node])) > 1
+            len(domain[event.slot, node]) > 1
             and any(mask == (True, True) for mask in event.masks[node])
             and math.isfinite(event.old_log_probabilities[node])
             and event.old_log_probabilities[node] < 0.
             for event in episode.events)
-            for node in self.networks.node_ids} for episode in episodes)
+            for node in self.networks.node_ids} for episode, domain in zip(episodes, domains, strict=True))
         actor_samples = {node: sum(sum(mask[node]) for mask in valid_masks)
                          for node in self.networks.node_ids}
         actor_episode_coverage = {node: sum(any(mask[node]) for mask in valid_masks)
@@ -433,12 +440,13 @@ class CachePPOTrainer:
         # 修改任何参数前先核对采集动作的概率。
         initial_kl = {node: [] for node in self.networks.node_ids}
         with torch.no_grad():
-            for episode, valid in zip(episodes, valid_masks):
+            for episode, valid, domain in zip(episodes, valid_masks, domains, strict=True):
                 for event in episode.events:
                     value = float(self.networks.critic(event.global_state))
                     if not math.isclose(value,event.old_value,abs_tol=1e-5,rel_tol=1e-5):
                         raise ValueError('Old Critic value does not match frozen pre-action state')
-                replayed = replay_episode(self.networks, episode, self.sizes, self.capacities, True)
+                replayed = replay_episode(self.networks, episode, self.sizes, self.capacities, True,
+                                          candidates_by_event=domain)
                 for node in self.networks.node_ids:
                     for index, (logp, event) in enumerate(zip(replayed[node], episode.events)):
                         if not math.isclose(float(logp), event.old_log_probabilities[node], abs_tol=1e-5, rel_tol=1e-5):
@@ -461,11 +469,11 @@ class CachePPOTrainer:
         normalized_advantages = [value for values, masks in zip(normalized_targets, valid_masks)
                                  for index, value in enumerate(values)
                                  if any(masks[node][index] for node in self.networks.node_ids)]
+        normalized_mean = math.fsum(normalized_advantages)/len(normalized_advantages) if normalized_advantages else 0.
         advantage_statistics = {
             'raw_mean': advantage_mean, 'raw_std': advantage_std,
-            'normalized_mean': (math.fsum(normalized_advantages)/len(normalized_advantages)
-                                if normalized_advantages else 0.),
-            'normalized_std': (math.sqrt(math.fsum((value-math.fsum(normalized_advantages)/len(normalized_advantages))**2
+            'normalized_mean': normalized_mean,
+            'normalized_std': (math.sqrt(math.fsum((value-normalized_mean)**2
                                            for value in normalized_advantages)/len(normalized_advantages))
                                if normalized_advantages else 0.),
             'valid_event_count': len(raw_advantages), 'near_zero_variance': advantage_std <= 1e-8}
@@ -483,8 +491,8 @@ class CachePPOTrainer:
         for _ in range(self.parameters.epochs):
             entropies = {node: [] for node in self.networks.node_ids}
             replayed = [
-                replay_episode(self.networks, episode, self.sizes, self.capacities, entropy_by_node=entropies, nodes=active_nodes)
-                for episode in episodes
+                replay_episode(self.networks, episode, self.sizes, self.capacities, entropy_by_node=entropies, nodes=active_nodes, candidates_by_event=domain)
+                for episode, domain in zip(episodes, domains, strict=True)
             ]
             actor_losses = {}
             actor_gradient_norms = {}
@@ -523,8 +531,9 @@ class CachePPOTrainer:
             critic_loss, critic_norm = self.critic_step(episodes, targets)
             ratio_max_by_node, ratio_p95_by_node, episode_kl_by_node = {}, {}, {}
             with torch.no_grad():
-                post_replayed = [replay_episode(self.networks, episode, self.sizes, self.capacities, nodes=active_nodes)
-                                 for episode in episodes]
+                post_replayed = [replay_episode(self.networks, episode, self.sizes, self.capacities, nodes=active_nodes,
+                                                candidates_by_event=domain)
+                                 for episode, domain in zip(episodes, domains, strict=True)]
                 for node in self.networks.node_ids:
                     if node not in active_nodes:
                         cached = final_actor_stats.get(node, {})
@@ -541,16 +550,18 @@ class CachePPOTrainer:
                     ratios = log_ratios.exp()
                     if not bool(torch.isfinite(ratios).all()):
                         raise ValueError(f'Non-finite post-update policy ratio for {node}')
-                    approximate_kl_by_node[node] = float((ratios-1-log_ratios).mean())
-                    episode_kl_by_node[node] = [float((torch.stack(values).exp()-1-torch.stack(values)).mean())
-                                                for values in per_episode_log_ratios if values]
+                    kl_terms = ratios-1-log_ratios
+                    approximate_kl_by_node[node] = float(kl_terms.mean())
+                    stacked = (torch.stack(values) for values in per_episode_log_ratios if values)
+                    episode_kl_by_node[node] = [float((row.exp()-1-row).mean()) for row in stacked]
                     clip_fraction_by_node[node] = float(((ratios-1).abs() > self.parameters.clip_epsilon).float().mean())
                     ratio_max_by_node[node] = float(ratios.max())
                     ratio_p95_by_node[node] = float(torch.quantile(ratios, .95))
                     final_actor_stats.setdefault(node, {})['kl_standard_error'] = (
-                        float((ratios-1-log_ratios).std(unbiased=True)/math.sqrt(len(ratios)))
+                        float(kl_terms.std(unbiased=True)/math.sqrt(len(ratios)))
                         if len(ratios) > 1 else None)
-                explained_variance = self._critic_statistics(episodes, targets)['explained_variance']
+                critic_after = self._critic_statistics(episodes, targets)
+                explained_variance = critic_after['explained_variance']
             entropy_by_node = {node: (math.fsum(values)/len(values) if values else
                                      final_actor_stats.get(node, {}).get('entropy', 0.))
                                for node, values in entropies.items()}
@@ -590,7 +601,6 @@ class CachePPOTrainer:
                 }
             stopped_nodes.update(stop_actors)
             active_nodes.difference_update(stop_actors)
-        critic_after = self._critic_statistics(episodes, targets)
         return {'skipped': False, 'event_count': count, **sample_counts,
                 'advantage_statistics': advantage_statistics,
                 'critic_before': critic_before, 'critic_after': critic_after,
