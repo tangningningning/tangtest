@@ -427,183 +427,67 @@ class TrainingArtifactRegression(unittest.TestCase):
 
 
 class CalibrationFingerprintRegression(unittest.TestCase):
-    def candidate_fixture(self):
-        from core.project_configuration import DEFAULT_PROJECT_CONFIG, file_hash
-        from core.system_configuration import (
-            CALIBRATION_CANDIDATE_SCHEMA, calibration_candidate_paths, calibration_protocol,
-        )
-        from preparation.prepare_run_inputs import prepare_reference_candidate
+    def test_grid3_calibration_binds_source_windows_and_approval(self):
+        from core import system_configuration as cfg
+        from core.project_configuration import calibration_basis_sha256, file_hash
 
-        project = json.loads((Path(__file__).resolve().parents[1] / DEFAULT_PROJECT_CONFIG).read_bytes())
-        runtime = project['runtime']
-        settings = runtime['reference_calibration']
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        project_path = root / DEFAULT_PROJECT_CONFIG
-        project_path.parent.mkdir()
-        project_path.write_text(json.dumps(project), encoding='utf-8')
-        paths = calibration_candidate_paths(root, project_path, project, CALIBRATION_CANDIDATE_SCHEMA)
-        for name, path in paths.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(name, encoding='utf-8')
-        task_path = root / settings['frozen_task_manifest_path']
-        records = root / settings['frozen_task_records_path']
-        frozen = {'status': 'frozen', 'dataset_id': runtime['data']['dataset_id'],
-                  'task_seed': settings['task_seed'], 'windows': [], 'actual_task_count': 10,
-                  'tasks_by_service': {}, 'service_slots': {}, 'canonical_task_batch_sha256': file_hash(records),
-                  'split_manifest_sha256': file_hash(root / runtime['data']['split_manifest_path'])}
-        task_path.write_text(json.dumps(frozen), encoding='utf-8')
-        topology_id = 'fixture-topology'
-        result = {
-            'status': 'candidate_only_approval_required', 'formal_reference_frozen': False,
-            'topology_id': topology_id, 'protocol': calibration_protocol(project),
-            'calibration_task_manifest': dict(frozen, task_seed_candidate=settings['task_seed']),
-            'candidates': {method: {'seconds': dict.fromkeys(map(str, TASK_TYPES), 1.)}
-                           for method in ('task_pooled_s', 'equal_nonempty_slot_s', 'system_vehicle_weighted_s')},
-            'event_thresholds': dict(
-                {name: {'value': .5} for name in ('load_imbalance_threshold',
-                 'supply_gap_threshold', 'ground_quality_gap_diagnostic_threshold')},
-                ema_delta=project['cache_mappo']['trigger']['ema_delta'],
-                cache_trigger_granularity='node_service',
-                cache_trigger_strategy='node_service_unmet_demand_ema_v1',
-                unmet_demand_threshold=0.0, rising_edge_only=False),
-        }
-        original_config_digest = file_hash(project_path)
-        inputs = {'root': root, 'manifest': {'dataset_id': frozen['dataset_id']},
-                  'fingerprints': {project_path: original_config_digest},
-                  'kwargs': {'topology': SimpleNamespace(topology_id=topology_id)}}
-        with (patch('preparation.prepare_run_inputs.calibration_candidates', return_value=result),
-              patch('preparation.prepare_run_inputs.subprocess.run', side_effect=[
-                  SimpleNamespace(stdout='a' * 40), SimpleNamespace(stdout='')])):
-            candidate = prepare_reference_candidate(inputs, project_path, settings['task_seed'])
-        return root, project_path, project, inputs, candidate
+        project = json.loads((Path(__file__).resolve().parents[1] / cfg.DEFAULT_PROJECT_CONFIG).read_bytes())
+        dataset = project['runtime']['data']['dataset_id']
+        refs = {str(i): float(i) for i in TASK_TYPES}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root/'trajectory.csv'
+            source.write_text('fixture', encoding='utf-8')
+            source_hash = file_hash(source)
+            inputs = dict(dataset_id=dataset, source_files_sha256={'trajectory': source_hash},
+                          fingerprints={source: source_hash})
+            candidate = dict(schema_version=cfg.CALIBRATION_CANDIDATE_SCHEMA, dataset_id=dataset,
+                topology_id='fixture-topology', aggregation='system_vehicle_weighted_s',
+                protocol=cfg.calibration_protocol(project), calibration_id='grid3-reference-fixture',
+                calibration_basis_sha256=calibration_basis_sha256(project), grid3_source_sha256=inputs['source_files_sha256'],
+                source_windows=[[100,102]], input_fingerprints={'trajectory.csv':source_hash},
+                candidates={key:{'seconds':refs} for key in
+                            ('task_pooled_s','equal_nonempty_slot_s','system_vehicle_weighted_s')})
+            published = root/'candidate.json'
+            published.write_text(json.dumps(candidate), encoding='utf-8')
+            project_path = root/cfg.DEFAULT_PROJECT_CONFIG
+            settings = project['runtime']['reference_calibration']
+            settings.update(candidate_manifest_path=published.name, current_calibration_id=candidate['calibration_id'],
+                            approved_candidate_sha256=file_hash(published))
+            project['uav_control']['forward_evaluation']['task_reference']['by_service_s'] = refs
 
-    def test_candidate_tracks_calibration_inputs_and_preserves_configuration_provenance(self):
-        from core.project_configuration import DEFAULT_PROJECT_CONFIG, file_hash
-        from core.system_configuration import CALIBRATION_CANDIDATE_SCHEMA, ConfigurationError, validate_calibration_candidate
+            def verify():
+                return cfg.verify_reference_artifacts(root, project_path, 'fixture-topology', project=project)
 
-        root, project_path, project, inputs, candidate = self.candidate_fixture()
-        original_config_digest = inputs['fingerprints'][project_path]
-        runtime = project['runtime']
-        settings = runtime['reference_calibration']
-        topology_id = candidate['topology_id']
-        task_path = root / settings['frozen_task_manifest_path']
-        records = root / settings['frozen_task_records_path']
-        self.assertEqual(candidate['schema_version'], CALIBRATION_CANDIDATE_SCHEMA)
-        self.assertEqual(candidate['current_inputs']['configuration_sha256'], original_config_digest)
-        for name in (DEFAULT_PROJECT_CONFIG, project['experiment']['ga_selection']['source_path'],
-                     '模型2.pdf', 'optimization/offloading_ga.py'):
-            self.assertNotIn(name, candidate['input_fingerprints'])
+            with (patch.object(cfg, 'grid3_inputs', return_value=inputs),
+                  patch.object(cfg, 'calibration_candidate_paths', return_value={'trajectory.csv': source})):
+                self.assertEqual(verify(), (published,))
+                settings['approved_candidate_sha256'] = '0'*64
+                with self.assertRaisesRegex(cfg.ConfigurationError, 'SHA256'):
+                    verify()
+                candidate['dataset_id'] = 'A1_10h_legacy'
+                published.write_text(json.dumps(candidate), encoding='utf-8')
+                settings['approved_candidate_sha256'] = file_hash(published)
+                with self.assertRaisesRegex(cfg.ConfigurationError, 'matching Grid3'):
+                    verify()
 
-        runtime['policy']['checkpoint_path'] = 'results/fixture.pt'
-        runtime['execution']['output_directory'] = 'results/another_run'
-        project_path.write_text(json.dumps(project, indent=2), encoding='utf-8')
-        self.assertNotEqual(file_hash(project_path), original_config_digest)
-        with patch('core.system_configuration.file_hash', wraps=file_hash) as digest:
-            validate_calibration_candidate(root, project_path, project, topology_id, candidate)
-        files_read = [call.args[0] for call in digest.call_args_list]
-        self.assertNotIn(project_path, files_read)
-        self.assertEqual(files_read.count(records), 1)
+    def test_checkpoint_requires_exact_grid3_data_identity(self):
+        from training.mappo_checkpoint import require_grid3_checkpoint_identity
 
-        for path in (records, task_path, root / 'network/communication_model.py'):
-            with self.subTest(path=path):
-                content = path.read_bytes()
-                path.write_bytes(content + b'\n')
-                with self.assertRaisesRegex(ConfigurationError, 'input fingerprints differ'):
-                    validate_calibration_candidate(root, project_path, project, topology_id, candidate)
-                path.write_bytes(content)
-        runtime['communication']['max_spectral_efficiency_bps_hz'] -= .25
-        with self.assertRaisesRegex(ConfigurationError, 'differs from the active dataset'):
-            validate_calibration_candidate(root, project_path, project, topology_id, candidate)
-
-    def test_runtime_checks_shared_input_once_and_rechecks_at_next_boundary(self):
-        from core.system_configuration import ConfigurationError, _verify_input_fingerprints
-
-        path = Path('shared.py')
-        prepared = {'input_fingerprints': {path: 'original'},
-                    'training_source_files': {'code:shared.py': {'path': path, 'sha256': 'original'}}}
-        with patch('core.system_configuration.file_hash', side_effect=['original', 'changed']) as digest:
-            _verify_input_fingerprints(prepared)
-            digest.assert_called_once_with(path)
-            with self.assertRaisesRegex(ConfigurationError, 'input fingerprint changed'):
-                _verify_input_fingerprints(prepared)
-        prepared['training_source_files']['code:shared.py']['sha256'] = 'different'
-        with patch('core.system_configuration.file_hash', return_value='original') as digest:
-            with self.assertRaisesRegex(ConfigurationError, 'runtime source fingerprint changed'):
-                _verify_input_fingerprints(prepared)
-            digest.assert_called_once_with(path)
-
-    def test_urban_publication_uses_only_approved_candidate_and_explicit_trigger_rule(self):
-        from core.project_configuration import file_hash
-        from core.system_configuration import (
-            CALIBRATION_PUBLICATION_CONFIG, ConfigurationError, verify_reference_artifacts,
-        )
-        from preparation.prepare_run_inputs import publish_reference_calibration
-
-        policy = "node-service-unmet-demand"
-        root, project_path, project, inputs, candidate = self.candidate_fixture()
-        settings = project['runtime']['reference_calibration']
-        directory = root / settings['output_directory']
-        candidate_path = root / settings['candidate_manifest_path']
-        candidate_path.write_text(json.dumps(candidate), encoding='utf-8')
-        digest = file_hash(candidate_path)
-        original = project_path.read_bytes()
-        task_source = root / settings['frozen_task_manifest_path']
-        original_tasks = task_source.read_bytes()
-        parameters = dict(publish_urban=True, approved_candidate_sha256=digest, cache_trigger_policy=policy)
-
-        with patch('preparation.prepare_run_inputs.calibration_candidates', side_effect=AssertionError):
-            with self.assertRaisesRegex(ConfigurationError, 'approved candidate SHA256 and cache trigger policy'):
-                publish_reference_calibration(inputs, project_path, publish_urban=True)
-            with self.assertRaisesRegex(ConfigurationError, 'approved candidate SHA256 and cache trigger policy'):
-                publish_reference_calibration(inputs, project_path,
-                    **dict(parameters, cache_trigger_policy='hit-or-gap-rising-edge'))
-            with self.assertRaisesRegex(ConfigurationError, 'candidate SHA256 does not match'):
-                publish_reference_calibration(inputs, project_path, **dict(parameters, approved_candidate_sha256='0'*64))
-            self.assertEqual(project_path.read_bytes(), original)
-            self.assertFalse((directory / 'calibration_manifest.json').exists())
-
-            with patch.object(Path, 'replace', side_effect=PermissionError('fixture interrupted registration')):
-                with self.assertRaisesRegex(PermissionError, 'interrupted registration'):
-                    publish_reference_calibration(inputs, project_path, **parameters)
-            self.assertEqual(project_path.read_bytes(), original)
-            self.assertFalse(project_path.with_suffix('.json.pending').exists())
-            with self.assertRaisesRegex(ConfigurationError, '(approved policy|calibration artifacts)'):
-                verify_reference_artifacts(root, project_path, candidate['topology_id'])
-            publication = publish_reference_calibration(inputs, project_path, **parameters)
-            self.assertEqual(publication['configuration_sha256'], file_hash(project_path))
-
-        updated = json.loads(project_path.read_bytes())
-        trigger = updated['cache_mappo']['trigger']
-        self.assertIs(trigger['rising_edge_only'], False)
-        self.assertIsNone(trigger['supply_gap_threshold'])
-        self.assertEqual(trigger['granularity'], 'node_service')
-        self.assertEqual(trigger['strategy'], 'node_service_unmet_demand_ema_v1')
-        self.assertNotIn('service_hit_thresholds', trigger)
-        self.assertEqual(task_source.read_bytes(), original_tasks)
-        self.assertEqual(file_hash(candidate_path), digest)
-        self.assertEqual((directory / CALIBRATION_PUBLICATION_CONFIG).read_bytes(), project_path.read_bytes())
-        fingerprints = {}
-        verify_reference_artifacts(root, project_path, candidate['topology_id'], fingerprints=fingerprints)
-        self.assertEqual(fingerprints[candidate_path], digest)
-        self.assertIn(directory / CALIBRATION_PUBLICATION_CONFIG, fingerprints)
-        self.assertNotIn(project_path, fingerprints)
-
-        updated['runtime']['policy']['checkpoint_path'] = 'results/fixture.pt'
-        verify_reference_artifacts(root, project_path, candidate['topology_id'], project=updated)
-        updated['cache_mappo']['trigger']['rising_edge_only'] = True
-        with self.assertRaisesRegex(ConfigurationError, 'differs from the approved policy'):
-            verify_reference_artifacts(root, project_path, candidate['topology_id'], project=updated)
-        candidate_path.write_bytes(candidate_path.read_bytes() + b' ')
-        with self.assertRaisesRegex(ConfigurationError, 'candidate SHA256 does not match'):
-            verify_reference_artifacts(root, project_path, candidate['topology_id'])
+        current = {'grid3_dataset_id':'grid3_fixture', 'grid3_source_sha256':{'task_records':'new'}}
+        require_grid3_checkpoint_identity(current, current)
+        for old in ({}, {**current, 'grid3_source_sha256':{'task_records':'old'}}):
+            with self.assertRaisesRegex(ValueError, 'Grid3 data identity mismatch'):
+                require_grid3_checkpoint_identity(old, current)
 
 
 class ReadOnlyA1Regression(unittest.TestCase):
     def test_check_inputs_accepts_different_generator_without_executing_it(self):
-        generator = importlib.import_module(
-            'data.sumo.scenario_A_3x3.traffic.A1_10h.scripts.generate_A1_10h')
+        try:
+            generator = importlib.import_module(
+                'data.sumo.scenario_A_3x3.traffic.A1_10h.scripts.generate_A1_10h')
+        except ModuleNotFoundError:
+            self.skipTest('A1 generation archived in the historical checkout')
         try:
             original = generator.required_inputs(generator.STABLE)
         except FileNotFoundError as error:

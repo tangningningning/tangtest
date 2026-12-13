@@ -96,6 +96,8 @@ def training_identity(settings, source_files, rollout_workers):
     root = settings['root']
     return {
         **settings.get('critic_initialization', {}),
+        'grid3_dataset_id': settings['grid3_inputs']['dataset_id'],
+        'grid3_source_sha256': settings['grid3_inputs']['source_files_sha256'],
         'inputs': {path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path): digest
                    for path, digest in settings['input_fingerprints'].items()},
         'code': {key: item['sha256'] for key, item in source_files.items() if key.startswith('code:')},
@@ -127,6 +129,7 @@ def create_critic_initialization(validation, source, features, directory):
     commit = checkpoint_commit(source)
     old = torch.load(source, map_location='cpu', weights_only=True)
     identity = training_identity(p, {}, 1)
+    require_grid3_checkpoint_identity(old.get('identity'), identity)
     if (validation.mode != 'train' or old['kind'] != 'model2_mappo_training_boundary'
             or old['identity']['inputs'] != identity['inputs']
             or any(old['progress'][k] != commit[k] for k in ('completed_episodes', 'ppo_updates', 'stage'))
@@ -152,6 +155,7 @@ def create_critic_initialization(validation, source, features, directory):
     torch.manual_seed(seed)
     trainer = system.make_trainer()
     manifest = dict(**init, inputs=identity['inputs'], topology_id=p['topology_id'],
+                    grid3_dataset_id=identity['grid3_dataset_id'], grid3_source_sha256=identity['grid3_source_sha256'],
                     source_policy_fingerprint=old['policy_fingerprint'], fresh_training_seed=seed,
                     progress=vars(TrainingProgress()), policy_fingerprint=system.networks.fingerprint(),
                     ppo=vars(p['ppo']), batch_size=identity['batch_size'],
@@ -183,11 +187,9 @@ def critic_initialization_from(metadata):
 def warm_start_sources(settings):
     """Pin the runtime sources and verify the two frozen CSV files behind the episode inputs."""
     root = settings['root']
-    counts = settings['vehicle_counts_path']
-    trajectory = counts.parents[1] / 'trajectories' / 'vehicle_trajectories_10h.csv'
-    for key, path in (('vehicle_count', counts), ('trajectory', trajectory)):
-        if sha256_file(path) != settings['manifest']['source_files_sha256'][key]:
-            raise ValueError(f'Frozen TRAIN source differs from the manifest: {key}')
+    for path, digest in settings['grid3_inputs']['fingerprints'].items():
+        if sha256_file(path) != digest:
+            raise ValueError(f'Frozen Grid3 input differs from its admitted source: {path}')
     return {path.relative_to(root).as_posix(): sha256_file(path)
             for path in training_source_paths(root).values()}
 
@@ -197,6 +199,7 @@ def load_critic_initialization(path, validation):
     data = torch.load(path, map_location='cpu', weights_only=True)
     snapshot = run_snapshot(path.parent)
     p = validation.require_ready()
+    require_grid3_checkpoint_identity(data.get('manifest'), training_identity(p, {}, 1))
     if (data.get('kind') not in ('cache_critic_initialization_v1', CRITIC_WARM_START) or validation.mode != 'train'
             or snapshot.get('batch_size') != p['documents']['cache']['complete_episodes_per_batch']
             or snapshot.get('checkpoint_interval_episodes') != p['documents']['cache']['checkpoint_interval_episodes']
@@ -269,6 +272,14 @@ def _identity_differences(saved, current):
     return ', '.join(mismatches) or 'identity keys differ'
 
 
+def require_grid3_checkpoint_identity(saved, current):
+    """任何旧数据身份在加载网络、优化器或 RNG 前拒绝，不进入历史兼容分支。"""
+    if (not isinstance(saved, Mapping) or not current.get('grid3_dataset_id')
+            or not current.get('grid3_source_sha256')
+            or any(saved.get(key) != current[key] for key in ('grid3_dataset_id', 'grid3_source_sha256'))):
+        raise ValueError('Checkpoint frozen Grid3 data identity mismatch; historical A1 checkpoints cannot resume')
+
+
 def restore_training_checkpoint(path, identity, trainer):
     """严格核对冻结输入与边界账目，然后还原网络、优化器及随机状态。"""
     path = selected_checkpoint(path)
@@ -292,6 +303,7 @@ def restore_training_checkpoint(path, identity, trainer):
     if payload.get('schema_version') != 2:
         raise ValueError('Unsupported training checkpoint schema version')
     saved_identity = payload.get('identity')
+    require_grid3_checkpoint_identity(saved_identity, identity)
     if critic_initialization_from(saved_identity) != critic_initialization_from(identity):
         raise ValueError('Training checkpoint Critic statistics or Actor provenance mismatch')
     if saved_identity != identity:

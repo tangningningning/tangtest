@@ -370,6 +370,7 @@ class Model2Environment:
         request_history=(),
         request_prewarm_identity=None,
     ) -> "Model2Environment":
+        """Historical A1 replay only. Formal Grid3 uses from_sources via grid3_episode_environment."""
         root = Path(project_root).resolve()
         if request_history and (history_split_start_time_s is None or request_history[0][0] < history_split_start_time_s):
             raise EnvironmentConfigurationError('需求预热必须位于本回合所在的既有数据划分')

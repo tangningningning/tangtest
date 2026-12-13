@@ -12,7 +12,7 @@ import torch
 from core.parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
 from core.project_configuration import (
     DEFAULT_PROJECT_CONFIG, ConfigurationError, calibration_basis_sha256,
-    configuration_documents, file_hash, load_configuration, read_project_config, resolved_path,
+    configuration_documents, file_hash, load_configuration, read_project_config, resolved_path, training_parameters_sha256,
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
                                     validate_rsu_request_association_strategy)
@@ -23,16 +23,14 @@ from optimization.offloading_inputs import GAParameters, GARandomness
 from optimization.cpu_kkt import ReferenceTimePolicy
 from training.cache_lstm_mappo import CacheNetworks, NetworkParameters, CACHE_TRAINING_SEMANTICS
 from training.cache_mappo_training import TriggerParameters, PPOParameters, TrainingSchedule
-from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256
+from training.mappo_checkpoint import runtime_environment, runtime_environment_sha256, training_source_paths
 from informer.informer_predictor import InformerParameters, InformerPredictor
 from uav.uav_mobility_controller import MotionParameters, joint_trajectory
-from preparation.ga_snapshots import validate_arrival_archive
+from preparation.prepare_task_arrivals import grid3_inputs, open_task_source
+from simulation.trajectory_replay import GRID3_SECONDS, Grid3TrajectoryReplay
 
 
-CALIBRATION_CANDIDATE_SCHEMA = 6
-CALIBRATION_PUBLICATION_SCHEMA = 1
-CALIBRATION_PUBLICATION_CONFIG = 'publication_configuration.json'
-CALIBRATION_CACHE_TRIGGER_POLICIES = ('node-service-unmet-demand',)
+CALIBRATION_CANDIDATE_SCHEMA = 7
 
 
 def _validate_environment_lock(path):
@@ -59,6 +57,7 @@ class ValidationResult:
     warnings: list = field(default_factory=list)
     prepared: dict | None = None
     rsu_popularity_metadata: dict | None = None
+    data_identity: dict | None = None
 
     @property
     def ready(self):
@@ -67,7 +66,7 @@ class ValidationResult:
     def as_dict(self):
         report = {'mode': self.mode, 'ready': self.ready,
                   'issues': self.issues, 'warnings': self.warnings,
-                  'rsu_service_popularity': self.rsu_popularity_metadata}
+                  'rsu_service_popularity': self.rsu_popularity_metadata, 'data_identity': self.data_identity}
         if self.mode == 'train' and self.ready:
             report['training_episodes'] = len(self.prepared['jobs'])
         return report
@@ -205,6 +204,29 @@ def load_mappo_episode_plan(path, *, dataset_id, split_manifest_sha256, master_s
     return {key: episodes[key] for key in ('train', 'evaluate')}, hashlib.sha256(raw).hexdigest()
 
 
+def load_grid3_split_manifest(path, inputs, scene_id):
+    """读取研究者声明的 MAPPO 窗口，不生成划分，不接受 DEV 或固定校准分区。"""
+    raw = path.read_bytes()
+    manifest = json.loads(raw)
+    if (manifest.get('dataset_id') != inputs['dataset_id']
+            or manifest.get('source_files_sha256') != inputs['source_files_sha256']
+            or manifest.get('scene_id') != scene_id or manifest.get('sample_interval_s') != 1
+            or manifest.get('coordinate_frame') != 'model2_xy_m'):
+        raise ConfigurationError('MAPPO split manifest does not match frozen Grid3 inputs')
+    splits = {}
+    for split in manifest['splits']:
+        name, role = split['id'], split['role']
+        a, b = split['start_time_s'], split['end_time_s']
+        if (not isinstance(name, str) or not name or name in splits or role not in ('train', 'evaluate')
+                or type(a) is not int or type(b) is not int or not 1 <= a < b <= GRID3_SECONDS):
+            raise ConfigurationError('Invalid Grid3 MAPPO split name, role or source seconds')
+        splits[name] = split
+    ordered = sorted(splits.values(), key=lambda split: split['start_time_s'])
+    if any(a['end_time_s'] >= b['start_time_s'] for a, b in zip(ordered, ordered[1:])):
+        raise ConfigurationError('Grid3 MAPPO split windows overlap')
+    return manifest, splits, hashlib.sha256(raw).hexdigest()
+
+
 def cache_statistics_windows(system, splits, protocol=None):
     """使用独立声明的训练统计窗口，兼容以训练回合为统计来源的配置。"""
     jobs = (protocol or {}).get('windows', system['execution']['episodes_by_mode'].get('train'))
@@ -239,19 +261,6 @@ def load_task_reference_provider(forward, policy, *, require_lookahead=False):
     return provider
 
 
-def read_calibration_threshold_source(root, settings):
-    """验证历史阈值提取件及其不可变原始清单。"""
-    path = resolved_path(root, settings['event_threshold_manifest_path'])
-    source = json.loads(path.read_text(encoding='utf-8-sig'))
-    history = resolved_path(root, source['source_manifest_path'])
-    raw = history.read_bytes()
-    if (source['status'] != 'historical_threshold_source'
-            or hashlib.sha256(raw).hexdigest() != source['source_manifest_sha256']
-            or source['event_thresholds'] != json.loads(raw)['event_thresholds']):
-        raise ConfigurationError('Historical event thresholds differ from their recorded source manifest')
-    return path, history, source
-
-
 def calibration_protocol(project):
     if project['runtime']['communication'].get('urban_scenario_path') is not None:
         return 'nearest_legal_static_urban_orthogonal_kkt_self_consistent_abc_v1'
@@ -265,197 +274,93 @@ def calibration_communication_sha256(project):
 
 
 def calibration_candidate_paths(root, project_path, project, schema_version):
-    """返回校准计算需要的文件，保留历史制品使用的来源范围。"""
-    runtime = project['runtime']
-    calibration = runtime['reference_calibration']
-    traffic = (root/'data/sumo'/project['network']['scenario_name']
-               /'traffic'/project['model2_baseline']['traffic_name'])
-    paths = {
-        resolved_path(root, runtime['data']['split_manifest_path']),
-        resolved_path(root, calibration['frozen_task_manifest_path']),
-        traffic/'run_metadata.json', traffic/'trajectories/vehicle_trajectories_10h.csv',
-        traffic/'statistics/vehicle_count_per_second.csv',
-    }
-    communication = runtime['communication']
+    """Current candidate identity is tied directly to Grid3 trajectories and tasks."""
+    if schema_version != CALIBRATION_CANDIDATE_SCHEMA:
+        raise ConfigurationError('Historical calibration schemas are not formal Grid3 inputs')
+    inputs = grid3_inputs(root)
+    paths = set(inputs['fingerprints'])
+    communication = project['runtime']['communication']
     if communication.get('urban_scenario_path') is not None:
         paths.update(resolved_path(root, communication[key])
                      for key in ('urban_scenario_path', 'urban_buildings_path'))
-    names = ['core/project_configuration.py', 'network/communication_model.py', 'network/uplink.py',
-             'network/network_topology.py', 'optimization/cloud_kkt.py', 'optimization/cpu_kkt.py',
-             'optimization/offloading_inputs.py',
-             'preparation/prepare_run_inputs.py', 'simulation/simulation_environment.py',
-             'simulation/task_generation.py', 'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py']
-    if schema_version in (1, 2):
-        paths.update((project_path, resolved_path(root, project['experiment']['ga_selection']['source_path'])))
-        names.extend(('模型2.pdf', 'optimization/offloading_ga.py', 'optimization/solve_snapshot.py'))
-    if schema_version in (2, 3, 4, 5, CALIBRATION_CANDIDATE_SCHEMA):
-        paths.add(resolved_path(root, calibration['frozen_task_records_path']))
-        if schema_version < CALIBRATION_CANDIDATE_SCHEMA:
-            paths.add(traffic.parent.parent/'config/network_config.json')
-        names.extend(('core/parameter_initialization.py', 'network/urban_propagation.py',
-                      'network/urban_adaptation.py', 'simulation/rsu_service_popularity.py'))
-    if schema_version in (4, 5, CALIBRATION_CANDIDATE_SCHEMA):
-        names.extend(('simulation/trajectory_replay.py', 'simulation/cache_manager.py'))
-    if schema_version == CALIBRATION_CANDIDATE_SCHEMA:
-        names.append('training/cache_mappo_training.py')
-    if schema_version == 2:
-        names.extend(('core/system_configuration.py', 'simulation/request_prewarm.py'))
-    paths.update(root/name for name in names)
-    return {(p.relative_to(root) if p.is_relative_to(root) else p).as_posix(): p for p in sorted(paths)}
+    paths.update(root/name for name in (
+        'core/project_configuration.py', 'core/system_configuration.py', 'core/parameter_initialization.py',
+        'experiments/system.py', 'preparation/prepare_run_inputs.py', 'preparation/prepare_task_arrivals.py',
+        'simulation/simulation_environment.py', 'simulation/trajectory_replay.py', 'simulation/cache_manager.py',
+        'simulation/rsu_service_popularity.py', 'network/communication_model.py', 'network/network_topology.py',
+        'network/uplink.py', 'network/urban_propagation.py', 'network/urban_adaptation.py',
+        'optimization/offloading_inputs.py', 'optimization/cpu_kkt.py', 'optimization/cloud_kkt.py',
+        'training/cache_lstm_mappo.py', 'uav/uav_mobility_controller.py'))
+    return {path.relative_to(root).as_posix(): path for path in sorted(paths)}
 
 
 def validate_calibration_candidate(root, project_path, project, topology_id, candidate):
-    """Check the selected calibration's actual values and research context."""
-    version = candidate.get('schema_version')
-    if (type(version) is not int or version not in (1, 2, 3, 4, 5, CALIBRATION_CANDIDATE_SCHEMA)
-            or not isinstance(candidate.get('calibration_id'), str) or not candidate['calibration_id'].strip()):
-        raise ConfigurationError('Invalid reference calibration candidate schema or ID')
+    """Reject old calibration, mismatched physics, data, code or undeclared source windows."""
     settings = project['runtime']['reference_calibration']
-    if (candidate.get('dataset_id') != project['runtime']['data']['dataset_id']
-            or candidate.get('topology_id') != topology_id
-            or candidate.get('aggregation') != settings['aggregation']):
-        raise ConfigurationError('Calibration dataset, topology or aggregation differs from the current configuration')
-    candidates = candidate['candidates']
-    if set(candidates) != {'task_pooled_s', 'equal_nonempty_slot_s', 'system_vehicle_weighted_s'}:
-        raise ConfigurationError('Calibration candidate must contain all three reference aggregations')
-    for result in candidates.values():
-        values = result['seconds']
+    inputs = grid3_inputs(root)
+    if (candidate.get('schema_version') != CALIBRATION_CANDIDATE_SCHEMA
+            or candidate.get('dataset_id') != inputs['dataset_id']
+            or candidate.get('dataset_id') != project['runtime']['data']['dataset_id']
+            or candidate.get('topology_id') != topology_id or candidate.get('aggregation') != settings['aggregation']
+            or candidate.get('protocol') != calibration_protocol(project)
+            or candidate.get('calibration_basis_sha256') != calibration_basis_sha256(project)
+            or candidate.get('grid3_source_sha256') != inputs['source_files_sha256']):
+        raise ConfigurationError('Calibration is not a matching Grid3 candidate')
+    windows = candidate['source_windows']
+    if (not isinstance(windows, list) or not windows or windows != sorted(windows)
+            or any(not isinstance(w, list) or len(w) != 2 or any(type(x) is not int for x in w)
+                   or not 1 <= w[0] <= w[1] <= GRID3_SECONDS for w in windows)
+            or any(a[1] >= b[0] for a,b in zip(windows, windows[1:]))):
+        raise ConfigurationError('Calibration requires explicit disjoint source-second windows')
+    split_path = resolved_path(root, project['runtime']['data']['split_manifest_path'])
+    if split_path.exists():
+        scene = project['network']['scenario_name']+'/'+project['model2_baseline']['traffic_name']
+        _, splits, _ = load_grid3_split_manifest(split_path, inputs, scene)
+        if any(max(s['start_time_s'], w[0]) <= min(s['end_time_s'], w[1])
+               for s in splits.values() if s['role'] == 'evaluate' for w in windows):
+            raise ConfigurationError('Calibration windows overlap independent MAPPO evaluation')
+    if set(candidate['candidates']) != {'task_pooled_s', 'equal_nonempty_slot_s', 'system_vehicle_weighted_s'}:
+        raise ConfigurationError('Three reference aggregations are required')
+    for item in candidate['candidates'].values():
+        values = item['seconds']
         if (set(values) != set(map(str, TASK_TYPES))
-                or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
-                       for value in values.values())):
-            raise ConfigurationError('Calibration requires positive reference times for all services')
-    thresholds = candidate['event_thresholds']
-    trigger = project['cache_mappo']['trigger']
-    if trigger.get('granularity') == 'node_service':
-        if (version != CALIBRATION_CANDIDATE_SCHEMA
-                or thresholds.get('cache_trigger_strategy') != 'node_service_unmet_demand_ema_v1'
-                or thresholds.get('unmet_demand_threshold') != 0.0
-                or thresholds.get('rising_edge_only') is not False
-                or trigger.get('strategy') != thresholds['cache_trigger_strategy']):
-            raise ConfigurationError('Calibration has an unsupported node-service cache trigger')
-    elif version == CALIBRATION_CANDIDATE_SCHEMA:
-        raise ConfigurationError('Calibration trigger granularity differs from the active configuration')
-    if thresholds.get('ema_delta') != trigger.get('ema_delta'):
-        raise ConfigurationError('Calibration EMA differs from the active configuration')
-    load = thresholds.get('load_imbalance_threshold', {}).get('value')
-    if type(load) not in (int, float) or not math.isfinite(load) or load < 0:
-        raise ConfigurationError('Calibration requires a finite UAV load threshold')
-    return {resolved_path(root, name): digest
-            for name, digest in candidate.get('input_fingerprints', {}).items()
-            if isinstance(name, str) and isinstance(digest, str)}
+                or any(type(v) not in (int,float) or not math.isfinite(v) or v <= 0 for v in values.values())):
+            raise ConfigurationError('All ten reference times must be finite positive seconds')
+    sources = calibration_candidate_paths(root, project_path, project, CALIBRATION_CANDIDATE_SCHEMA)
+    verified = {path: inputs['fingerprints'][path] if path in inputs['fingerprints'] else file_hash(path)
+                for path in sources.values()}
+    if candidate.get('input_fingerprints') != {key: verified[path] for key,path in sources.items()}:
+        raise ConfigurationError('Calibration input bytes changed after preparation')
+    return verified
 
 
 def read_approved_calibration_candidate(root, project_path, project, topology_id, candidate_path, expected_sha256):
-    """把审批摘要绑定到实际候选字节，并核对生成时的计算来源。"""
-    if not isinstance(expected_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_sha256):
-        raise ConfigurationError('An approved candidate SHA256 is required')
     raw = candidate_path.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
-    if digest != expected_sha256:
-        raise ConfigurationError('Approved calibration candidate SHA256 does not match its file')
-    candidate = json.loads(raw.decode('utf-8-sig'))
-    if candidate.get('schema_version') != CALIBRATION_CANDIDATE_SCHEMA:
-        raise ConfigurationError('Urban publication requires a current scoped calibration candidate')
-    hashes = validate_calibration_candidate(root, project_path, project, topology_id, candidate)
-    return candidate, {**hashes, candidate_path: digest}
-
-
-def calibration_service_hit_values(event, *, require_complete=False):
-    entries = event.get('service_hit_thresholds')
-    if (event.get('cache_trigger_granularity') != 'node_service'
-            or not isinstance(entries, dict) or set(entries) != set(map(str, TASK_TYPES))):
-        raise ConfigurationError('Calibration must report the node-service hit percentile for every service')
-    values = {}
-    for service, entry in entries.items():
-        samples = entry.get('samples')
-        value = entry.get('value')
-        if type(samples) is not int or samples < 0 or entry.get('quantile') != .25 or entry.get('method') != 'linear':
-            raise ConfigurationError(f'Service {service} has invalid threshold sample provenance')
-        if (samples < 2 and value is None and entry.get('status') == 'insufficient_samples'
-                and not require_complete):
-            continue
-        if (samples < 2 or entry.get('status') != 'calibrated'
-                or any(type(x) not in (int, float) or not math.isfinite(x)
-                       for x in (value, entry.get('minimum'), entry.get('maximum')))
-                or not 0 <= entry['minimum'] <= value <= entry['maximum'] <= 1):
-            raise ConfigurationError(f'Service {service} has no valid calibrated node-service threshold')
-        values[service] = value
-    return values
-
-
-def approved_calibration_trigger(candidate, policy):
-    """明确选择部署策略，候选中的超限统计仅作为审批依据。"""
-    if policy not in CALIBRATION_CACHE_TRIGGER_POLICIES:
-        raise ConfigurationError('An explicit approved cache trigger policy is required')
-    event = candidate['event_thresholds']
-    trigger = dict(ema_delta=event['ema_delta'], granularity='node_service',
-                   strategy=event['cache_trigger_strategy'], supply_gap_threshold=None,
-                   rising_edge_only=event['rising_edge_only'])
-    TriggerParameters(**trigger)
-    if event['load_imbalance_threshold']['value'] < 0:
-        raise ConfigurationError('Approved UAV load imbalance threshold must be nonnegative')
-    return trigger
-
-
-def _verify_approved_publication(root, project_path, project, topology_id, manifest, task, published, artifact_hashes):
-    approval = manifest['approval']
-    candidate_path = resolved_path(root, approval['candidate_path'])
-    candidate, verified = read_approved_calibration_candidate(
-        root, project_path, project, topology_id, candidate_path, approval['candidate_sha256'])
-    settings = project['runtime']['reference_calibration']
-    task_source = resolved_path(root, settings['frozen_task_manifest_path'])
-    records = resolved_path(root, settings['frozen_task_records_path'])
-    split = resolved_path(root, project['runtime']['data']['split_manifest_path'])
-    if (approval['candidate_id'] != candidate['calibration_id']
-            or manifest['input_fingerprints'] != candidate['input_fingerprints']
-            or manifest['aggregation_results'] != candidate['candidates']
-            or manifest['event_thresholds'] != candidate['event_thresholds']
-            or task['source_task_manifest_sha256'] != verified[task_source]
-            or task['canonical_task_batch_sha256'] != verified[records]
-            or task['split_manifest_sha256'] != verified[split]):
-        raise ConfigurationError('Formal calibration differs from the approved candidate or frozen task identity')
-    approved = approved_calibration_trigger(candidate, approval['cache_trigger_policy'])
-    for configuration in (project, published):
-        trigger = configuration['cache_mappo']['trigger']
-        if (any(trigger.get(key) != value for key, value in approved.items())
-                or trigger.get('rising_edge_only') is not approved['rising_edge_only']):
-            raise ConfigurationError('Cache trigger configuration differs from the approved policy')
-    published_uav = published['uav_control']
-    if (published_uav['forward_evaluation']['task_reference']['by_service_s']
-            != candidate['candidates'][candidate['aggregation']]['seconds']
-            or published_uav['control']['load_imbalance_threshold'] != candidate['event_thresholds']['load_imbalance_threshold']['value']):
-        raise ConfigurationError('Publication configuration differs from the approved reference or UAV threshold')
-    artifact_hashes.update(verified)
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ConfigurationError('Approved calibration candidate SHA256 does not match')
+    candidate = json.loads(raw)
+    verified = validate_calibration_candidate(root, project_path, project, topology_id, candidate)
+    return candidate, verified
 
 
 def verify_reference_artifacts(root, project_path, topology_id, *, project=None, fingerprints=None):
-    """Read the calibration selected directly by the formal configuration."""
     if project is None:
         root, project, project_path = read_project_config(root, project_path)
     settings = project['runtime']['reference_calibration']
-    candidate_path = resolved_path(root, settings['candidate_manifest_path'])
-    raw = candidate_path.read_bytes()
-    candidate = json.loads(raw.decode('utf-8-sig'))
-    if candidate.get('calibration_id') != settings.get('current_calibration_id'):
-        raise ConfigurationError('Current calibration ID differs from the selected file')
-    validate_calibration_candidate(root, project_path, project, topology_id, candidate)
-    values = candidate['candidates'][settings['aggregation']]['seconds']
+    if not settings.get('current_calibration_id') or not settings.get('approved_candidate_sha256'):
+        raise ConfigurationError('No approved Grid3 reference calibration; legacy A1 values are invalid')
+    path = resolved_path(root, settings['candidate_manifest_path'])
+    candidate, verified = read_approved_calibration_candidate(
+        root, project_path, project, topology_id, path, settings['approved_candidate_sha256'])
     forward = project['uav_control']['forward_evaluation']['task_reference']
-    if forward.get('mode') != 'by_service' or forward.get('by_service_s') != values:
-        raise ConfigurationError('Current service reference times differ from the selected calibration')
-    trigger = project['cache_mappo']['trigger']
-    event = candidate['event_thresholds']
-    if (trigger.get('granularity') != 'node_service'
-            or trigger.get('strategy') != 'node_service_unmet_demand_ema_v1'
-            or trigger.get('ema_delta') != 0.8
-            or trigger.get('rising_edge_only') is not False
-            or trigger.get('supply_gap_threshold') is not None
-            or project['uav_control']['control']['load_imbalance_threshold']
-               != event['load_imbalance_threshold']['value']):
-        raise ConfigurationError('Current trigger or UAV threshold differs from the selected calibration')
+    if (candidate['calibration_id'] != settings['current_calibration_id']
+            or forward['mode'] != 'by_service'
+            or forward['by_service_s'] != candidate['candidates'][settings['aggregation']]['seconds']):
+        raise ConfigurationError('Configured service times do not match the approved Grid3 candidate')
     if fingerprints is not None:
-        fingerprints[candidate_path] = hashlib.sha256(raw).hexdigest()
-    return (candidate_path,)
+        fingerprints.update(verified)
+        fingerprints[path] = settings['approved_candidate_sha256']
+    return (path,)
 
 
 def _effective_configuration_sha256(prepared):
@@ -507,6 +412,15 @@ def validate_feature_statistics(statistics, provenance, *, node_ids, topology_id
                 issues.append(f'{prefix}.{node}.{key}: invalid')
     if issues:
         return issues
+    if not isinstance(provenance, dict):
+        return ['MAPPO feature statistics provenance is missing']
+    collection = provenance.get('collection')
+    if (not isinstance(collection, dict) or collection.get('quality_basis') != quality_basis
+            or provenance != feature_statistics_provenance(
+                statistics, topology_id=topology_id, dataset_id=dataset_id, split_ids=split_ids,
+                source_hashes=source_hashes, collection=collection)
+            or provenance.get('sha256') != statistics_id):
+        issues.append('MAPPO normalization statistics do not match the frozen Grid3 provenance')
     return issues
 
 
@@ -521,11 +435,6 @@ def quality_statistics_basis(communication, references):
 
 def load_rsu_popularity_settings(system):
     """读取正式统计配置，运行及只读验收共用。"""
-    synthetic = system.get('synthetic_request_prewarm', False)
-    if type(synthetic) is not bool or (synthetic and (system.get('popularity_window_slots') != 120
-            or system.get('rsu_request_association_strategy') != 'nearest_covered_rsu'
-            or not system.get('execution', {}).get('episode_plan_path'))):
-        raise ConfigurationError('合成预热要求120秒窗口、最近覆盖RSU归属及冻结回合清单')
     return {
         'popularity_window_slots': validate_popularity_window_slots(system.get('popularity_window_slots')),
         'rsu_request_association_strategy': validate_rsu_request_association_strategy(
@@ -593,7 +502,9 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         result.issues.append(f'environment.lock.json: {error}')
         return result
     config_hashes[paths['environment_lock']] = environment_lock_sha256
-    training_sources = {}
+    training_sources = ({key: {'path': str(path), 'sha256': file_hash(path)}
+                         for key, path in training_source_paths(root).items()}
+                        if mode == 'train' else {})
     system, cache, uav = docs['system'], docs.get('cache', {}), docs['uav']
     experiment = docs.get('experiment')
     issues = result.issues
@@ -714,7 +625,8 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
     for name in data_fields:
         if not isinstance(data.get(name), str) or not data[name].strip():
             issues.append(f'system.data.{name}: explicit nonempty string required')
-    require(data.get('split_manifest_path'), 'system.data.split_manifest_path')
+    if not standalone:
+        require(data.get('split_manifest_path'), 'system.data.split_manifest_path')
     if not standalone and data.get('feature_statistics_frozen') is not True:
         issues.append('system.data.feature_statistics_frozen: must be true')
     execution = system.get('execution', {})
@@ -773,19 +685,20 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                 root, project_path, topology.topology_id, project=project, fingerprints=reference_fingerprints)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             issues.append(f'system.reference_calibration: {error}')
-        scenario = root/'data'/'sumo'/kwargs['scenario_name']
-        traffic = scenario/'traffic'/kwargs['traffic_name']
-        prepared['vehicle_counts_path'] = traffic/'statistics/vehicle_count_per_second.csv'
-        metadata_path = traffic/'run_metadata.json'
-        metadata_bytes = metadata_path.read_bytes()
-        metadata = json.loads(metadata_bytes)
-        trajectory_inputs = {metadata_path: hashlib.sha256(metadata_bytes).hexdigest()}
-        env = Model2Environment.from_project(root, seed=0, **kwargs)
+        inputs = grid3_inputs(root)
+        result.data_identity = dict(dataset_id=inputs['dataset_id'],
+                                    source_files_sha256=inputs['source_files_sha256'])
+        if data['dataset_id'] != inputs['dataset_id']:
+            raise ConfigurationError('Configured dataset ID does not match the frozen Grid3 inputs')
+        prepared['grid3_inputs'] = inputs
+        metadata_path, metadata = inputs['metadata_path'], inputs['metadata']
+        trajectory_inputs = dict(inputs['fingerprints'])
+        env = Model2Environment.from_sources(reader=Grid3TrajectoryReplay(root, topology),
+            topology=topology, task_generator=None, frozen_task_source=open_task_source(root, inputs=inputs),
+            source_dataset_status='grid3_frozen_tasks', **(popularity_settings or {}))
         if popularity_settings is not None:
             result.rsu_popularity_metadata = env.rsu_popularity_metadata
             prepared['rsu_popularity_metadata'] = result.rsu_popularity_metadata
-        if env.source_dataset_status != 'formal_ready':
-            result.warnings.append(f'Source dataset remains {env.source_dataset_status}; usage declaration does not constitute formal traffic acceptance')
         for n, c in env._cache_manager.snapshot(1).items():
             if c.capacity_feasible is not True or set(c.service_instances or {}) != set(range(1, 11)):
                 issues.append(f'initial_cache[{n}]: binary/capacity validation failed')
@@ -802,49 +715,31 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         cost = cache.get('cache_cost', {})
         if not standalone:
             positive(cost.get('backhaul_rate_bps'), 'cache.cache_cost.backhaul_rate_bps')
-        manifest_path = resolved_path(root, data.get('split_manifest_path'))
-        manifest_bytes = manifest_path.read_bytes()
-        manifest = json.loads(manifest_bytes)
-        manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
-        trajectory_inputs[manifest_path] = manifest_sha256
-        if manifest.get('dataset_id') != data.get('dataset_id'):
-            issues.append('split manifest dataset ID mismatch')
-        source_hashes = manifest.get('source_files_sha256', {})
-        if not standalone or data.get('frozen_bundle_manifest_path') is not None:
-            bundle_path = resolved_path(root, data['frozen_bundle_manifest_path'])
-            bundle_bytes = bundle_path.read_bytes()
-            bundle = json.loads(bundle_bytes)
-            if bundle['dataset_id'] != data['dataset_id']:
-                issues.append('data.frozen_bundle_manifest_path: dataset ID differs')
-            trajectory_inputs[bundle_path] = hashlib.sha256(bundle_bytes).hexdigest()
-        for name, relative in (('trajectory', 'trajectories/vehicle_trajectories_10h.csv'),
-                               ('vehicle_count', 'statistics/vehicle_count_per_second.csv')):
-            if not (traffic/relative).is_file():
-                issues.append(f'data source file missing: {name}')
+        manifest_path = inputs['task_manifest']
+        manifest_sha256 = trajectory_inputs[manifest_path]
+        source_hashes = inputs['source_files_sha256']
+        manifest = dict(dataset_id=inputs['dataset_id'], source_files_sha256=source_hashes)
         splits = {}
-        for split in manifest.get('splits', []):
-            name = split['id']; a, b = split['start_time_s'], split['end_time_s']
-            if (name in splits or split['role'] not in ('train', 'evaluate', 'calibration', 'initialization', 'development')
-                or isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, int) or not isinstance(b, int)
-                or not metadata['observation_time_start_s'] <= a < b <= metadata['observation_time_end_s']):
-                issues.append(f'data.split_manifest.{name}: invalid bounds/role/ID')
-            splits[name] = split
-        for i, a in enumerate(splits.values()):
-            for b in list(splits.values())[i+1:]:
-                if max(a['start_time_s'], b['start_time_s']) <= min(a['end_time_s'], b['end_time_s']):
-                    issues.append(f'data split overlap: {a["id"]}/{b["id"]}')
-        split_requirements = () if standalone else (
-            ('feature_statistics_training_split_ids', 'train'), ('informer_training_split_ids', 'train'),
-            ('reference_time_calibration_split_ids', 'calibration'))
-        for key, role in split_requirements:
-            ids = data.get(key)
-            if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids) or any(i not in splits or splits[i]['role'] != role for i in ids):
-                issues.append(f'system.data.{key}: explicit compatible split IDs required')
+        if not standalone:
+            manifest_path = resolved_path(root, data['split_manifest_path'])
+            try:
+                manifest, splits, manifest_sha256 = load_grid3_split_manifest(
+                    manifest_path, inputs, uav['informer']['scene_id'])
+                trajectory_inputs[manifest_path] = manifest_sha256
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                manifest_sha256 = None
+                issues.append(f'system.data.split_manifest_path: {error}')
+            ids = data.get('feature_statistics_training_split_ids')
+            if (not isinstance(ids, list) or not ids or len(set(ids)) != len(ids)
+                    or any(i not in splits or splits[i]['role'] != 'train' for i in ids)):
+                issues.append('system.data.feature_statistics_training_split_ids: explicit compatible TRAIN IDs required')
         episode_plan = None
         planned_training_episodes = None
         if not standalone:
             try:
                 plan_path = resolved_path(root, execution['episode_plan_path'])
+                if manifest_sha256 is None:
+                    raise ConfigurationError('Cannot validate a plan without a 3×3 MAPPO split manifest')
                 jobs_from_plan, plan_digest = load_mappo_episode_plan(
                     plan_path, dataset_id=data.get('dataset_id'), split_manifest_sha256=manifest_sha256,
                     master_seed=seed)
@@ -877,6 +772,10 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                     if set(artifact) != {'statistics_by_node', 'provenance'}:
                         raise ConfigurationError('Invalid MAPPO training statistics artifact schema')
                     provenance = artifact['provenance']
+                    if provenance.get('collection', {}).get('split_manifest_sha256') != manifest_sha256:
+                        raise ConfigurationError('MAPPO feature statistics use a different split manifest')
+                    if file_hash(statistics_path) != cache.get('training_feature_statistics_sha256'):
+                        raise ConfigurationError('MAPPO feature statistics artifact digest differs from approved configuration')
                     cache['training_feature_statistics_by_node'] = artifact['statistics_by_node']
                     cache['training_feature_statistics_provenance'] = provenance
                     trajectory_inputs[statistics_path] = hashlib.sha256(statistics_bytes).hexdigest()
@@ -946,16 +845,6 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                         node_ids=node_ids, uav_ids=uav_ids,
                         trajectory_inputs=trajectory_inputs,
                         sizes=dict(env.cache_service_sizes_bit), capacities={n.node_id: n.cache_capacity_bit for n in env.edge_nodes})
-        if experiment is not None and mode == 'ga':
-            try:
-                archive, fingerprints = validate_arrival_archive(
-                    root, experiment['task_arrivals'], manifest, manifest_path, docs['baseline'], topology)
-                if archive['manifest']['ga_randomness'] != forward.get('ga_randomness'):
-                    raise ConfigurationError('GA randomness protocol differs from the frozen arrival experiment')
-                prepared['task_arrival_archive'] = archive
-                prepared['trajectory_inputs'].update(fingerprints)
-            except (OSError, ValueError, TypeError, KeyError) as error:
-                issues.append(f'experiment.task_arrivals: {error}')
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         issues.append(f'environment/data: {error}')
     finally:
@@ -989,26 +878,47 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                 predictor.load()
                 with artifact_paths['training_statistics_path'].open(encoding='utf-8-sig') as stream:
                     stats = json.load(stream)
-                preparation = prepared.get('manifest', {}).get('informer_preparation', {})
-                arrays = {item['role']: item['sha256'] for item in preparation.get('arrays', [])
-                          if item['role'] == 'train'}
+                informer_manifest_path = resolved_path(root, informer['preparation_manifest_path'])
+                raw = informer_manifest_path.read_bytes()
+                preparation = json.loads(raw)
+                prepared['trajectory_inputs'][informer_manifest_path] = hashlib.sha256(raw).hexdigest()
+                windows = preparation['arrays']
+                if ([w['role'] for w in windows] != ['train','validate','test']
+                        or any(type(w[k]) is not int for w in windows for k in ('start_time_s','end_time_s'))
+                        or any(not 1 <= w['start_time_s'] <= w['end_time_s'] <= GRID3_SECONDS for w in windows)
+                        or any(a['end_time_s'] >= b['start_time_s'] for a,b in zip(windows,windows[1:]))):
+                    raise ConfigurationError('Invalid or overlapping Informer source windows')
+                arrays = {item['role']: item['sha256'] for item in windows}
                 trained_arrays = predictor.metadata.get('dataset_artifacts', {})
-                if (stats.get('training_split_ids') != data.get('informer_training_split_ids')
-                    or stats.get('dataset_id') != data.get('dataset_id')
-                    or stats.get('source_files_sha256') != prepared['manifest']['source_files_sha256']
-                    or informer_hashes['training_statistics_path'] != preparation.get('statistics_sha256')
-                    or set(arrays) != {'train'}
-                    or trained_arrays.get('train', {}).get('sha256') != arrays['train']):
-                    issues.append('Informer artifacts differ from frozen data and split manifest')
+                identity = prepared['grid3_inputs']
+                if (stats.get('dataset_id') != identity['dataset_id']
+                        or preparation.get('dataset_id') != identity['dataset_id']
+                        or stats.get('source_files_sha256') != identity['source_files_sha256']
+                        or preparation.get('source_files_sha256') != identity['source_files_sha256']
+                        or stats.get('training_split_ids') != ['informer_train']
+                        or stats.get('training_window') != [windows[0]['start_time_s'], windows[0]['end_time_s']]
+                        or stats.get('training_array_sha256') != arrays['train']
+                        or informer_hashes['training_statistics_path'] != preparation.get('statistics_sha256')
+                        or set(arrays) != {'train', 'validate', 'test'}
+                        or trained_arrays.get('train', {}).get('sha256') != arrays['train']
+                        or predictor.metadata.get('dataset_id') != identity['dataset_id']):
+                    raise ConfigurationError('Informer artifacts differ from frozen Grid3 data')
+                # 独立 MAPPO 评价不能落入 Informer 的训练观测范围。
                 if mode == 'evaluate':
-                    evaluated = {j['split_id'] for j in prepared.get('jobs', []) if isinstance(j, dict) and 'split_id' in j}
-                    if evaluated & set(stats['training_split_ids']):
-                        issues.append('Informer training and evaluation splits overlap')
+                    train = next(item for item in preparation['arrays'] if item['role'] == 'train')
+                    for job in prepared.get('jobs', ()):
+                        split = prepared['splits'][job['split_id']]
+                        a, b = episode_history_floor(job, split), episode_window(job, split)[1]
+                        if max(a, train['start_time_s']) <= min(b, train['end_time_s']):
+                            raise ConfigurationError('MAPPO evaluation overlaps Informer training source seconds')
             except Exception as error:
                 issues.append(f'Informer artifacts: {error}')
     policy_identity = None
     if not standalone:
-        policy_identity = {'episode_plan_sha256': plan_digest,
+        policy_documents = dict(docs, cache={k:v for k,v in cache.items() if k != 'training_schedule'})
+        policy_identity = {'grid3_source_sha256': (result.data_identity or {}).get('source_files_sha256'),
+                           'policy_parameters_sha256': training_parameters_sha256(policy_documents),
+                           'episode_plan_sha256': plan_digest,
                            'informer_artifact_sha256': informer_hashes,
                            'training_environment_sha256': environment_digest}
     policy_path = policy_meta = policy_networks = None

@@ -24,16 +24,13 @@
       }
     },
     "task_arrivals": {
-      "dataset_id": "model2_a1_gaB_20261203_6rsu_2uav_v2",
-      "split_id": "development_1h",
-      "task_seed": 20261203,
-      "ga_snapshot_stride_s": 60
+      "task_seed": 20261203
     }
   },
   "model2_baseline": {
     "schema_version": 1,
     "parameter_nature": "baseline_assumption",
-    "traffic_name": "A1_10h",
+    "traffic_name": "3-3-grid/10h",
     "service_count": 10,
     "service_ids": [
       1,
@@ -258,21 +255,12 @@
       "max_spectral_efficiency_bps_hz": 7.40625
     },
     "data": {
-      "dataset_id": "A1_10h_development_candidate_82002f2542ad",
-      "usage_declaration": "development_candidate：仅作为模型2开发与独立数据划分基准；未宣称正式交通验收通过。",
-      "split_manifest_path": "data/model2_preparation/A1_10h_stage6/split_manifest.json",
-      "frozen_bundle_manifest_path": "data/a1_10h_frozen_bundle_manifest.json",
-      "feature_statistics_id": "41b38b9ec362a1baaaae5a9ad02a1ceaa04a6b61e72582df0c328601a06b3806",
-      "feature_statistics_frozen": true,
-      "feature_statistics_training_split_ids": [
-        "train_6h"
-      ],
-      "informer_training_split_ids": [
-        "train_6h"
-      ],
-      "reference_time_calibration_split_ids": [
-        "calibration_1h"
-      ]
+      "dataset_id": "grid3_10h_dde29196619e",
+      "usage_declaration": "3×3 10小时冻结轨迹与对应任务；正式回合方案单独声明。",
+      "split_manifest_path": "data/model2_preparation/grid3_10h/split_manifest.json",
+      "feature_statistics_id": null,
+      "feature_statistics_frozen": false,
+      "feature_statistics_training_split_ids": []
     },
     "policy": {
       "checkpoint_path": null
@@ -282,20 +270,14 @@
         "train": null,
         "evaluate": null
       },
-      "output_directory": "results/model2/A1_10h",
-      "episode_plan_path": "results/model2/A1_10h/mappo/episode_plan.json"
+      "output_directory": "results/model2/grid3_10h",
+      "episode_plan_path": "results/model2/grid3_10h/mappo/episode_plan.json"
     },
     "reference_calibration": {
-      "task_seed": 2026120301,
       "aggregation": "system_vehicle_weighted_s",
-      "output_directory": "results/model2/A1_10h/calibration/published_v8_node_service_unmet_demand_300m",
-      "candidate_manifest_path": "results/model2/A1_10h/calibration/candidate_10_8_calibration_manifest_v8_node_service_unmet_demand_300m.json",
-      "current_calibration_id": "A1_10h_development_candidate_82002f2542ad_reference_candidate_c5f1f14144318fd1",
-      "frozen_task_manifest_path": "results/model2/A1_10h/calibration/frozen_calibration_task_manifest.json",
-      "frozen_task_records_path": "results/model2/A1_10h/calibration/frozen_calibration_task_records.jsonl",
-      "event_threshold_manifest_path": "results/model2/A1_10h/calibration/legacy_event_threshold_source.json"
-    },
-    "synthetic_request_prewarm": true
+      "candidate_manifest_path": "results/model2/grid3_10h/calibration/reference_candidate.json",
+      "current_calibration_id": null
+    }
   },
   "cache_mappo": {
     "status": "parameters_configured_no_production_training",
@@ -325,17 +307,11 @@
     },
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
-    "training_feature_statistics_path": "results/model2/A1_10h/calibration/published_v5/training_feature_statistics_6_2_v5.json",
-    "training_feature_statistics_sha256": "7a36b1917c4a00cbd2042960368fac207287d0605f1f6e00dbc56615d3e1c986",
+    "training_feature_statistics_path": "results/model2/grid3_10h/mappo/training_feature_statistics.json",
+    "training_feature_statistics_sha256": null,
     "training_feature_collection": {
       "geometry": "fixed_initial_topology",
-      "approval_reference": "本阶段授权离线准备节点训练统计，使用 train_6h 全窗和冻结初始几何",
-      "windows": [
-        {
-          "split_id": "train_6h",
-          "task_seed": 3403151411569678705
-        }
-      ]
+      "windows": []
     },
     "torch_random_seed": 20261204,
     "complete_episodes_per_batch": 4,
@@ -358,9 +334,9 @@
         "y"
       ],
       "coordinate_frame": "model2_xy_m",
-      "weights_path": "results/model2/A1_10h/informer/informer_best.pt",
-      "training_statistics_path": "data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json",
-      "offline_training_arrays_path": "data/model2_preparation/A1_10h_stage6/informer/train.npz",
+      "weights_path": "results/model2/grid3_10h/informer/informer_best.pt",
+      "training_statistics_path": "data/model2_preparation/grid3_10h/informer/training_xy_statistics.json",
+      "offline_training_arrays_path": "data/model2_preparation/grid3_10h/informer/train.npz",
       "architecture": {
         "d_model": 512,
         "heads": 8,
@@ -376,8 +352,9 @@
         "batch_size": 32,
         "max_epochs": 6,
         "parameter_nature": "user_authorized_initial_scheme_not_validated_optimum",
-        "output_directory": "results/model2/A1_10h/informer"
-      }
+        "output_directory": "results/model2/grid3_10h/informer"
+      },
+      "preparation_manifest_path": "data/model2_preparation/grid3_10h/informer/preparation_manifest.json"
     },
     "control": {
       "search_strategy": "full",
@@ -391,18 +368,7 @@
       "reference_time_s": null,
       "task_reference": {
         "mode": "by_service",
-        "by_service_s": {
-          "1": 5.099252662075394,
-          "2": 4.52436529356747,
-          "3": 3.962505670215618,
-          "4": 3.3940870078930843,
-          "5": 2.8379481245929816,
-          "6": 1.379091085735202,
-          "7": 5.68662085918746,
-          "8": 4.196275746678602,
-          "9": 2.794514297275819,
-          "10": 1.351147843571413
-        }
+        "by_service_s": null
       },
       "ga_reference_policy": {
         "mode": "normalized_reference",

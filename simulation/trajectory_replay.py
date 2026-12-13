@@ -126,6 +126,15 @@ def _csv_file_identity(path):
     return path, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
 
 
+def _parse_csv_integer(value: object, field: str) -> int:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as error:
+        raise TrajectoryDataError(f"{field} is not numeric: {value!r}") from error
+    if not math.isfinite(number) or not number.is_integer():
+        raise TrajectoryDataError(f"{field} must be a finite integer: {value!r}")
+    return int(number)
+
 @lru_cache(maxsize=4)
 def _csv_time_offsets(identity):
     """只保存每个有记录时间的首行偏移，按文件身份在进程内复用。"""
@@ -140,7 +149,7 @@ def _csv_time_offsets(identity):
             if record:
                 if len(record) != len(header):
                     raise TrajectoryDataError(f"CSV record width differs from the header: {path}")
-                time_s = A1TrajectoryReplay._parse_integer(record[time_column], "csv.time")
+                time_s = _parse_csv_integer(record[time_column], "csv.time")
                 if not times or time_s > times[-1]:
                     times.append(time_s)
                     offsets.append(offset)
@@ -255,15 +264,7 @@ class A1TrajectoryReplay:
             raise TrajectoryDataError(f"Incomplete or extra A1 CSV fields at line {reader.line_num}")
         return row
 
-    @staticmethod
-    def _parse_integer(value: object, field: str) -> int:
-        try:
-            number = float(value)  # type: ignore[arg-type]
-        except (TypeError, ValueError) as error:
-            raise TrajectoryDataError(f"{field} is not numeric: {value!r}") from error
-        if not math.isfinite(number) or not number.is_integer():
-            raise TrajectoryDataError(f"{field} must be a finite integer: {value!r}")
-        return int(number)
+    _parse_integer = staticmethod(_parse_csv_integer)
 
     @staticmethod
     def _coordinate(value: object, field: str) -> tuple[float | None, str | None]:
@@ -375,7 +376,7 @@ class ObservationWindowReplay:
         step = source.step_length_s
         if (isinstance(start_time_s, bool) or isinstance(end_time_s, bool)
             or not isinstance(start_time_s, int) or not isinstance(end_time_s, int)
-            or not source.start_time_s <= start_time_s < end_time_s <= source.end_time_s
+            or not source.start_time_s <= start_time_s <= end_time_s <= source.end_time_s
             or (start_time_s-source.start_time_s) % step or (end_time_s-start_time_s) % step):
             raise EnvironmentConfigurationError('Invalid declared observation window')
         self.source = source

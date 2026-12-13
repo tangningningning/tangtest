@@ -126,3 +126,12 @@ def require_registered_snapshot(archive, slot, episode_id, previous_by_vehicle):
     if (row['active_vehicle_ids'] != sorted(slot.active_vehicle_ids)
         or row['tasks'] != task_record_rows(slot.slot, slot.tasks)):
         raise ValueError('GA snapshot differs from frozen task arrivals')
+
+def grid3_snapshot_window(inputs, source_second, static_initial_cache):
+    """绑定 3×3 数据及源秒；旧 A1 快照函数只供历史复核。"""
+    if type(source_second) is not int or not 1 <= source_second <= inputs['archive']['manifest']['last_slot']:
+        raise ValueError('GA snapshot source second is outside the frozen Grid3 data')
+    if source_second != 1 and not static_initial_cache:
+        raise ValueError('A later standalone source second requires --static-initial-cache')
+    digest = inputs['source_files_sha256']['task_records'][:16]
+    return (source_second, source_second), f'grid3-static:{digest}:{source_second}'

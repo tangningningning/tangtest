@@ -1,43 +1,25 @@
 # Adaptive Cache MEC
 
-## 正式运行入口
+## 正式运行入口（3×3）
 
-在项目根目录使用 `adaptive_cache_mec` 环境。正式程序入口为 `simulation_runner.py`，默认读取 `config/project_config.json`。正式 UAV 搜索策略显式登记为 `full`，保留原主配置的默认行为。历史区域候选快版的结果及检查点不变。
+在项目根目录使用 `conda activate adaptive_cache_mec`。唯一正式配置为 `config/project_config.json`，正式数据身份为 `grid3_10h_dde29196619e`。轨迹、任务 JSONL、任务清单及生成记录的 SHA256 一同登记。UAV 搜索仍用主配置的 `full`，GA-B 和 CPU/Cloud KKT 的算法与优化目标未改。
 
-[Windows 环境锁定清单](environment.lock.json)记录 Python、Conda 包的归档 SHA256 和 pip 安装清单的 SHA256。正式预检要求使用清单登记的 Conda 环境名称和包身份。训练检查点、Worker 启动和正式策略发布及加载都校验对应的环境摘要。
+`validate --for-mode train`、`validate --for-mode evaluate` 与 `validate --for-mode ga` 均报告实际读取的数据身份；没有适用的 Grid3 制品时 `ready=false`，不回退到旧 A1。
 
-### 从头训练
+### MAPPO 回合和评价
 
-正式训练前应确认 `validate --for-mode train` 显示 `ready=true`。预检核对冻结数据集、轨迹和划分身份；A1 的 `development_candidate` 来源说明随运行保留。当前有 6 个 RSU、2 架 UAV，RSU 覆盖半径为 300 m，上行带宽分别为 10/8 MHz。缓存采用节点—服务级剩余需求缺口 EMA 触发。[当前 v8 校准清单](results/model2/A1_10h/calibration/published_v8_node_service_unmet_demand_300m/calibration_manifest.json)。
+- 由实验设计者在主配置指定的 Grid3 `split_manifest.json` 声明 MAPPO 范围。清单须包含 `dataset_id`、`scene_id`（`scenario_A_3x3/3-3-grid/10h`）、`coordinate_frame`（`model2_xy_m`）、`sample_interval_s=1`、预检返回的 `source_files_sha256` 和 `splits` 列表。每项写 `id, role, start_time_s, end_time_s`，仅 `train/evaluate`、闭区间且互不重叠。
+- 由现有配置和冻结 `episode_plan.json` 明确回合数、长度和源秒。计划需包含 `schema_version=1`、`dataset_id`、实际分区清单的 `split_manifest_sha256`、主配置的 `master_seed`、`episodes_by_mode.train/evaluate`。每个回合写 `split_id, window_time_s, task_seed, torch_seed`，可指定同分区内的 `history_start_time_s`。任务已冻结，任务种子不重采样任务；原回合随机身份仍保留。
+- 训练窗和独立评价窗共用相同的 Grid3 轨迹/任务装配。按历史边界可加载前 31 秒车辆位置，不使用未来位置。评价、联调的 RSU 需求预热改读同一边界内的**真实冻结历史请求**，不合成历史任务；训练仍从该回合的首个请求开始统计。
+- 正式训练还需批准的参考时延、带 Grid3 数据和 TRAIN 窗口身份的特征统计，以及匹配的已训练 Grid3 Informer。缓存特征统计需先声明训练统计窗口、训练分区及审批口径，以 `prepare-run-inputs cache-statistics --output <Grid3结果路径>` 制备，再把制品 SHA256 和统计 ID 固定到正式配置。评价另需该计划的 Grid3 最终策略。历史 A1 策略、预热与边界检查点均不得续用，不关闭严格的模型/输入/归一化/边界检验。
 
-```powershell
-conda activate adaptive_cache_mec
-python -B -u -X utf8 simulation_runner.py train --config config/project_config.json --rollout-workers 2
-```
+### GA 快照、参考时延与 Informer
 
-以上命令从冻结计划的第一回合初始化。正式训练执行 496 个 TRAIN 回合，每 4 回合采集同一版本策略的经验并调用一次现有 PPO 更新，共 124 次更新机会；每 8 回合保存完整的 `batches/batch-XXXXXX/training_checkpoint.pt`，共 62 个周期性检查点。无有效缓存经验时跳过梯度更新，但周期检查点仍保存完整状态。各 4 回合批次日志独立提交；两个周期检查点之间的批次另存 `recovery_checkpoint.pt`，使用同一恢复载荷，避免重新执行已经提交的 4 个回合。训练期间不执行 DEV 评价或模型选择。显式提供 `--resume-train-checkpoint` 才进入训练恢复。运行输出保存在 `results/model2/A1_10h/<run_id>/`。
-
-训练默认保存回合汇总、紧凑时隙指标、任务与求解快照摘要、PPO 更新和批次边界。全部 496 回合完成后保存唯一正式策略 `mappo_formal/cache_policy_final.pt`，并自动生成训练曲线。绘图失败不会影响已保存的模型和检查点。`--auto-plot` 可额外在每个已提交批次后刷新曲线。需要完整求解输入、求解阶段、链路、缓存事件或 UAV 候选记录时，加 `--diagnostics`。也可独立运行 `plot-training-results --run-dir results/model2/A1_10h/<run_id>`。图保存于运行目录的 `figures/`，原始值、尾随算术平均及窗口说明保存于 `plot_data/`；默认窗口为 20 个 Episode 和 5 次实际 PPO 更新。
-
-### 独立评价
-
-先运行只读预检。
-
-```powershell
-python -B -X utf8 simulation_runner.py validate --for-mode evaluate --policy-checkpoint results/model2/A1_10h/<run_id>/mappo_formal/cache_policy_final.pt
-```
-
-独立评价需明确指定最终策略。当前 `runtime.policy.checkpoint_path` 为空；`evaluate` 的 `--policy-checkpoint` 指向已完成训练运行的 `mappo_formal/cache_policy_final.pt`，同目录有 `metadata.json`。
-
-正式策略加载核对训练参数、冻结回合计划、训练源码、Informer 制品、训练环境和模型结构。发布时的原始配置 SHA256 用于追溯来源。登记策略路径时，训练参数身份保持一致。缺少身份字段的早期发布物无法通过此校验。
-
-冻结计划只包含 496 个 TRAIN 回合和 20 个独立 EVALUATE 回合。独立最终评价默认保留任务分配、通信与计算时延、CPU 分配和命中率，可用 `--diagnostics` 完整记录。
-
-对应预检显示 `ready=true` 后，使用以下命令。
-
-```powershell
-python -B -u -X utf8 simulation_runner.py evaluate --policy-checkpoint results/model2/A1_10h/<run_id>/mappo_formal/cache_policy_final.pt
-```
+- `ga-snapshot --snapshot-slot <源秒>` 使用冻结的当期车辆和任务。晚于第 1 秒仍需显式 `--static-initial-cache`。没有有效的 Grid3 参考时延时不求解。
+- `prepare-run-inputs calibration-support --window START END` 只统计显式窗口的冻结任务，不生成任务。候选入口 `reference-candidate --window START END --output <配置中的候选路径>` 保持原三种聚合及固定点计算；候选支持显式源时段，不建立固定校准分区，不允许与已声明的评价窗重叠。
+- 将候选内容核对并批准后，`prepare-run-inputs reference-calibration --approved-candidate-sha256 <SHA256>` 只登记参考时延，不调整 UAV 或缓存触发阈值；旧 A1 校准数值不进入现行配置。
+- `prepare-informer-data` 只制备样本，不训练。按候选监督样本数确定约 70/10/20 的时间分界，弃除跨界的 32+8 窗口；归一化仅拟合训练时间段内的去重车辆观测。没有独立打乱任何数组。保存源秒、车辆 ID 及可通过锚点对齐的时间特征；模型仍使用原来的 XY 结构和 32/16/8 接口。这个划分只用于 Informer，不是 MAPPO 分区。
+- 本轮未创建正式 MAPPO 分区或回合计划，未制备实际 Informer 制品、校准参考时延、训练或完整评价。
 
 ### 源码目录
 
@@ -100,7 +82,7 @@ with open_grid3_simulation(".") as (environment, communication):
 | --- | --- |
 | 正式实验 | `train` 负责固定 TRAIN 批次，`evaluate` 负责独立评价 |
 | 预检与诊断 | `validate` 只读检查，`ga-snapshot` 用于静态初始缓存基准，`joint-trial` 用于完整诊断且无 PPO 更新 |
-| 离线制备 | `prepare-run-inputs`、`prepare-task-arrivals`、`verify-a1`、`prepare-informer-data`、`train-informer`、`generate-grid3-vehicles` |
+| 离线制备 | `prepare-run-inputs`、`prepare-task-arrivals`、`prepare-informer-data`、`train-informer`、`generate-grid3-vehicles` |
 | 离线结果分析 | `plot-training-results` |
 
 从项目根目录查看参数。
@@ -108,7 +90,6 @@ with open_grid3_simulation(".") as (environment, communication):
 ```powershell
 python -B -u -X utf8 simulation_runner.py prepare-run-inputs --help
 python -B -u -X utf8 simulation_runner.py prepare-task-arrivals --help
-python -B -u -X utf8 simulation_runner.py verify-a1 --help
 python -B -u -X utf8 simulation_runner.py prepare-informer-data --help
 python -B -u -X utf8 simulation_runner.py train-informer --help
 python -B -u -X utf8 simulation_runner.py plot-training-results --help
@@ -137,13 +118,6 @@ python -B -u -X utf8 simulation_runner.py generate-grid3-vehicles --help
 
 核心仿真可用 `experiments.system.open_grid3_simulation(root, start_time_s=1201, end_time_s=1260, history_start_time_s=1200)` 读取指定源秒窗口。窗口内运行时槽从 1 开始，运行时任务 ID 前缀映射为局部槽，后缀保留归档全局序号；源秒单独保留。可选历史起点不越过调用方声明的边界，最多预载前 31 秒的位置，不预载历史任务。轨迹和任务的秒级文件索引在同一进程内复用，不为每回合重复扫描整份文件。
 
-### 尚待迁移的旧 A1 调用
+### 历史 A1
 
-| 调用点 | 剩余依赖 |
-| --- | --- |
-| `core/system_configuration.py`、`experiments/system.py`、`simulation/simulation_environment.py` | 正式训练、联调、独立评估和有冻结任务的 GA 快照仍通过旧准入和回放读取 A1 元数据、轨迹、逐秒计数、旧划分和回合计划 |
-| `preparation/prepare_run_inputs.py`、`preparation/ga_snapshots.py`、`preparation/verify_a1.py` | 旧参考时延和缓存统计校准、GA 快照数据身份及归档验证 |
-| `informer/prepare_informer_data.py`、`informer/informer_training.py` | 旧划分、坐标标准化与 Informer 制品 |
-| `training/mappo_checkpoint.py`、`tools/reproduce_frozen_a1_manifests.py` | 历史检查点输入指纹和旧冻结清单复现 |
-
-这些路径仅为尚未迁移的下游依赖，不是新的正式数据源。正式 MAPPO 和 Informer 训练未迁移。本轮不补旧文件、不创建划分、不启动训练。
+历史报告、模型和检查点保留。旧 A1 回放、快照格式校验和核验脚本只供历史取证，不是正式入口。需要重跑历史实验时使用当时的 Git 提交及对应封存资产，不将旧产物放入 3×3 路径。

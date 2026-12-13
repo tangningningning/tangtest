@@ -81,7 +81,7 @@ class FrozenTaskSource:
         expected_time = self.start_time_s + slot - 1 if type(slot) is int else None
         if (expected_time is None or slot != self.last_slot + 1
                 or expected_time > self.end_time_s
-                or (manifest['artifact_type'] == 'grid3_tasks' and source_time_s != expected_time)):
+                or source_time_s != expected_time or manifest['artifact_type'] != 'grid3_tasks'):
             raise ValueError("任务回放必须按窗口时隙及对应源秒顺序读取")
         if self.stream is None:
             self.stream = self.archive['records'].open(encoding='utf-8')
@@ -92,13 +92,6 @@ class FrozenTaskSource:
         if not line:
             raise ValueError(f"任务文件缺少时隙 {slot}")
         row = json.loads(line)
-        if manifest['artifact_type'] == 'raw_task_arrivals':
-            # GA 快照额外绑定场景和车辆坐标，共用同一套任务解码规则。
-            from preparation.ga_snapshots import require_current_arrival_row
-            require_current_arrival_row(row, manifest, slot, source_time_s, vehicles)
-            row = row['tasks']
-        elif manifest['artifact_type'] != 'grid3_tasks':
-            raise ValueError("未知任务归档类型")
         tasks = decode_tasks(row, expected_time, vehicles, self.next_task_sequence)
         if expected_time == last_slot and self.stream.readline():
             raise ValueError("任务文件包含额外时隙")
@@ -115,25 +108,55 @@ class FrozenTaskSource:
             self.stream.close()
 
 
-def open_task_source(root, *, start_time_s=1, end_time_s=GRID3_SECONDS):
-    """加载已经生成的任务，校验轨迹和任务内容后交给仿真环境。"""
-    directory = Path(root) / TASK_DIR
-    manifest = json.loads((directory / 'dataset_manifest.json').read_text(encoding='utf-8'))
+def grid3_inputs(root):
+    """唯一正式输入，校验实际字节并返回可复用任务索引及数据身份。"""
+    root = Path(root).resolve()
+    directory = root / TASK_DIR
+    path = directory / 'dataset_manifest.json'
+    raw = path.read_bytes()
+    manifest = json.loads(raw)
     records = directory / 'task_records.jsonl'
-    trajectory = Path(root) / GRID3_DIR / 'vehicle_simulation.csv'
-    if (type(start_time_s) is not int or type(end_time_s) is not int
-            or not 1 <= start_time_s <= end_time_s <= GRID3_SECONDS):
-        raise ValueError("任务回放窗口超出 3×3 数据范围")
-    index, total, digest = _grid3_task_index(_csv_file_identity(records.resolve()))
+    trajectory = root / GRID3_DIR / 'vehicle_simulation.csv'
+    metadata_path = trajectory.with_name('generation.json')
+    generation_bytes = metadata_path.read_bytes()
+    metadata = json.loads(generation_bytes)
+    index, total, digest = _grid3_task_index(_csv_file_identity(records))
+    trajectory_digest = _trajectory_hash(_csv_file_identity(trajectory))
     if (manifest['artifact_type'] != 'grid3_tasks' or manifest['task_columns'] != list(TASK_COLUMNS)
             or manifest['last_slot'] != GRID3_SECONDS or manifest['zipf_exponent'] != ZIPF_EXPONENT
             or manifest['service_probabilities'] != ZIPF_PROBABILITIES.tolist()
-            or manifest['trajectory_sha256'] != _trajectory_hash(_csv_file_identity(trajectory.resolve()))
+            or manifest['trajectory_sha256'] != trajectory_digest
             or manifest['last_slot'] != len(index) or manifest['task_count'] != total
-            or manifest['records_sha256'] != digest):
-        raise ValueError("冻结任务与轨迹或清单不一致")
-    return FrozenTaskSource({'manifest': manifest, 'records': records}, start_time_s=start_time_s,
-                            end_time_s=end_time_s, index=index)
+            or manifest['records_sha256'] != digest
+            or (metadata['seconds'], metadata['rows']) != (GRID3_SECONDS, total)):
+        raise ValueError("冻结任务与 3×3 轨迹或清单不一致")
+    hashes = dict(trajectory=trajectory_digest, task_records=digest,
+                  task_manifest=hashlib.sha256(raw).hexdigest(),
+                  generation=hashlib.sha256(generation_bytes).hexdigest())
+    return dict(dataset_id=f'grid3_10h_{trajectory_digest[:12]}', archive=dict(manifest=manifest, records=records),
+                task_index=index, trajectory=trajectory, task_manifest=path, metadata_path=metadata_path,
+                metadata=metadata, source_files_sha256=hashes,
+                fingerprints={trajectory: hashes['trajectory'], records: hashes['task_records'],
+                              path: hashes['task_manifest'], metadata_path: hashes['generation']})
+
+
+def open_task_source(root, *, start_time_s=1, end_time_s=GRID3_SECONDS, inputs=None):
+    """按源秒打开窗口；复用已验证的冻结任务身份。"""
+    if (type(start_time_s) is not int or type(end_time_s) is not int
+            or not 1 <= start_time_s <= end_time_s <= GRID3_SECONDS):
+        raise ValueError("任务回放窗口超出 3×3 数据范围")
+    data = grid3_inputs(root) if inputs is None else inputs
+    return FrozenTaskSource(data['archive'], start_time_s=start_time_s, end_time_s=end_time_s,
+                            index=data['task_index'])
+
+
+def grid3_task_count(inputs, start_time_s, end_time_s):
+    """用已验证的任务序号差计数，与正式归档的任务权重严格一致。"""
+    if not 1 <= start_time_s <= end_time_s <= GRID3_SECONDS:
+        raise ValueError("任务计数窗口超出 3×3 数据范围")
+    stop = (inputs['task_index'][end_time_s][1] if end_time_s < GRID3_SECONDS
+            else inputs['archive']['manifest']['task_count'])
+    return stop - inputs['task_index'][start_time_s-1][1]
 
 
 def verify_tasks(archive, trajectory, metadata):

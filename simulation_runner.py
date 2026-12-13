@@ -12,12 +12,12 @@ from core.project_configuration import DEFAULT_PROJECT_CONFIG
 from core.system_configuration import ConfigurationError, validate_configuration
 from experiments.artifacts import experiment_version, json_value
 from experiments.execution import execute_system, prepare_warm_start
-from experiments.system import _validated_settings, snapshot_provenance
+from experiments.system import _validated_settings, grid3_episode_environment, snapshot_provenance
 from optimization.offloading_ga import normalized_fitness_for_system, solve_task_offloading_ga
 from optimization.offloading_inputs import ga_snapshot_identity, validate_current_tasks
 from optimization.solve_snapshot import build_solve_snapshot
 from simulation.cache_manager import CacheManager
-from simulation.simulation_environment import Model2Environment, initial_runtime_nodes
+from simulation.simulation_environment import initial_runtime_nodes
 from training.cache_lstm_mappo import hit_rates, task_weighted_delay_reward
 from training.mappo_monitoring import print_progress
 
@@ -26,7 +26,19 @@ def solve_ga_snapshot(validation, slot, episode_id, previous_by_vehicle=None, *,
     """使用通过独立预检的配置求解用户提供的单个快照，不创建回合或启动训练。"""
     if validation.mode != 'ga':
         raise ConfigurationError('Standalone snapshot requires ga validation mode')
-    return _solve_validated_ga_snapshot(_validated_settings(validation), slot, episode_id,
+    prepared = _validated_settings(validation)
+    second = slot.source_time_s
+    if type(second) not in (int, float) or (type(second) is float and not second.is_integer()):
+        raise ConfigurationError('A formal snapshot requires an integral Grid3 source second')
+    from preparation.ga_snapshots import grid3_snapshot_window
+
+    window, _ = grid3_snapshot_window(prepared['grid3_inputs'], int(second), True)
+    with grid3_episode_environment(prepared['root'], prepared['topology'], prepared['environment_kwargs'],
+            prepared['communication'].parameters.urban, prepared['grid3_inputs'], window) as env:
+        frozen = env.step()
+    if (slot.slot != frozen.slot or slot.vehicles != frozen.vehicles or slot.tasks != frozen.tasks):
+        raise ConfigurationError('Snapshot vehicles or tasks do not match the frozen Grid3 source second')
+    return _solve_validated_ga_snapshot(prepared, slot, episode_id,
                                        previous_by_vehicle, snapshot_observer=snapshot_observer)
 
 
@@ -52,12 +64,7 @@ def _solve_validated_ga_snapshot(prepared, slot, episode_id, previous_by_vehicle
            or slot.cache_state[node].used_capacity_bit != state.used_capacity_bit
            or slot.cache_state[node].capacity_bit != state.capacity_bit for node, state in checked_cache.items()):
         raise ConfigurationError('Snapshot cache capacity or usage is inconsistent')
-    archive = prepared.get('task_arrival_archive')
-    dataset_id = prepared['documents']['system']['data']['dataset_id']
-    if archive is not None:
-        from preparation.ga_snapshots import require_registered_snapshot
-        require_registered_snapshot(archive, slot, episode_id, previous_by_vehicle)
-        dataset_id = archive['manifest']['dataset_id']
+    dataset_id = prepared['grid3_inputs']['dataset_id']
     context = {'dataset_id': dataset_id,
                'topology_id': prepared['topology_id'], 'episode_id': episode_id}
     identity = ga_snapshot_identity(slot, context)
@@ -74,35 +81,24 @@ def _solve_validated_ga_snapshot(prepared, slot, episode_id, previous_by_vehicle
 
 
 def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cache=False):
-    """只求解一个已登记稀疏快照；后续槽的静态初始缓存基准须显式选择。"""
-    from preparation.prepare_task_arrivals import FrozenTaskSource
-
+    """按源秒读取冻结任务并求单个快照；保持初始缓存对照的显式确认。"""
     if validation.mode != 'ga':
         raise ConfigurationError('Standalone snapshot requires ga validation mode')
     p = _validated_settings(validation)
-    archive = p.get('task_arrival_archive')
-    if archive is None:
-        raise ConfigurationError('A validated frozen task arrival archive is required')
-    manifest = archive['manifest']
-    if not any(s['slot'] == selected_slot for s in manifest['ga_snapshot_slots']):
-        raise ConfigurationError('Slot is outside the registered GA snapshot schedule')
-    if selected_slot != 1 and not static_initial_cache:
-        raise ConfigurationError('A later standalone slot requires --static-initial-cache for the fixed-cache experiment')
-    split = manifest['source_split']
-    with Model2Environment.from_project(p['root'], frozen_task_source=FrozenTaskSource(archive),
-            observation_window_time_s=(split['start_time_s'], split['end_time_s']),
-            urban_propagation=p['communication'].parameters.urban,
-            **p['environment_kwargs']) as env:
-        for _ in range(selected_slot):
-            slot = env.step()
+    from preparation.ga_snapshots import grid3_snapshot_window
+
+    window, episode_id = grid3_snapshot_window(p['grid3_inputs'], selected_slot, static_initial_cache)
+    with grid3_episode_environment(p['root'], p['topology'], p['environment_kwargs'],
+            p['communication'].parameters.urban, p['grid3_inputs'], window) as env:
+        slot = env.step()
         snapshots = []
-        result = _solve_validated_ga_snapshot(p, slot, manifest['episode_id'], snapshot_observer=snapshots.append)
+        result = _solve_validated_ga_snapshot(p, slot, episode_id, snapshot_observer=snapshots.append)
     snapshot = snapshots[0]
     normalized_delay = normalized_fitness_for_system(result)
     expected_hit, actual_hit = hit_rates(snapshot.environment, communication=p['communication'])
     task_count = len(snapshot.environment.tasks)
     reward = task_weighted_delay_reward(normalized_delay, task_count, task_count)
-    return {'status': result.status, 'dataset_id': manifest['dataset_id'], 'cache_basis': 'static_c0',
+    return {'status': result.status, 'dataset_id': p['grid3_inputs']['dataset_id'], 'cache_basis': 'static_c0',
             'topology_id': slot.topology_id, 'slot': slot.slot, 'source_time_s': slot.source_time_s,
             'solve_snapshot': snapshot.to_record(), 'result': result,
             'experiment_version': experiment_version(p),
@@ -116,7 +112,6 @@ def run_registered_ga_snapshot(validation, selected_slot, *, static_initial_cach
 OFFLINE_COMMANDS = {
     'prepare-run-inputs': 'preparation.prepare_run_inputs',
     'prepare-task-arrivals': 'preparation.prepare_task_arrivals',
-    'verify-a1': 'preparation.verify_a1',
     'prepare-informer-data': 'informer.prepare_informer_data',
     'train-informer': 'informer.informer_training',
     'plot-training-results': 'tools.plot_training_results',
@@ -140,7 +135,7 @@ def main(argv=None):
         epilog=(
             'Online experiments: train (fixed TRAIN batches), evaluate (independent final evaluation).\n'
             'Read-only admission: validate. Experiment diagnostics: ga-snapshot, joint-trial (no PPO).\n'
-            'Offline preparation: prepare-run-inputs, prepare-task-arrivals, verify-a1,\n'
+            'Offline preparation: prepare-run-inputs, prepare-task-arrivals,\n'
             '  prepare-informer-data, train-informer, generate-grid3-vehicles.\n'
             'Offline result analysis: plot-training-results.'))
     parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'train', 'evaluate', 'joint-trial',
@@ -149,7 +144,7 @@ def main(argv=None):
     parser.add_argument('--project-root', default=str(Path(__file__).resolve().parent))
     parser.add_argument('--config', help=f'The unique formal configuration: {DEFAULT_PROJECT_CONFIG}')
     parser.add_argument('--for-mode', choices=('ga', 'train', 'evaluate'))
-    parser.add_argument('--snapshot-slot', type=int)
+    parser.add_argument('--snapshot-slot', type=int, help='Source second in the frozen 3×3 data (1–36000)')
     parser.add_argument('--static-initial-cache', action='store_true')
     parser.add_argument('--max-train-batches', type=int)
     parser.add_argument('--train-episodes', type=int, default=None, metavar='N',

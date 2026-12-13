@@ -1,6 +1,6 @@
 """Assemble validated experiment settings and fresh episode components."""
 
-import csv
+from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -16,9 +16,10 @@ from core.system_configuration import (
 from experiments.episode import EpisodeComponents, RecordedPredictor
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from network.urban_adaptation import motion_for_scene
-from preparation.prepare_task_arrivals import open_task_source
+from preparation.prepare_task_arrivals import grid3_inputs, grid3_task_count, open_task_source
 from simulation.trajectory_replay import GRID3_SECONDS, Grid3TrajectoryReplay, ObservationWindowReplay
 from simulation.simulation_environment import Model2Environment
+from simulation.rsu_service_popularity import NEAREST_COVERED_RSU, request_events
 from training.cache_lstm_mappo import CacheNetworks
 from training.cache_mappo_training import CachePPOTrainer
 from training.mappo_monitoring import episode_monitoring
@@ -37,16 +38,41 @@ def open_grid3_simulation(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
     parameters = communication_parameters_for_topology(
         topology, runtime['communication'], project_root=root)
     settings = load_rsu_popularity_settings(runtime)
-    reader = Grid3TrajectoryReplay(root, topology)
-    if (start_time_s, end_time_s, history_start_time_s) != (1, GRID3_SECONDS, None):
-        reader = ObservationWindowReplay(reader, start_time_s, end_time_s,
-                                         history_split_start_time_s=history_start_time_s)
-    tasks = open_task_source(root, start_time_s=start_time_s, end_time_s=end_time_s)
-    with Model2Environment.from_sources(
-        reader=reader, topology=topology, task_generator=None, frozen_task_source=tasks,
-        source_dataset_status='grid3_frozen_tasks', urban_propagation=parameters.urban, **settings,
-    ) as environment:
+    with grid3_episode_environment(root, topology, settings, parameters.urban, grid3_inputs(root),
+                                   (start_time_s, end_time_s), history_start_time_s) as environment:
         yield environment, CommunicationModel(parameters)
+
+
+def grid3_episode_environment(root, topology, settings, urban, inputs, window, history_floor=None,
+                              *, prewarm_requests=False):
+    """正式回合唯一环境工厂：因果位置历史、冻结任务及可选的已观测请求历史。"""
+    popularity = {key: settings[key] for key in ('popularity_window_slots', 'rsu_request_association_strategy')
+                  if key in settings}
+    request_history = []
+    source = None
+    lookback = popularity.get('popularity_window_slots')
+    if (prewarm_requests and history_floor is not None and lookback
+            and popularity.get('rsu_request_association_strategy') == NEAREST_COVERED_RSU):
+        first = max(history_floor, window[0]-lookback)
+        if first < window[0]:
+            with grid3_episode_environment(root, topology, popularity, urban, inputs, (first, window[0]-1)) as past:
+                for _ in range(past.num_slots):
+                    slot = past.step()
+                    requests = request_events(slot, strategy=NEAREST_COVERED_RSU)
+                    request_history.append((slot.source_time_s, Counter(
+                        (e.rsu_id, e.service_type) for e in requests if e.rsu_id is not None)))
+            source = 'grid3_frozen_requests'
+    reader = ObservationWindowReplay(Grid3TrajectoryReplay(root, topology), *window,
+                                      history_split_start_time_s=history_floor)
+    tasks = open_task_source(root, start_time_s=window[0], end_time_s=window[1], inputs=inputs)
+    try:
+        return Model2Environment.from_sources(reader=reader, topology=topology, task_generator=None,
+            frozen_task_source=tasks, source_dataset_status='grid3_frozen_tasks', urban_propagation=urban,
+            request_history=request_history, request_history_source=source, **popularity)
+    except BaseException:
+        tasks.close()
+        reader.close()
+        raise
 
 
 def _validated_settings(validation):
@@ -57,24 +83,6 @@ def _validated_settings(validation):
         raise ConfigurationError('Validated mode differs from the requested execution mode')
     verify_configuration_fingerprints(prepared)
     return prepared
-
-
-def _episode_task_total(counts_path, window):
-    """回合开始前固定的任务总数：冻结轨迹逐秒活动车辆数在窗口内求和。"""
-    counts = {}
-    with open(counts_path, encoding='utf-8-sig', newline='') as stream:
-        for row in csv.DictReader(stream):
-            t = int(row['time'])
-            if window[0] <= t <= window[1]:
-                if t in counts:
-                    raise ConfigurationError('Duplicate frozen vehicle-count slot')
-                counts[t] = int(row['active_vehicle_count'])
-    if set(counts) != set(range(window[0], window[1]+1)):
-        raise ConfigurationError('Frozen vehicle counts do not cover the complete episode window')
-    total = sum(counts.values())
-    if total < 1:
-        raise ConfigurationError('Episode task total from frozen vehicle counts must be positive')
-    return total
 
 
 class IntegratedSystem:
@@ -127,20 +135,13 @@ class IntegratedSystem:
         provenance = snapshot_provenance(p)
         window = episode_window(job, split)
         urban = p['communication'].parameters.urban
-        system = p['documents']['system']
-        request_identity = (system['data']['dataset_id'],job['split_id'],job['task_seed'],episode_identity(job))
-        synthetic_prewarm = system.get('synthetic_request_prewarm')
-        prewarm_identity = request_identity if synthetic_prewarm and self.log_profile != 'training' else None
-        history_split_start = (episode_history_floor(job, split)
-                               if p['episode_plan_path'] is not None or synthetic_prewarm else None)
-        env = Model2Environment.from_project(p['root'], seed=job['task_seed'],
-            observation_window_time_s=window, frozen_task_source=None,
-            history_split_start_time_s=history_split_start,
-            urban_propagation=urban, request_prewarm_identity=prewarm_identity,
-            **deepcopy(p['environment_kwargs']))
+        history_floor = episode_history_floor(job, split)
+        env = grid3_episode_environment(p['root'], p['topology'], p['environment_kwargs'],
+                                        urban, p['grid3_inputs'], window, history_floor,
+                                        prewarm_requests=self.mode in ('evaluate', 'joint-trial'))
         try:
             cache, uav = p['documents']['cache'], p['documents']['uav']
-            episode_total = _episode_task_total(p['vehicle_counts_path'], window)
+            episode_total = grid3_task_count(p['grid3_inputs'], *window)
             collector = batch.episode(env, p['sizes'], cache['training_feature_statistics_by_node'],
                 p['trigger'], episode_total, cache['cache_cost']['backhaul_rate_bps'],
                 p['topology'].cache_reference_times_s_by_node, communication=p['communication'],
@@ -185,17 +186,16 @@ def snapshot_provenance(prepared):
     root = prepared['root']
     source = prepared['input_fingerprints']
     project = prepared['paths']['project']
-    archive = prepared.get('task_arrival_archive')
-    manifest = archive['records'].with_name('dataset_manifest.json') if archive else prepared['manifest_path']
+    data = prepared['grid3_inputs']
+    manifest = data['task_manifest']
     return {
         'configuration_path': project.relative_to(root).as_posix() if project.is_relative_to(root) else project.as_posix(),
         'configuration_sha256': source[project],
-        'dataset_manifest_path': manifest.relative_to(root).as_posix() if manifest.is_relative_to(root) else manifest.as_posix(),
+        'dataset_manifest_path': manifest.relative_to(root).as_posix(),
         'dataset_sha256': source[manifest],
-        'split_manifest_sha256': source[prepared['manifest_path']],
-        'task_records_sha256': source[archive['records']] if archive else None,
-        'trajectory_path': (f"data/sumo/{prepared['environment_kwargs']['scenario_name']}/traffic/"
-                            f"{prepared['environment_kwargs']['traffic_name']}/trajectories/vehicle_trajectories_10h.csv"),
-        'a1_source_sha256': prepared['manifest']['source_files_sha256'],
+        'split_manifest_sha256': source.get(prepared['manifest_path']) if prepared['mode'] != 'ga' else None,
+        'task_records_sha256': data['source_files_sha256']['task_records'],
+        'trajectory_path': data['trajectory'].relative_to(root).as_posix(),
+        'grid3_source_sha256': data['source_files_sha256'],
         'reference_configuration': prepared['documents']['uav']['forward_evaluation']['task_reference'],
     }

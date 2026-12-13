@@ -18,6 +18,7 @@ from informer.informer_predictor import (
     load_training_arrays, state_fingerprint, verified_checkpoint,
 )
 from informer.prepare_informer_data import sha256
+from preparation.prepare_task_arrivals import grid3_inputs
 from core.project_configuration import DEFAULT_PROJECT_CONFIG
 from core.system_configuration import load_configuration, resolved_path
 
@@ -48,6 +49,11 @@ class TrajectoryDataset(Dataset):
         with np.load(path, allow_pickle=False) as source:
             anchors = source['history_end_source_time_s']
             vehicles = source['vehicle_ids']
+            seconds = source['time_feature_source_seconds']
+            marks = source['time_features']
+        if (not np.array_equal(seconds, np.arange(split['start_time_s'], split['end_time_s']+1))
+                or marks.shape != (len(seconds), 4) or not np.isfinite(marks).all()):
+            raise ValueError('Informer time features do not align with the declared source seconds')
         if (not len(self.history) or len(anchors) != len(self.history)
                 or len(vehicles) != len(self.history)
                 or not np.issubdtype(anchors.dtype, np.integer)
@@ -83,32 +89,26 @@ def prepare_training(root, config_path=DEFAULT_PROJECT_CONFIG):
         key: informer['training'][key]
         for key in ('learning_rate', 'batch_size', 'max_epochs')
     })
-    manifest_path = resolved_path(root, system['data']['split_manifest_path'])
+    inputs = grid3_inputs(root)
+    manifest_path = resolved_path(root, informer['preparation_manifest_path'])
     manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
     statistics_path = resolved_path(root, informer['training_statistics_path'])
     statistics = json.loads(statistics_path.read_text(encoding='utf-8-sig'))
-    preparation = manifest['informer_preparation']
-    if preparation['status'] != 'raw_supervised_arrays_and_frozen_XY_statistics_only':
-        raise ValueError('Informer expects raw XY training arrays')
-    if sha256(statistics_path) != preparation['statistics_sha256']:
-        raise ValueError('Frozen training statistics changed')
-    if system['data']['dataset_id'] != manifest['dataset_id'] or statistics['dataset_id'] != manifest['dataset_id']:
-        raise ValueError('Dataset identity mismatch')
-    if (statistics['training_statistics_id'] != preparation['training_statistics_id']
-            or statistics['source_files_sha256'] != manifest['source_files_sha256']
-            or statistics['training_split_ids'] != system['data']['informer_training_split_ids']):
-        raise ValueError('Training statistics provenance mismatch')
-    arrays = [item for item in preparation['arrays'] if item['role'] == 'train']
-    if len(arrays) != 1:
-        raise ValueError('Exactly one training array is required')
+    if (manifest['status'] != 'raw_supervised_arrays_and_frozen_XY_statistics_only'
+            or sha256(statistics_path) != manifest['statistics_sha256']
+            or statistics['training_statistics_id'] != manifest['training_statistics_id']
+            or {system['data']['dataset_id'], manifest['dataset_id'], statistics['dataset_id']} != {inputs['dataset_id']}
+            or any(value['source_files_sha256'] != inputs['source_files_sha256'] for value in (manifest, statistics))
+            or statistics['training_split_ids'] != ['informer_train']):
+        raise ValueError('Informer preparation or training statistics differ from frozen Grid3 inputs')
+    arrays = manifest['arrays']
+    if ([item['role'] for item in arrays] != ['train', 'validate', 'test']
+            or any(a['end_time_s'] >= b['start_time_s'] for a,b in zip(arrays, arrays[1:]))):
+        raise ValueError('Informer source windows must be chronological and disjoint')
     item = arrays[0]
-    split = next(s for s in manifest['splits'] if s['id'] == item['split_id'])
-    if split['role'] != 'train' or [split['id']] != statistics['training_split_ids']:
-        raise ValueError('Training array split mismatch')
+    split = item
     path = resolved_path(root, item['path'])
-    if sha256(path) != item['sha256']:
-        raise ValueError('Training array changed')
-    if resolved_path(root, informer['offline_training_arrays_path']).resolve() != path.resolve():
+    if sha256(path) != item['sha256'] or resolved_path(root, informer['offline_training_arrays_path']).resolve() != path.resolve():
         raise ValueError('Configured training arrays differ from the frozen artifact')
     return {
         'root': root, 'config_paths': paths, 'documents': documents,

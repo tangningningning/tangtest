@@ -156,8 +156,7 @@ def experiment_version(prepared):
         except PackageNotFoundError:
             runtime[name] = None
     inputs = prepared['input_fingerprints']
-    archive = prepared.get('task_arrival_archive')
-    frozen = archive['records'].with_name('dataset_manifest.json') if archive else None
+    frozen = prepared['grid3_inputs']['task_manifest']
     weights = prepared['informer_artifact_paths'].get('weights_path')
     return {
         'git': {'commit':commit,'branch':branch or None,
@@ -192,7 +191,6 @@ def configuration_snapshot(system):
         paths['cache_policy_metadata'] = p['policy_path'].with_name('metadata.json')
     source_files = {key: {'path': str(path), 'sha256': p['input_fingerprints'].get(path)} for key, path in paths.items()}
     source_files.update(p['training_source_files'])
-    archive = p.get('task_arrival_archive')
     return {**p.get('critic_initialization', {}), 'topology_id': p['topology_id'], 'experiment_version': experiment_version(p),
             'effective_configuration_sha256': p['effective_configuration_sha256'],
             'node_index_by_id': dict(p['topology'].node_index_by_id),
@@ -200,7 +198,7 @@ def configuration_snapshot(system):
             'mode': system.mode, 'uav_solver_mode': system.uav_solver_mode,
             'configurations': p['documents'], 'data_manifest': p['manifest'],
             'rsu_service_popularity': p['rsu_popularity_metadata'],
-            'registered_task_arrivals': archive['manifest']['dataset_id'] if archive else None,
+            'registered_task_arrivals': p['grid3_inputs']['dataset_id'],
             'execution_episodes': p['jobs'],
             'source_metadata': p['metadata'], 'validated_input_sha256': {
                 str(path): digest for path, digest in p['input_fingerprints'].items()}, 'source_files': source_files,

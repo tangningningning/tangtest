@@ -161,9 +161,9 @@ def calibration_basis_sha256(project):
     basis = dict(baseline=project['model2_baseline'], network=project['network'],
         communication=communication, calibration={
             key: runtime['reference_calibration'][key] for key in
-            ('task_seed', 'aggregation', 'frozen_task_manifest_path', 'frozen_task_records_path')},
+            ('aggregation',)},
         data={key: runtime['data'][key] for key in
-              ('dataset_id', 'split_manifest_path', 'reference_time_calibration_split_ids')},
+              ('dataset_id',)},
         ema_delta=project['cache_mappo']['trigger']['ema_delta'],
         reference_mode=project['uav_control']['forward_evaluation']['task_reference']['mode'])
     if 'granularity' in project['cache_mappo']['trigger']:
