@@ -17,7 +17,7 @@ from experiments.episode import EpisodeComponents, RecordedPredictor
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from network.urban_adaptation import motion_for_scene
 from preparation.prepare_task_arrivals import open_task_source
-from simulation.trajectory_replay import Grid3TrajectoryReplay
+from simulation.trajectory_replay import GRID3_SECONDS, Grid3TrajectoryReplay, ObservationWindowReplay
 from simulation.simulation_environment import Model2Environment
 from training.cache_lstm_mappo import CacheNetworks
 from training.cache_mappo_training import CachePPOTrainer
@@ -27,8 +27,9 @@ from uav.uav_target_optimizer import ForwardEvaluationParameters, UAVTargetOptim
 
 
 @contextmanager
-def open_grid3_simulation(project_root, config_path=DEFAULT_PROJECT_CONFIG):
-    """打开 3×3 原始轨迹和冻结任务进行核心仿真，不读取训练计划或预测模型。"""
+def open_grid3_simulation(project_root, config_path=DEFAULT_PROJECT_CONFIG, *,
+                          start_time_s=1, end_time_s=GRID3_SECONDS, history_start_time_s=None):
+    """按源秒回放 3×3；历史仅供位置观测，不读取历史任务或未来数据。"""
     root, project, _ = read_project_config(project_root, config_path)
     runtime = project['runtime']
     topology = build_baseline_environment_kwargs(
@@ -37,7 +38,10 @@ def open_grid3_simulation(project_root, config_path=DEFAULT_PROJECT_CONFIG):
         topology, runtime['communication'], project_root=root)
     settings = load_rsu_popularity_settings(runtime)
     reader = Grid3TrajectoryReplay(root, topology)
-    tasks = open_task_source(root)
+    if (start_time_s, end_time_s, history_start_time_s) != (1, GRID3_SECONDS, None):
+        reader = ObservationWindowReplay(reader, start_time_s, end_time_s,
+                                         history_split_start_time_s=history_start_time_s)
+    tasks = open_task_source(root, start_time_s=start_time_s, end_time_s=end_time_s)
     with Model2Environment.from_sources(
         reader=reader, topology=topology, task_generator=None, frozen_task_source=tasks,
         source_dataset_status='grid3_frozen_tasks', urban_propagation=parameters.urban, **settings,

@@ -6,7 +6,6 @@ from pathlib import Path
 
 
 DEFAULT_PROJECT_CONFIG = 'config/project_config.json'
-REGIONAL_CONFIG = 'config/model2_region_shortlist_v1.json'
 PROJECT_SECTIONS = ('experiment', 'model2_baseline', 'network', 'runtime', 'cache_mappo', 'uav_control')
 
 
@@ -57,18 +56,10 @@ def _expand_scene(document):
 
 
 def read_project_config(project_root, config_path=DEFAULT_PROJECT_CONFIG, *, fingerprints=None):
-    """区域搜索配置只允许指定搜索策略和输出位置，物理场景始终来自主配置。"""
+    """读取统一配置并展开公共资源。"""
     root = Path(project_root).resolve()
     path = (root / Path(config_path)).resolve()
     document = _read_document(path, fingerprints)
-    if path == root / REGIONAL_CONFIG:
-        if document != {'search_strategy': 'region_shortlist_v1',
-                        'output_directory': 'results/model2/A1_10h_region_shortlist_v1'}:
-            raise ConfigurationError('区域搜索配置只允许已登记的策略和输出目录')
-        variant = document
-        document = _read_document(root / DEFAULT_PROJECT_CONFIG, fingerprints)
-        document['uav_control']['control']['search_strategy'] = variant['search_strategy']
-        document['runtime']['execution']['output_directory'] = variant['output_directory']
     if (not isinstance(document, dict) or set(document) != set(PROJECT_SECTIONS)
         or any(not isinstance(document[key], dict) for key in PROJECT_SECTIONS)):
         raise ValueError('Project configuration requires the six unified object sections')
@@ -127,8 +118,6 @@ def configuration_documents(root, project, path, *, include_cache=True, fingerpr
     if include_cache:
         documents['cache'] = dict(project['cache_mappo'])
     paths = {'project': path, 'ga_candidate_source': source}
-    if path == root / REGIONAL_CONFIG:
-        paths['base_project'] = root / DEFAULT_PROJECT_CONFIG
     if fingerprints is not None:
         fingerprints[source] = source_digest
     communication = system.get('communication', {})

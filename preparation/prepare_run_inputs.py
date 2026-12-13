@@ -15,7 +15,7 @@ from training.cache_lstm_mappo import node_demand_loads, service_report_totals, 
 from network.communication_model import CommunicationModel, communication_parameters_for_topology
 from optimization.offloading_inputs import build_legal_node_sets
 from core.parameter_initialization import build_baseline_environment_kwargs
-from core.project_configuration import DEFAULT_PROJECT_CONFIG, REGIONAL_CONFIG, calibration_basis_sha256, read_project_config
+from core.project_configuration import DEFAULT_PROJECT_CONFIG, calibration_basis_sha256, read_project_config
 from simulation.cache_manager import service_supply_gap
 from simulation.simulation_environment import Model2Environment
 from simulation.trajectory_replay import A1TrajectoryReplay, ObservationWindowReplay
@@ -570,8 +570,8 @@ def publish_reference_calibration(inputs, config_path, *, publish_urban=False, a
     """发布获批城市候选，保留历史非城市参考值的制备流程。"""
     config_hashes = {}
     root, project, path = read_project_config(inputs['root'], config_path, fingerprints=config_hashes)
-    if path == root / REGIONAL_CONFIG:
-        raise ConfigurationError('区域搜索差异文件不保存校准参数')
+    if path != root / DEFAULT_PROJECT_CONFIG:
+        raise ConfigurationError('仅正式项目配置可发布校准参数')
     if inputs['fingerprints'].get(path) != config_hashes[path]:
         raise ConfigurationError('Publication configuration changed after loading inputs')
     settings = project['runtime']['reference_calibration']

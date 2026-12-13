@@ -120,29 +120,12 @@ OFFLINE_COMMANDS = {
     'prepare-informer-data': 'informer.prepare_informer_data',
     'train-informer': 'informer.informer_training',
     'plot-training-results': 'tools.plot_training_results',
-    'generate-network': 'data.sumo.scenario_A_3x3.scripts.generate_network',
-    'generate-a1-demand': 'data.sumo.scenario_A_3x3.traffic.A1_stable.scripts.generate_A1_demand',
-    'generate-a1-10h': 'data.sumo.scenario_A_3x3.traffic.A1_10h.scripts.generate_A1_10h',
-}
-FROZEN_GENERATOR_SCRIPTS = {
-    'generate-a1-demand': Path('data/sumo/scenario_A_3x3/traffic/A1_stable/scripts/generate_A1_demand.py'),
-    'generate-a1-10h': Path('data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py'),
+    'generate-grid3-vehicles': 'tools.generate_grid3_vehicles',
 }
 
 
 def dispatch_offline_command(command, arguments):
-    """分派离线工具；冻结来源生成器保留原脚本执行语义和字节身份。"""
-    if command in FROZEN_GENERATOR_SCRIPTS:
-        script = Path(__file__).resolve().parent / FROZEN_GENERATOR_SCRIPTS[command]
-        previous_argv = sys.argv
-        try:
-            sys.argv = [str(script), *arguments]
-            import_module(OFFLINE_COMMANDS[command]).main()
-        except SystemExit as error:
-            return error.code if isinstance(error.code, int) else (0 if error.code is None else 1)
-        finally:
-            sys.argv = previous_argv
-        return 0
+    """分派正式离线工具。"""
     return import_module(OFFLINE_COMMANDS[command]).main(arguments)
 
 
@@ -158,8 +141,8 @@ def main(argv=None):
             'Online experiments: train (fixed TRAIN batches), evaluate (independent final evaluation).\n'
             'Read-only admission: validate. Experiment diagnostics: ga-snapshot, joint-trial (no PPO).\n'
             'Offline preparation: prepare-run-inputs, prepare-task-arrivals, verify-a1,\n'
-            '  prepare-informer-data, train-informer, generate-network, generate-a1-demand,\n'
-            '  generate-a1-10h. Offline result analysis: plot-training-results.'))
+            '  prepare-informer-data, train-informer, generate-grid3-vehicles.\n'
+            'Offline result analysis: plot-training-results.'))
     parser.add_argument('mode', nargs='?', choices=('validate', 'ga-snapshot', 'train', 'evaluate', 'joint-trial',
                                                      *OFFLINE_COMMANDS),
                         default='validate')

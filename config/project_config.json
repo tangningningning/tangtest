@@ -380,6 +380,7 @@
       }
     },
     "control": {
+      "search_strategy": "full",
       "load_imbalance_threshold": 2.8138666666666667,
       "coordination_rounds": 2
     },

@@ -2,7 +2,7 @@
 
 ## 正式运行入口
 
-在项目根目录使用 `adaptive_cache_mec` 环境。正式程序入口为 `simulation_runner.py`，默认读取 `config/project_config.json`。区域搜索入口 `config/model2_region_shortlist_v1.json` 只指定搜索策略和输出目录。
+在项目根目录使用 `adaptive_cache_mec` 环境。正式程序入口为 `simulation_runner.py`，默认读取 `config/project_config.json`。正式 UAV 搜索策略显式登记为 `full`，保留原主配置的默认行为。历史区域候选快版的结果及检查点不变。
 
 [Windows 环境锁定清单](environment.lock.json)记录 Python、Conda 包的归档 SHA256 和 pip 安装清单的 SHA256。正式预检要求使用清单登记的 Conda 环境名称和包身份。训练检查点、Worker 启动和正式策略发布及加载都校验对应的环境摘要。
 
@@ -100,7 +100,7 @@ with open_grid3_simulation(".") as (environment, communication):
 | --- | --- |
 | 正式实验 | `train` 负责固定 TRAIN 批次，`evaluate` 负责独立评价 |
 | 预检与诊断 | `validate` 只读检查，`ga-snapshot` 用于静态初始缓存基准，`joint-trial` 用于完整诊断且无 PPO 更新 |
-| 离线制备 | `prepare-run-inputs`、`prepare-task-arrivals`、`verify-a1`、`prepare-informer-data`、`train-informer`、`generate-network`、`generate-a1-demand`、`generate-a1-10h` |
+| 离线制备 | `prepare-run-inputs`、`prepare-task-arrivals`、`verify-a1`、`prepare-informer-data`、`train-informer`、`generate-grid3-vehicles` |
 | 离线结果分析 | `plot-training-results` |
 
 从项目根目录查看参数。
@@ -112,9 +112,7 @@ python -B -u -X utf8 simulation_runner.py verify-a1 --help
 python -B -u -X utf8 simulation_runner.py prepare-informer-data --help
 python -B -u -X utf8 simulation_runner.py train-informer --help
 python -B -u -X utf8 simulation_runner.py plot-training-results --help
-python -B -u -X utf8 simulation_runner.py generate-network --help
-python -B -u -X utf8 simulation_runner.py generate-a1-demand --help
-python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
+python -B -u -X utf8 simulation_runner.py generate-grid3-vehicles --help
 ```
 
 使用 `python -B -X utf8 simulation_runner.py prepare-task-arrivals` 从 `data/sumo/data/3-3-grid/10h/vehicle_simulation.csv` 生成 10 小时任务。任务种子读取 `experiment.task_arrivals.task_seed`。按秒对在线车辆 ID 做字典序排序，每车独立抽取一个任务。生成器读取同目录的 `generation.json` 核验总量，输出目录已存在时拒绝覆盖。
@@ -127,84 +125,25 @@ python -B -u -X utf8 simulation_runner.py generate-a1-10h --help
 
 城市参考值发布使用唯一正式配置 `config/project_config.json`。审批后执行 `prepare-run-inputs reference-calibration --publish-urban`，同时传入 `--approved-candidate-sha256` 和 `--cache-trigger-policy`。触发策略可选 `hit-level`（命中率水平触发）或 `hit-or-gap-rising-edge`（命中率或供给缺口的联合上升沿）。发布直接读取通过身份核验的候选数值，保存批准记录和发布时配置快照。
 
-当前前瞻求解模式为 `adaptive_greedy_kkt`。`full_ga` 留作独立对照。训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
+训练边界检查点严格绑定源码、输入、冻结计划及运行环境。
 
 新运行每 4 回合把已结算日志及恢复状态发布到 `batches/batch-<累计训练回合数>/`，每第 2 个批次写入正式完整检查点。目录中的 `commit.json` 记录提交边界、策略指纹和文件哈希。正式曲线读取已提交批次；续训从最近已提交的周期检查点或中间恢复状态继续，可把运行目录或该状态文件路径传给 `--resume-train-checkpoint`。中断的候选批次保留在 `*.pending`，不作为续训入口。
 
 `reports/archive/checkpoint_compat/` 中的文件记录历史实验的一次性迁移，仅供追溯。当前续训要求检查点身份与本次训练身份一致。
 
-## 外置数据与制品
+## 正式车辆轨迹与冻结任务
 
-从研究者处取得与 [冻结包清单](data/a1_10h_frozen_bundle_manifest.json) 匹配的 A1_10h ZIP。当前包保存在 `C:\Users\tangning\Desktop\code\adaptive_cache_mec_artifacts\`，尚待登记经批准的远程存储地址。包名包含数据集 ID 和轨迹 SHA256。ZIP 的 SHA256 为 `7c024c247fe6a81a248c8153209e5be28c003868d92ea0eefab24559b902b43c`。
+唯一正式轨迹为 `data/sumo/data/3-3-grid/10h/vehicle_simulation.csv`。路网、路线和生成记录见[车辆数据说明](data/sumo/data/3-3-grid/README.md)。已有 10 小时的数据无需重新生成。复现入口 `simulation_runner.py generate-grid3-vehicles --output <新目录>` 会运行 SUMO，只接受不存在的目标数据目录。任务归档在 `data/tasks/3-3-grid/10h/`。
 
-在项目根目录运行以下 PowerShell。脚本先核验 ZIP 和工作区已有文件，再按清单中的归档成员名把缺失制品提取到现行路径。登记为 `git` 的文件以当前 Git 版本为准。
+核心仿真可用 `experiments.system.open_grid3_simulation(root, start_time_s=1201, end_time_s=1260, history_start_time_s=1200)` 读取指定源秒窗口。窗口内运行时槽从 1 开始，运行时任务 ID 前缀映射为局部槽，后缀保留归档全局序号；源秒单独保留。可选历史起点不越过调用方声明的边界，最多预载前 31 秒的位置，不预载历史任务。轨迹和任务的秒级文件索引在同一进程内复用，不为每回合重复扫描整份文件。
 
-```powershell
-$assetDirectory = 'C:\Users\tangning\Desktop\code\adaptive_cache_mec_artifacts'
-$manifest = Get-Content -Raw -Encoding utf8 data/a1_10h_frozen_bundle_manifest.json | ConvertFrom-Json
-$archivePath = Join-Path $assetDirectory ($manifest.dataset_id + '__' + $manifest.trajectory_sha256 + '.zip')
-$expectedHash = '7c024c247fe6a81a248c8153209e5be28c003868d92ea0eefab24559b902b43c'
-if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine $expectedHash) { throw 'Frozen ZIP SHA256 mismatch' }
-$projectRoot = (Get-Location).Path
-foreach ($asset in $manifest.files) {
-    $target = Join-Path $projectRoot $asset.path
-    if ((Test-Path -LiteralPath $target) -and
-        ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ine $asset.sha256)) {
-        throw "Existing file differs from the frozen version: $($asset.path)"
-    }
-}
-$archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
-try {
-    foreach ($asset in $manifest.files) {
-        $target = Join-Path $projectRoot $asset.path
-        if (-not (Test-Path -LiteralPath $target)) {
-            if ($asset.distribution -eq 'git') { throw "Checkout required Git file: $($asset.path)" }
-            $entryName = if ($asset.archive_path) { $asset.archive_path } else { $asset.path }
-            $entry = $archive.GetEntry($entryName)
-            if ($null -eq $entry -or $entry.Length -ne $asset.size_bytes) { throw "ZIP entry mismatch: $($asset.path)" }
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target)
-        }
-        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ine $asset.sha256) { throw "SHA256 mismatch: $($asset.path)" }
-    }
-} finally {
-    $archive.Dispose()
-}
-```
+### 尚待迁移的旧 A1 调用
 
-| 制品 | 用途和获取方式 |
+| 调用点 | 剩余依赖 |
 | --- | --- |
-| A1_10h 轨迹与逐秒车辆计数 | MAPPO、Informer 样本制备和 GA 快照共用。恢复到 `data/sumo/scenario_A_3x3/traffic/A1_10h/trajectories/vehicle_trajectories_10h.csv` 与 `statistics/vehicle_count_per_second.csv`（相对于同一个 `A1_10h` 目录）。对应 `run_metadata.json` 已随仓库提供。重新采集仅用于新的实验，流程见下节。 |
-| 冻结划分、回合计划、校准任务与缓存统计 | 回合计划位于 `results/model2/A1_10h/mappo/episode_plan.json`。冻结校准任务、历史阈值来源及 10/8 MHz 候选统一位于 `results/model2/A1_10h/calibration/`。候选参考时延、阈值与训练统计须经审核并正式发布。 |
-| Informer XY 统计和权重 | MAPPO 推理需要 `data/model2_preparation/A1_10h_stage6/informer/training_xy_statistics.json` 与 `results/model2/A1_10h/informer/informer_best.pt`，权重须和 `informer_best.pt.sha256.json` 匹配。正式权重优先从冻结制品包获取。独立实验的重训入口见 `simulation_runner.py train-informer --help`。 |
-| Informer NPZ | 仅保留 `train.npz` 供 Informer 重训和训练输入检查。正式推理读取冻结 XY 统计与预训练权重，不读取 NPZ。样本准备入口见 `simulation_runner.py prepare-informer-data --help`。 |
-| 车辆任务 JSONL | `data/tasks/3-3-grid/10h/` 保存全时段任务和来源清单。旧 A1 的 GA 快照仍按原归档规则只读校验。MAPPO 在线任务沿用回合种子，参考时延校准使用独立校准批次。 |
+| `core/system_configuration.py`、`experiments/system.py`、`simulation/simulation_environment.py` | 正式训练、联调、独立评估和有冻结任务的 GA 快照仍通过旧准入和回放读取 A1 元数据、轨迹、逐秒计数、旧划分和回合计划 |
+| `preparation/prepare_run_inputs.py`、`preparation/ga_snapshots.py`、`preparation/verify_a1.py` | 旧参考时延和缓存统计校准、GA 快照数据身份及归档验证 |
+| `informer/prepare_informer_data.py`、`informer/informer_training.py` | 旧划分、坐标标准化与 Informer 制品 |
+| `training/mappo_checkpoint.py`、`tools/reproduce_frozen_a1_manifests.py` | 历史检查点输入指纹和旧冻结清单复现 |
 
-恢复制品后，在项目根目录和 `adaptive_cache_mec` 环境运行只读预检。根据用途选对应命令。
-
-```powershell
-python -B -X utf8 simulation_runner.py validate --config config/project_config.json --for-mode train
-python -B -X utf8 simulation_runner.py validate --config config/project_config.json --for-mode ga
-```
-
-检查输出中的 `ready`、`issues` 和 `warnings`。预检读取已登记的输入与摘要，不训练、不生成数据、不执行 GA 搜索。A1_10h 当前仍标记为开发候选数据。
-
-### A1 轨迹生成依赖与冻结回放
-
-`generate-network` 从场景 A 的 `network_config.json` 合成路网。`generate-a1-demand` 提供稳定流预览和定点校准。其 `preview_files` 只登记 `A1_od_summary.csv`。这份表是预览输出，也是校准和 10 小时路线制备共用的 132 对 OD 输入。预览路线 `A1_preview.rou.xml` 由稳定流配置的 `demand_route_output` 登记，供 `A1.sumocfg` 使用。预览和校准会写入来源目录，应在独立实验副本内运行。
-
-10 小时候选采集由 `generate-a1-10h` 负责。该入口读取场景路网、`A1_stable` 需求模块、交通及 SUMO 配置、OD 表、预览路线和诊断配置。外置来源包可通过 `--a1-stable-dir` 指定，其交通配置须指向同一场景路网。以下命令只读核对数据输入、工具版本及需求模块的语法和固定参数。
-
-```powershell
-python -B -u -X utf8 simulation_runner.py generate-a1-10h --check-inputs
-```
-
-只读检查核对实际数据输入的 SHA256，并给出两份当前维护源码的 SHA256。历史源码摘要随冻结制品留作来源记录。交通配置只有已登记的预览清单迁移可以按语义一致通过。A1_10h 的使用范围为固定冻结回放和开发候选用途，训练研究准入单独审核。
-
-`--prepare-only` 在独立实验副本制备配置、trips 和路线，将路线制备摘要登记在 `run_metadata.json`。`--run` 消费已制备的路线并输出轨迹与逐秒计数。新生成的元数据在制备和采集阶段分别登记实际脚本 SHA256 与各自所在检出的 Git HEAD。脱离 Git 工作区的脚本仍记录实际文件 SHA256，Git 字段为空。已有冻结制品受防覆盖检查保护。使用 `verify-a1` 核验冻结轨迹和计数。训练、任务制备、Informer 和仿真按 `config/project_config.json` 读取冻结划分和回合计划。
-
-下面的来源核验入口使用恢复的划分与回合生成规则，只在自动清理的临时目录重建划分、Informer 离线数组和回合计划，并与正式文件的 SHA256 比较。
-
-```powershell
-python -B -X utf8 -m tools.reproduce_frozen_a1_manifests
-```
+这些路径仅为尚未迁移的下游依赖，不是新的正式数据源。正式 MAPPO 和 Informer 训练未迁移。本轮不补旧文件、不创建划分、不启动训练。

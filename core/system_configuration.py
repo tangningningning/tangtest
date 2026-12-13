@@ -11,7 +11,7 @@ import torch
 
 from core.parameter_initialization import build_baseline_environment_kwargs, TaskReferenceProvider
 from core.project_configuration import (
-    DEFAULT_PROJECT_CONFIG, REGIONAL_CONFIG, ConfigurationError, calibration_basis_sha256,
+    DEFAULT_PROJECT_CONFIG, ConfigurationError, calibration_basis_sha256,
     configuration_documents, file_hash, load_configuration, read_project_config, resolved_path,
 )
 from simulation.rsu_service_popularity import (VERIFIED_ASSOCIATION_ONLY, validate_popularity_window_slots,
@@ -576,12 +576,10 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
         if root != Path(__file__).resolve().parents[1]:
             raise ConfigurationError('Formal project root must match the checkout that supplies the running source')
         selected_path = (root / config_path).resolve()
-        if selected_path not in (root / DEFAULT_PROJECT_CONFIG, root / REGIONAL_CONFIG):
-            raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG} or {REGIONAL_CONFIG}')
+        if selected_path != root / DEFAULT_PROJECT_CONFIG:
+            raise ConfigurationError(f'Formal runtime modes only accept {DEFAULT_PROJECT_CONFIG}')
         config_hashes = {}
         root, project, project_path = read_project_config(root, config_path, fingerprints=config_hashes)
-        if selected_path == root / REGIONAL_CONFIG and standalone:
-            raise ConfigurationError('The UAV shortlist configuration does not apply to standalone GA')
         if policy_checkpoint is not None:
             project['runtime']['policy']['checkpoint_path'] = str(policy_checkpoint)
         _, docs, paths = configuration_documents(root, project, project_path, fingerprints=config_hashes)

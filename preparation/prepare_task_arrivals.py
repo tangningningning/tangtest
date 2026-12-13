@@ -2,6 +2,9 @@
 import argparse
 from collections import Counter
 from contextlib import closing
+from dataclasses import replace
+from functools import lru_cache
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +14,7 @@ import numpy as np
 from core.project_configuration import DEFAULT_PROJECT_CONFIG, file_hash, read_project_config
 from core.task_records import TASK_COLUMNS, decode_tasks, task_record_rows
 from simulation.task_generation import TASK_TYPES, ZIPF_EXPONENT, ZIPF_PROBABILITIES, TaskGenerator
-from simulation.trajectory_replay import GRID3_DIR, GRID3_SECONDS, grid3_rows
+from simulation.trajectory_replay import GRID3_DIR, GRID3_SECONDS, _csv_file_identity, grid3_rows
 
 
 TASK_DIR = Path('data/tasks/3-3-grid/10h')
@@ -32,11 +35,42 @@ def vehicle_slots(trajectory, metadata):
         raise ValueError("轨迹时长、车辆时隙总数或车辆总数与 10 小时数据不一致")
 
 
+@lru_cache(maxsize=4)
+def _grid3_task_index(identity):
+    """构建 JSONL 时隙偏移及全局任务序号，按文件身份在进程内复用。"""
+    records = identity[0]
+    digest = hashlib.sha256()
+    index, sequence = [], 0
+    with records.open('rb') as stream:
+        while True:
+            offset = stream.tell()
+            line = stream.readline()
+            if not line:
+                break
+            digest.update(line)
+            row = json.loads(line)
+            if not isinstance(row, list):
+                raise ValueError("3×3 任务文件每行必须是一个时隙的任务列表")
+            index.append((offset, sequence))
+            sequence += len(row)
+    if _csv_file_identity(records) != identity:
+        raise ValueError("任务归档在建立索引时发生变化")
+    return tuple(index), sequence, digest.hexdigest()
+
+
+@lru_cache(maxsize=4)
+def _trajectory_hash(identity):
+    return file_hash(identity[0])
+
+
 class FrozenTaskSource:
     """按当前车辆集合回放任务，不预取下一时隙，不重新采样。"""
 
-    def __init__(self, archive):
+    def __init__(self, archive, *, start_time_s=1, end_time_s=None, index=None):
         self.archive = archive
+        self.start_time_s = start_time_s
+        self.end_time_s = archive['manifest']['last_slot'] if end_time_s is None else end_time_s
+        self.index = index
         self.last_slot = 0
         self.next_task_sequence = 0
         self.stream = None
@@ -44,10 +78,16 @@ class FrozenTaskSource:
     def read_slot(self, slot, source_time_s, vehicles):
         manifest = self.archive['manifest']
         last_slot = manifest['last_slot']
-        if type(slot) is not int or slot != self.last_slot + 1 or slot > last_slot:
-            raise ValueError("任务回放必须从第 1 秒开始，按时隙顺序读取")
+        expected_time = self.start_time_s + slot - 1 if type(slot) is int else None
+        if (expected_time is None or slot != self.last_slot + 1
+                or expected_time > self.end_time_s
+                or (manifest['artifact_type'] == 'grid3_tasks' and source_time_s != expected_time)):
+            raise ValueError("任务回放必须按窗口时隙及对应源秒顺序读取")
         if self.stream is None:
             self.stream = self.archive['records'].open(encoding='utf-8')
+            if self.index is not None:
+                offset, self.next_task_sequence = self.index[self.start_time_s - 1]
+                self.stream.seek(offset)
         line = self.stream.readline()
         if not line:
             raise ValueError(f"任务文件缺少时隙 {slot}")
@@ -57,11 +97,15 @@ class FrozenTaskSource:
             from preparation.ga_snapshots import require_current_arrival_row
             require_current_arrival_row(row, manifest, slot, source_time_s, vehicles)
             row = row['tasks']
-        elif manifest['artifact_type'] != 'grid3_tasks' or source_time_s != slot:
-            raise ValueError("任务来源或轨迹时间不一致")
-        tasks = decode_tasks(row, slot, vehicles, self.next_task_sequence)
-        if slot == last_slot and self.stream.readline():
-            raise ValueError("任务文件超出声明时长")
+        elif manifest['artifact_type'] != 'grid3_tasks':
+            raise ValueError("未知任务归档类型")
+        tasks = decode_tasks(row, expected_time, vehicles, self.next_task_sequence)
+        if expected_time == last_slot and self.stream.readline():
+            raise ValueError("任务文件包含额外时隙")
+        if expected_time != slot:
+            # 运行时 ID 前缀必须与局部槽一致；后缀保留归档的全局序号。
+            tasks = tuple(replace(task, slot=slot, task_id=f'{slot}:{sequence}')
+                          for sequence, task in enumerate(tasks, self.next_task_sequence))
         self.next_task_sequence += len(tasks)
         self.last_slot = slot
         return tasks
@@ -71,19 +115,25 @@ class FrozenTaskSource:
             self.stream.close()
 
 
-def open_task_source(root):
+def open_task_source(root, *, start_time_s=1, end_time_s=GRID3_SECONDS):
     """加载已经生成的任务，校验轨迹和任务内容后交给仿真环境。"""
     directory = Path(root) / TASK_DIR
     manifest = json.loads((directory / 'dataset_manifest.json').read_text(encoding='utf-8'))
     records = directory / 'task_records.jsonl'
     trajectory = Path(root) / GRID3_DIR / 'vehicle_simulation.csv'
+    if (type(start_time_s) is not int or type(end_time_s) is not int
+            or not 1 <= start_time_s <= end_time_s <= GRID3_SECONDS):
+        raise ValueError("任务回放窗口超出 3×3 数据范围")
+    index, total, digest = _grid3_task_index(_csv_file_identity(records.resolve()))
     if (manifest['artifact_type'] != 'grid3_tasks' or manifest['task_columns'] != list(TASK_COLUMNS)
             or manifest['last_slot'] != GRID3_SECONDS or manifest['zipf_exponent'] != ZIPF_EXPONENT
             or manifest['service_probabilities'] != ZIPF_PROBABILITIES.tolist()
-            or manifest['trajectory_sha256'] != file_hash(trajectory)
-            or manifest['records_sha256'] != file_hash(records)):
-        raise ValueError("任务数据与轨迹或清单不一致")
-    return FrozenTaskSource({'manifest': manifest, 'records': records})
+            or manifest['trajectory_sha256'] != _trajectory_hash(_csv_file_identity(trajectory.resolve()))
+            or manifest['last_slot'] != len(index) or manifest['task_count'] != total
+            or manifest['records_sha256'] != digest):
+        raise ValueError("冻结任务与轨迹或清单不一致")
+    return FrozenTaskSource({'manifest': manifest, 'records': records}, start_time_s=start_time_s,
+                            end_time_s=end_time_s, index=index)
 
 
 def verify_tasks(archive, trajectory, metadata):

@@ -43,14 +43,21 @@ GRID3_DIR = Path("data/sumo/data/3-3-grid/10h")
 GRID3_SECONDS = 10 * 3600
 
 
-def grid3_rows(trajectory):
+def grid3_rows(trajectory, *, start_slot=1):
     """按秒读取原始 SUMO 行，任务制备和仿真回放共用同一车辆顺序。"""
     with trajectory.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, strict=True)
         fields = reader.fieldnames or ()
         if len(fields) != len(set(fields)) or not {"time", "vehicle_id", "pos_x", "pos_y"} <= set(fields):
             raise TrajectoryDataError("3×3 轨迹字段缺失或重复")
-        for slot, (time, group) in enumerate(groupby(reader, lambda row: float(row["time"])), 1):
+        if start_slot != 1:
+            times, offsets = _csv_time_offsets(_csv_file_identity(trajectory))
+            index = bisect_left(times, start_slot)
+            if index == len(times) or times[index] != start_slot:
+                raise TrajectoryDataError(f"缺少第 {start_slot} 秒轨迹")
+            stream.seek(offsets[index])
+            reader = csv.DictReader(stream, fieldnames=fields, strict=True)
+        for slot, (time, group) in enumerate(groupby(reader, lambda row: float(row["time"])), start_slot):
             if time != slot or slot > GRID3_SECONDS:
                 raise TrajectoryDataError(f"轨迹时隙不连续或越界，预期 {slot}，读到 {time}")
             rows = {}
@@ -72,14 +79,26 @@ class Grid3TrajectoryReplay:
     def __init__(self, root, topology):
         if topology.step_length_s != self.step_length_s or topology.document["scenario_name"] != "scenario_A_3x3":
             raise EnvironmentConfigurationError("3×3 回放需要对应的路网和一秒时隙")
-        self._rows = grid3_rows(Path(root) / GRID3_DIR / "vehicle_simulation.csv")
+        self._trajectory = (Path(root) / GRID3_DIR / "vehicle_simulation.csv").resolve()
+        self._rows = grid3_rows(self._trajectory)
+        self._fresh = True
         self._shift = topology.sumo_shift_xy_m
         self._bounds = topology.bounds_xy_m
         self._next_slot = 1
 
+    def seek_slot(self, slot):
+        """仅允许新回放定位；同一文件的秒级偏移在进程内复用。"""
+        if not self._fresh or type(slot) is not int or not 1 <= slot <= self.num_slots:
+            raise TrajectoryDataError("仅可将新轨迹回放定位到有效时隙")
+        self._rows.close()
+        self._rows = grid3_rows(self._trajectory, start_slot=slot)
+        self._next_slot = slot
+        self._fresh = False
+
     def read_slot(self, slot):
         if type(slot) is not int or slot != self._next_slot or slot > self.num_slots:
-            raise TrajectoryDataError("轨迹必须从第一秒开始按顺序回放")
+            raise TrajectoryDataError("轨迹必须从指定起点顺序回放")
+        self._fresh = False
         current = next(self._rows, None)
         if current is None or current[0] != slot:
             raise TrajectoryDataError(f"缺少第 {slot} 秒轨迹")
@@ -120,16 +139,16 @@ def _csv_time_offsets(identity):
         for record in records:
             if record:
                 if len(record) != len(header):
-                    raise TrajectoryDataError(f"A1 CSV record width differs from the header: {path}")
+                    raise TrajectoryDataError(f"CSV record width differs from the header: {path}")
                 time_s = A1TrajectoryReplay._parse_integer(record[time_column], "csv.time")
                 if not times or time_s > times[-1]:
                     times.append(time_s)
                     offsets.append(offset)
                 elif time_s < times[-1]:
-                    raise TrajectoryDataError(f"A1 CSV timestamps are out of order: {path}")
+                    raise TrajectoryDataError(f"CSV timestamps are out of order: {path}")
             offset = stream.tell()
     if _csv_file_identity(path) != identity:
-        raise TrajectoryDataError(f"A1 CSV changed while building its time index: {path}")
+        raise TrajectoryDataError(f"CSV changed while building its time index: {path}")
     return tuple(times), (*offsets, offset)
 
 
