@@ -36,3 +36,7 @@ data/sumo/scenario_A_3x3/traffic/A1_10h/scripts/generate_A1_10h.py -text !eol
 # 本次实验结果保留原始字节，避免检出时转换换行并改变制品的 SHA256。
 /results/model2/A1_10h/20261211T*/** -text whitespace=cr-at-eol
 /results/model2/A1_10h/calibration/published_v8_node_service_unmet_demand_300m/** -text whitespace=cr-at-eol
+
+/results/model2/grid3_10h/calibration/reference_candidate.json -text
+/results/model2/grid3_10h/mappo/episode_plan.json -text
+/results/model2/grid3_10h/mappo/training_feature_statistics.json -text
