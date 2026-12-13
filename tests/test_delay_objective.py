@@ -64,7 +64,7 @@ class DelayObjectiveRegression(unittest.TestCase):
             def prepare(self):
                 pass
 
-            def evaluate(self, targets):
+            def evaluate(self, targets, *, _checked_trajectory=None):
                 key = tuple(sorted(targets.items()))
                 if key not in self.cache:
                     evaluated.append(key)

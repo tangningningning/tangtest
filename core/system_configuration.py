@@ -608,16 +608,17 @@ def validate_configuration(root, config_path=None, mode='train', *, train_episod
                 issues.append(f'uav.forward_evaluation.{name}: explicit valid integer required')
         positive(uav.get('control', {}).get('load_imbalance_threshold'), 'uav.control.load_imbalance_threshold', True)
         search_strategy = uav.get('control', {}).get('search_strategy', 'full')
-        if search_strategy not in ('full', 'region_shortlist_v1'):
-            issues.append('uav.control.search_strategy: expected full or region_shortlist_v1')
+        if search_strategy != 'full':
+            issues.append('uav.control.search_strategy: only full is supported for formal Grid3')
         rounds = uav.get('control', {}).get('coordination_rounds')
         if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
             issues.append('uav.control.coordination_rounds: positive integer required')
         if forward.get('scenario_count') != 3 or rounds != 2:
             issues.append('uav.forward_evaluation: formal GA-B lookahead requires the frozen three scenes and two coordination rounds')
         if mode == 'train':
+            # Retained admission metadata, not a wall-clock stop rule.
             positive(forward.get('decision_compute_budget_s'),
-                     'uav.forward_evaluation.decision_compute_budget_s: approved full GA-B candidate-search budget required')
+                     'uav.forward_evaluation.decision_compute_budget_s: offline planning budget metadata')
     communication = None
 
     data = system.get('data', {})

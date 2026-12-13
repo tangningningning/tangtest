@@ -276,6 +276,96 @@ class SolverRegression(unittest.TestCase):
         self.assertLessEqual(lower, with_optional)
         self.assertGreater(lower+100., with_optional)
 
+    def test_control_holds_target_without_predictions_and_settles_terminal_interval(self):
+        from uav.uav_mobility_controller import UAVMobilityController
+        from uav.uav_target_optimizer import TargetSelection
+
+        slot, motion, positions, _ = fixture()
+        controller = UAVMobilityController(motion, 1., 3)
+        loads = dict.fromkeys((*positions, *(r.node_id for r in slot.rsus)), 0.)
+        predictor, optimizer = Mock(), Mock()
+        predictor.predict.return_value = SimpleNamespace(status='predicted', history_vehicle_ids=('v1',))
+        targets = {node: (x, y+25.) for node, (x,y) in positions.items()}
+        optimizer.select.return_value = TargetSelection(targets, 'selected', None, 0, 0)
+        first = controller.decide(slot, loads, predictor, optimizer)
+        self.assertEqual(first.current_positions, positions)
+        self.assertTrue(all(math.hypot(*velocity) <= 15. for velocity in first.velocities.values()))
+        self.assertEqual(first.previous_interval_cost, 0.)
+        def observed(index, points):
+            return replace(slot, slot=index, source_time_s=float(index),
+                           uavs=tuple(replace(u, position_xy_m=points[u.node_id]) for u in slot.uavs))
+        second = controller.decide(observed(2, first.next_positions), loads, predictor, optimizer)
+        self.assertEqual(second.targets, targets)
+        self.assertEqual(second.status, 'target_held')
+        self.assertFalse(second.triggered)
+        terminal = controller.decide(observed(3, second.next_positions), loads, predictor, optimizer)
+        self.assertEqual(terminal.status, 'terminal_no_control')
+        self.assertIsNone(terminal.velocities)
+        self.assertAlmostEqual(terminal.previous_interval_cost, movement_cost(second.velocities, motion))
+        self.assertEqual(terminal.current_positions, targets)
+        predictor.predict.assert_called_once()
+        optimizer.select.assert_called_once()
+
+    def test_joint_phase_keeps_actual_geometry_and_settles_before_commit(self):
+        from uav.uav_mobility_controller import MotionDecision
+        from optimization.offloading_ga import normalized_fitness_for_system
+
+        forecast, positions = evaluation_case()
+        params = forecast.parameters
+        raw = forecast.state((positions, positions), 1, forecast.tasks[0, 1])
+        node = 'RSU:R0'
+        cache = raw.cache_state[node]
+        effective = replace(raw, cache_state={**raw.cache_state, node: replace(cache, version_slot=raw.slot,
+            service_instances={**cache.service_instances, 10: 1})})
+        env = Mock(num_slots=3, step_length_s=1.)
+        env.step.return_value = raw
+        controller = Mock(total_slots=3, parameters=forecast.motion, previous_velocities={})
+        optimizer = Mock(total_slots=3, motion=forecast.motion, forward_parameters=params)
+        next_positions = {node: (x, y+1.) for node,(x,y) in positions.items()}
+        decision = MotionDecision(raw.slot, next_positions, dict.fromkeys(positions, (0.,1.)),
+                                  next_positions, .005, {}, 'test_control', True, 'test', positions, {})
+        actions = []
+        def control(seen, previous, predictor, target_optimizer):
+            self.assertIs(seen, effective)
+            self.assertEqual({v.node_id: v.position_xy_m for v in seen.uavs}, positions)
+            actions.append('control')
+            return decision
+        controller.decide.side_effect = control
+        collector = Mock(environment=env, loads=dict.fromkeys(raw.cache_state, .1))
+        def begin(current, previous_velocity, score_cache):
+            self.assertIs(current, raw)
+            score_cache(raw, 0., None)
+            score_cache(effective, .01, None)
+            actions.append('cache')
+            return effective, True, .01
+        collector.begin_slot.side_effect = begin
+        solved = []
+        def solve(snapshot):
+            result = solve_task_offloading_ga(snapshot)
+            solved.append((snapshot, result))
+            actions.append('solve')
+            return result
+        def finish(delay, cost, loads):
+            self.assertAlmostEqual(delay, normalized_fitness_for_system(solved[-1][1]))
+            self.assertEqual(cost, .005)
+            actions.append('settle')
+            return -delay
+        collector.finish_slot.side_effect = finish
+        env.commit_uav_motion.side_effect = lambda *args: actions.append('commit')
+        with patch('experiments.joint_slot.solve_task_offloading_ga', side_effect=solve):
+            _, _, result, reward = run_joint_slot(env, collector, controller, Mock(), optimizer,
+                params.communication_model, params.ga_parameters, {}, reference_provider=params.reference_provider,
+                ga_randomness=params.ga_randomness, ga_identity_context=params.ga_identity_context,
+                snapshot_provenance=params.snapshot_provenance)
+        self.assertEqual(actions, ['solve','solve','cache','control','solve','settle','commit'])
+        self.assertEqual(solved[-1][0].environment.tasks, raw.tasks)
+        self.assertEqual(solved[-1][0].environment.cache_state, effective.cache_state)
+        self.assertEqual(solved[-1][0].environment.uavs, raw.uavs)
+        self.assertNotEqual(solved[1][0].snapshot_content_hash, solved[-1][0].snapshot_content_hash)
+        self.assertEqual(solved[1][1].effective_random_seed, result.effective_random_seed)
+        self.assertEqual(reward, -normalized_fitness_for_system(result))
+        env.commit_uav_motion.assert_called_once_with(effective, next_positions)
+
     def test_three_uav_continuous_geometry_and_commit(self):
         slot, motion, positions, _ = fixture()
         crossed = {**positions, 'UAV:U0': positions['UAV:U1'], 'UAV:U1': positions['UAV:U0']}

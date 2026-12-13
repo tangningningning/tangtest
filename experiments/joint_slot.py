@@ -76,7 +76,7 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
         except OffloadingEvaluationUnavailable as error:
             raise EvaluationUnavailable(error.issues) from error
 
-    def score_cache(slot, cost, observation_rates):
+    def score_cache(slot, cost, _observation_rates):
         # 缓存提案只按当前时隙归一化平均任务时延比较；任务集合相同，N_t 相消，
         # 缓存更新成本按模型式（3）-（4）不计入任务时延，仅作诊断。
         snapshot = current_snapshot(slot, slot is not raw, cost,
@@ -110,6 +110,8 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     binding = {'slot': snapshot.environment.slot, 'snapshot_content_hash': snapshot.snapshot_content_hash}
     emit('ga_started', **binding)
     started=perf_counter()
+    # A cache trial omits the motion decision metadata bound by this actual
+    # snapshot. Do not transplant its result or mark it as settled work.
     actual = solve_task_offloading_ga(snapshot)
     timings['actual_ga_kkt']=perf_counter()-started
     normalized_actual_delay=normalized_delay(snapshot,actual)
@@ -117,6 +119,7 @@ def run_joint_slot(environment,cache_runner,controller,predictor,target_optimize
     emit('ga_completed', result=actual, loads=loads, **binding)
     reward=cache_runner.finish_slot(normalized_actual_delay,decision.previous_interval_cost,loads)
     emit('slot_settled', reward=reward, **binding)
-    if decision.velocities is not None:environment.commit_uav_motion(effective,decision.next_positions)
+    if decision.velocities is not None:
+        environment.commit_uav_motion(effective,decision.next_positions)
     emit('committed', terminal=decision.velocities is None, seconds_by_stage=timings)
     return effective,decision,actual,reward

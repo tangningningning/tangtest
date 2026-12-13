@@ -149,11 +149,19 @@ def movement_cost(velocities,parameters):
     return cost
 
 
-def load_imbalance(loads,node_ids):
-    if set(loads)!=set(node_ids) or not loads:raise MotionUnavailable('Need actual previous load for every edge node')
+def previous_load_summary(loads,node_ids):
+    """Actual edge loads are dimensionless demand cycles / interval capacity."""
+    if not isinstance(loads, Mapping) or set(loads)!=set(node_ids) or not loads:
+        raise MotionUnavailable('Need actual previous load for every edge node')
     values=[float(v) for v in loads.values()]
-    if any(not math.isfinite(v) or v<0 for v in values):raise MotionUnavailable('Invalid actual node demand load')
-    return max(values)-sum(values)/len(values)
+    if any(not math.isfinite(v) or v<0 for v in values):
+        raise MotionUnavailable('Invalid actual node demand load')
+    maximum, mean = max(values), sum(values)/len(values)
+    return maximum, mean, maximum-mean
+
+
+def load_imbalance(loads,node_ids):
+    return previous_load_summary(loads,node_ids)[2]
 
 
 @dataclass(frozen=True)
@@ -188,17 +196,15 @@ class UAVMobilityController:
         previous_targets = None if self.targets is None else dict(self.targets)
         node_ids = {n.node_id for n in (*slot.rsus, *slot.uavs)}
         recorded_loads = dict(previous_actual_loads) if isinstance(previous_actual_loads, Mapping) else None
-        valid_loads = (recorded_loads is not None and set(recorded_loads) == node_ids and bool(node_ids)
-                       and all(isinstance(v, (int, float)) and math.isfinite(v) and v >= 0
-                               for v in recorded_loads.values()))
-        values = list(recorded_loads.values()) if valid_loads else []
-        imbalance = max(values)-sum(values)/len(values) if values else None
+        try:
+            maximum, mean, imbalance = previous_load_summary(recorded_loads, node_ids)
+        except (MotionUnavailable, ValueError, TypeError, OverflowError):
+            maximum = mean = imbalance = None
         diagnostic = dict(load_source_slot=slot.slot-1 if slot.slot > 1 else None,
             previous_actual_node_loads=recorded_loads,
             load_status=('initial_state_not_previous_actual' if slot.slot == 1 else
-                         'previous_actual' if valid_loads else 'unavailable_loads'),
-            maximum_node_load=max(values) if values else None,
-            mean_node_load=sum(values)/len(values) if values else None, load_imbalance=imbalance,
+                         'previous_actual' if imbalance is not None else 'unavailable_loads'),
+            maximum_node_load=maximum, mean_node_load=mean, load_imbalance=imbalance,
             threshold=self.threshold, load_condition_met=(imbalance > self.threshold
                 if imbalance is not None and self.threshold is not None else None),
             search_requested=False, search_started=False, source=None, not_triggered_reason=None,
@@ -228,7 +234,9 @@ class UAVMobilityController:
                 {n:math.dist(positions[n],(self.targets or positions)[n]) for n in positions},'terminal_no_control',False,'not_requested',
                 dict(positions),{}, trigger_diagnostic=diagnostic | dict(not_triggered_reason='terminal_no_control'))
             self.last_slot=slot.slot;return decision
-        triggered = slot.slot > 1 and load_imbalance(previous_actual_loads, node_ids) > self.threshold
+        if slot.slot > 1 and imbalance is None:
+            raise MotionUnavailable('Missing or invalid previous actual loads for UAV trigger')
+        triggered = slot.slot > 1 and imbalance > self.threshold
         diagnostic.update(event_triggered=triggered, load_event_triggered=triggered)
         forecast_status='not_requested';status='target_held'
         horizon = min(8, self.total_slots-slot.slot)
@@ -247,10 +255,7 @@ class UAVMobilityController:
             except PredictionUnavailable as error:
                 forecast=None;forecast_status=str(error)
             prediction_seconds = perf_counter()-started
-            if getattr(optimizer, 'search_strategy', 'full') == 'region_shortlist_v1':
-                result = optimizer.select(slot, forecast, self.targets, previous_loads=previous_actual_loads)
-            else:
-                result=optimizer.select(slot,forecast,self.targets)
+            result=optimizer.select(slot,forecast,self.targets)
             targets,status=result.targets,result.status
             lookahead_ga_calls,lookahead_ga_seconds=result.ga_calls,result.ga_seconds
             summary = result.search_summary or {}

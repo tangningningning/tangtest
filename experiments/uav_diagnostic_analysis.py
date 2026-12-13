@@ -10,6 +10,8 @@ import math
 from pathlib import Path
 from statistics import mean, median
 
+from uav.uav_mobility_controller import load_imbalance
+
 
 def distribution(values):
     values = sorted(values)
@@ -93,7 +95,7 @@ def analyze(directory):
                             position_extents[u][1][i] = max(position_extents[u][1][i], positions[u][i])
             loads = row.get('previous_actual_node_loads')
             if loads and set(loads) == node_ids and all(isinstance(x, (int, float)) and math.isfinite(x) and x >= 0 for x in loads.values()):
-                value = max(loads.values())-sum(loads.values())/len(loads)
+                value = load_imbalance(loads, node_ids)
                 imbalances.append(value)
                 eligible = 1 < row['slot'] < len(rows)
                 if eligible:
@@ -121,6 +123,11 @@ def analyze(directory):
                     solver_counts[field] += work[field]
             if search.get('ga_calls') is not None:
                 solver_counts['lookahead_ga_calls'] += search['ga_calls']
+            for field in ('actual_solver_work', 'lookahead_solver_work'):
+                for metric, count in (row.get(field) or {}).items():
+                    solver_counts[field + ':' + metric] += count
+            if search.get('snapshot_cache_hits') is not None:
+                solver_counts['lookahead_snapshot_cache_hits'] += search['snapshot_cache_hits']
             if search:
                 outcomes[search.get('outcome')] += 1
             if search.get('termination_reason'):

@@ -154,8 +154,7 @@ class IntegratedSystem:
                 reference_policy=p['ga_reference_policy'], ga_randomness=p['ga_randomness'],
                 ga_identity_context=identity_context, snapshot_provenance=provenance)
             motion = motion_for_scene(p['motion'], env.uavs, urban)
-            optimizer = UAVTargetOptimizer(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'],
-                                           search_strategy=uav['control'].get('search_strategy', 'full'))
+            optimizer = UAVTargetOptimizer(motion, env.num_slots, evaluation, uav['control']['coordination_rounds'])
             optimizer.record_diagnostics = self.log_profile == 'diagnostic'
             controller = UAVMobilityController(motion, uav['control']['load_imbalance_threshold'], env.num_slots)
             return EpisodeComponents(

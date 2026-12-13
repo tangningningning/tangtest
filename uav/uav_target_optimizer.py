@@ -8,7 +8,6 @@ J_pred(Q)（越小越好）；正式求解算法唯一为 GA-B + KKT。命中率
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from itertools import product
 import hashlib
 import math
 from time import perf_counter
@@ -53,13 +52,15 @@ def predicted_demand(slot,forecast,total_slots):
     if not rsus:raise ValueError('RSU statistical regions are required')
     mean_bits=sum(float(p)*task_parameters(f)[0] for f,p in zip(TASK_TYPES,ZIPF_PROBABILITIES))
     mean_cycles=sum(float(p)*task_parameters(f)[1] for f,p in zip(TASK_TYPES,ZIPF_PROBABILITIES))
+    # Validate complete paths once; any out-of-bounds point is excluded only from
+    # its prediction step, never replaced with a future observed position.
+    for path in forecast.positions_by_vehicle.values():
+        if len(path)!=8 or any(len(p)!=2 or not all(math.isfinite(v) for v in p) for p in path[:expected]):
+            raise ValueError('Effective predictions must be finite over the complete evaluation window')
     inside_steps,region_steps=[],[]
     for tau in range(expected):
-        points={}
-        for vehicle,path in forecast.positions_by_vehicle.items():
-            if len(path)!=8 or any(len(p)!=2 or not all(math.isfinite(v) for v in p) for p in path[:expected]):
-                raise ValueError('Effective predictions must be finite over the complete evaluation window')
-            if inside(path[tau],slot.region_bounds_xy_m):points[vehicle]=path[tau]
+        points={vehicle: path[tau] for vehicle,path in forecast.positions_by_vehicle.items()
+                if inside(path[tau],slot.region_bounds_xy_m)}
         groups={r.node_id:[] for r in rsus}
         for vehicle,point in sorted(points.items()):
             region=min(rsus,key=lambda r:(math.dist(point,r.position_xy_m),r.node_id))
@@ -88,7 +89,7 @@ def _additional_targets(slot, demand, uav, motion):
     for heading in range(8):
         angle = heading*math.pi/4
         yield (origin[0]+step_distance*.5*math.cos(angle),
-               origin[1]+step_distance*.5*math.sin(angle)), 'local_direction'
+               origin[1]+step_distance*.5*math.sin(angle))
     # 首步和末步的边界分别补充近期及预测窗后段的服务机会。
     for step in sorted({0, demand.horizon-1}):
         points = demand.inside_by_step[step]
@@ -96,18 +97,18 @@ def _additional_targets(slot, demand, uav, motion):
             region = demand.regions_by_step[step][rsu.node_id]
             if not region['count']:
                 continue
-            yield project(region['center_xy_m'], step_distance*.5), 'local_demand'
-            yield project(region['center_xy_m'], reach*.5), 'midrange_demand'
+            yield project(region['center_xy_m'], step_distance*.5)
+            yield project(region['center_xy_m'], reach*.5)
             _, point = min(((abs(math.dist(points[v], rsu.position_xy_m)-rsu.communication_radius_m), points[v])
                             for v in region['vehicle_ids']))
             gap = math.dist(point, origin)
             if gap:
                 # 朝覆盖该边界车辆所需的最近接入位置移动，并留半槽距离余量。
                 budget = min(reach, max(step_distance*.5, gap-ground_range+step_distance*.5))
-                yield project(point, budget), 'coverage_boundary'
+                yield project(point, budget)
 
 
-def candidate_targets(slot,demand,motion,old_targets, *, origins=None, diversify=False):
+def candidate_targets(slot,demand,motion,old_targets):
     if not demand.evaluation_feasible:raise ValueError('Do not generate candidates when e_eval=0')
     candidates={}
     for u in sorted(slot.uavs,key=lambda u:u.node_id):
@@ -123,66 +124,10 @@ def candidate_targets(slot,demand,motion,old_targets, *, origins=None, diversify
                     entries.append((point,indexed['cycles'],(tau,region,budget)))
         # 相同坐标保留需求最高的来源，同需求按固定来源顺序处理。
         ordered=sorted(entries,key=lambda entry:(-entry[1],entry[2]))
-        unique=[]
-        for point,_,source in ordered:
-            if point not in unique:
-                unique.append(point)
-                if origins is not None:
-                    kind = 'current_position' if source == (-2,) else 'previous_target' if source == (-1,) else 'demand_center_projection'
-                    origins.setdefault(u.node_id, []).append(dict(point=point, source=kind,
-                        projection=None if len(source)==1 else dict(step=source[0], region=source[1], reach_budget_steps=source[2])))
-        if diversify:
-            seen = set(unique)
-            for point, source in _additional_targets(slot, demand, u, motion):
-                if point not in seen:
-                    seen.add(point)
-                    unique.append(point)
-                    if origins is not None:
-                        origins.setdefault(u.node_id, []).append(dict(point=point, source=source, projection=None))
+        unique = dict.fromkeys(point for point, _, _ in ordered)
+        for point in _additional_targets(slot, demand, u, motion):
+            unique.setdefault(point, None)
         candidates[u.node_id]=tuple(unique)
-    return candidates
-
-
-def region_shortlist(slot, demand, motion, old_targets, previous_loads=None):
-    """Two reachable demand regions per UAV, plus both incumbent choices."""
-    # A missing previous-slot load (e.g. slot 1) means rank only by forecast.
-    previous_loads = previous_loads or {}
-    by_region = {}
-    for regions in demand.regions_by_step:
-        for node, row in sorted(regions.items()):
-            cycles = row['cycles']
-            if cycles <= 0:
-                continue
-            weight, xy = by_region.get(node, (0., [0., 0.]))
-            by_region[node] = (weight + cycles,
-                [xy[i] + cycles * row['center_xy_m'][i] for i in (0, 1)])
-    candidates = {}
-    for uav in sorted(slot.uavs, key=lambda node: node.node_id):
-        node = uav.node_id
-        origin = tuple(uav.position_xy_m)
-        points = [origin]
-        if old_targets is not None:
-            points.append(tuple(old_targets[node]))
-        reach = motion.max_speed_by_node[node] * motion.slot_duration_s * demand.horizon
-        ground_range = math.sqrt(uav.max_3d_communication_distance_m**2 - uav.fixed_altitude_m**2)
-        ranked = []
-        for region, (weight, xy) in by_region.items():
-            center = tuple(x / weight for x in xy)
-            distance = math.dist(origin, center)
-            if distance > reach + ground_range or distance == 0.:
-                continue
-            target = tuple(origin[i] + min(1., reach / distance) * (center[i] - origin[i])
-                           for i in (0, 1))
-            load = previous_loads.get(region) or 0.
-            ranked.append((-weight * (1. + max(0., float(load))), region, target))
-        added = 0
-        for _, _, target in sorted(ranked):
-            if target not in points:
-                points.append(target)
-                added += 1
-            if added == 2:
-                break
-        candidates[node] = tuple(dict.fromkeys(points))
     return candidates
 
 
@@ -258,13 +203,14 @@ class ForwardEvaluator:
                 if positive(u.max_3d_communication_distance_m,f'dcom[{u.node_id}]')<=u.fixed_altitude_m:issues.append('UAV range must exceed H')
                 positive(self.motion.energy_j_per_meter_by_node.get(u.node_id),f'xi_mov[{u.node_id}]')
                 positive(self.motion.energy_reference_j_by_node.get(u.node_id),f'E_mov[{u.node_id}]')
+            forecast_vehicles = set().union(*self.demand.inside_by_step)
             for node in (*self.slot.rsus,*self.slot.uavs):
                 cache=self.slot.cache_state[node.node_id]
                 if cache.capacity_feasible is not True or cache.service_instances is None:issues.append(f'verified_cache[{node.node_id}]')
                 if cache.service_instances is not None and any(cache.service_instances.values()):
                     positive(node.compute_capacity_cycle_per_s,f'W[{node.node_id}]')
                     issues.extend(p.communication_model.parameters.missing_gain_parameters(node))
-                    for vehicle in set().union(*(set(x) for x in self.demand.inside_by_step)):
+                    for vehicle in forecast_vehicles:
                         issues.extend(p.communication_model.parameters.missing_rate_parameters(vehicle,node.node_id))
             # 若每步均有固定RSU保证全部可请求服务可用，则无需云参数。
             cloud_possible=False
@@ -314,7 +260,7 @@ class ForwardEvaluator:
             history_eligible_vehicle_ids=(),coordinate_anomalies=(),
             rsu_popularity=None,uav_rsu_demand=None,uav_position_version_slot=future_slot-1)
 
-    def evaluate(self,targets):
+    def evaluate(self,targets, *, _checked_trajectory=None):
         """返回预测任务等权平均归一化时延的相反数（越大越好）。
 
         对每个场景、每个预测步执行正式 GA-B+KKT，得到逐任务归一化完成时延；
@@ -325,11 +271,13 @@ class ForwardEvaluator:
             self.target_cache_hits += 1
             return self.cache[key]
         positions={u.node_id:u.position_xy_m for u in self.slot.uavs}
-        ok,reason,path,velocities=joint_trajectory(positions,targets,self.total_slots,self.slot.slot,self.motion,self.old_targets,self.demand.horizon)
+        ok,reason,path,velocities = (_checked_trajectory if _checked_trajectory is not None else
+            joint_trajectory(positions,targets,self.total_slots,self.slot.slot,self.motion,self.old_targets,self.demand.horizon))
         if not ok:raise MotionUnavailable(reason)
         p=self.parameters
         # Geometry is invariant across scenarios for each candidate and prediction step.
         geometries = {}
+        link_geometry_cache, gain_cache = {}, {}
         scenario_sums=[]
         scenario_counts=[]
         for scenario in range(p.scenario_count):
@@ -338,9 +286,9 @@ class ForwardEvaluator:
             total_tasks=0
             for tau in range(1,self.demand.horizon+1):
                 if tau not in geometries:
-                    base = self.state(path,tau,())
+                    base = self.state(path,tau,(),link_geometry_cache=link_geometry_cache)
                     geometries[tau] = prepare_lookahead_geometry(
-                        base,p.communication_model,geometry_cache=None,gain_cache=None)
+                        base,p.communication_model,geometry_cache=link_geometry_cache,gain_cache=gain_cache)
                 geometry = geometries[tau]
                 task_key = (scenario,tau)
                 tasks = self.prepared_tasks.get(task_key)
@@ -444,37 +392,32 @@ def safe_fallback_targets(positions, old_targets, motion, total_slots, current_s
 class UAVTargetOptimizer:
     """正式 UAV 目标搜索：唯一求解算法 GA-B+KKT，目标为任务等权预测时延。"""
 
-    def __init__(self,motion,total_slots,forward_parameters,coordination_rounds, *, search_strategy="full"):
-        if search_strategy not in ("full", "region_shortlist_v1"):
-            raise ValueError(f"Unknown UAV search strategy: {search_strategy}")
-        self.search_strategy = search_strategy
+    def __init__(self,motion,total_slots,forward_parameters,coordination_rounds):
         self.motion,self.total_slots,self.forward_parameters=motion,total_slots,forward_parameters
         self.rounds=coordination_rounds;self.previous_labels={}
-        self.last_candidate_count=0
         self.record_diagnostics=False
 
     def _key(self,targets):
         return tuple((n,tuple(targets[n])) for n in sorted(targets))
 
-    def select(self,slot,forecast,old_targets, *, previous_loads=None):
-        shortlisted = self.search_strategy == "region_shortlist_v1"
+    def select(self,slot,forecast,old_targets):
         started=perf_counter()
-        self.last_candidate_count=0
         positions={u.node_id:u.position_xy_m for u in slot.uavs}
         self.motion.validate(positions)
         demand=predicted_demand(slot,forecast,self.total_slots)
-        def feasible(target):return joint_trajectory(positions,target,self.total_slots,slot.slot,self.motion,old_targets,demand.horizon)[0]
+
         def base_summary():
-            return dict(search_scope=('region_shortlist_joint_feasible_candidates' if shortlisted
-                         else 'coordinate_neighborhood_unique_feasible_candidates'),
+            return dict(search_scope='coordinate_neighborhood_unique_feasible_candidates',
                         candidate_search_started=True, global_optimality_certified=False,
-                        representative_selection_is_heuristic=shortlisted,
+                        representative_selection_is_heuristic=False,
                         comparison_scope='same_frozen_forecast_scenarios_not_actual_counterfactual',
                         used_safe_pruning=False, stopped_by_evaluation_failure=False,
-                        candidate_scores=[], feasible_by_order={}, trajectory_cache_hits=0)
+                        feasible_by_order={})
         def fallback(status, reason):
             targets = safe_fallback_targets(positions, old_targets, self.motion, self.total_slots, slot.slot)
-            summary=base_summary();summary.update(candidate_search_started=False,termination_reason=reason)
+            summary=base_summary()
+            summary.update(candidate_search_started=False,termination_reason=reason,
+                           stopped_by_evaluation_failure=reason=='evaluation_unavailable')
             return TargetSelection(targets,status,None,0,0,evaluation_method='ga_b_kkt',
                                    search_summary=summary)
         if not demand.evaluation_feasible:return fallback('e_eval_zero_no_search','forecast_unavailable')
@@ -482,94 +425,97 @@ class UAVTargetOptimizer:
         try:evaluator.prepare()
         except EvaluationUnavailable as error:return fallback(str(error),'evaluation_unavailable')
         if isinstance(self.rounds,bool) or not isinstance(self.rounds,int) or self.rounds<1:return fallback('coordination_budget_missing','invalid_coordination_budget')
-        candidates = (region_shortlist(slot, demand, self.motion, old_targets, previous_loads)
-                      if shortlisted else candidate_targets(slot,demand,self.motion,old_targets,diversify=True))
-        self.last_candidate_count=sum(map(len,candidates.values()))
-        if not feasible(positions):raise MotionUnavailable('Current joint positions violate the model constraints')
-        # Geometric coordinate candidates are evaluated jointly at the incumbent.
-        seen=set();trials=[]
-        def add(t):
-            k=self._key(t)
-            if k not in seen:
-                seen.add(k);trials.append(dict(t))
-        add(positions)
-        if old_targets is not None and feasible(old_targets):add(old_targets)
-        # 基线：当前位置始终参与，旧目标可行且更优则作为起点。
+        candidates = candidate_targets(slot,demand,self.motion,old_targets)
+        # Exact per-UAV tracks are local to this decision. The joint validation
+        # result is passed directly to its evaluation; no full paths are kept
+        # in a second per-candidate cache.
+        tracks, infeasible, seen, trials = {}, set(), set(), []
+
+        def validate_target(target):
+            return joint_trajectory(positions,target,self.total_slots,slot.slot,self.motion,
+                                    old_targets,demand.horizon,track_cache=tracks)
+
+        def add(trial, key):
+            if key not in seen:
+                seen.add(key)
+                trials.append(dict(trial))
+
         current=dict(positions)
-        try:score=evaluator.evaluate(current)
-        except EvaluationUnavailable as error:return fallback(str(error),'evaluation_unavailable')
+        start_path=validate_target(current)
+        if not start_path[0]:
+            raise MotionUnavailable('Current joint positions violate the model constraints')
+        add(current,self._key(current))
+        try:
+            score=evaluator.evaluate(current,_checked_trajectory=start_path)
+        except EvaluationUnavailable as error:
+            return fallback(str(error),'evaluation_unavailable')
         position_score=score;old_score=None
-        if old_targets is not None and feasible(old_targets):
-            try:old_score=evaluator.evaluate(old_targets)
-            except EvaluationUnavailable:old_score=None
-            if old_score is not None and old_score>score:
-                current=dict(old_targets);score=old_score
+        if old_targets is not None:
+            key=self._key(old_targets)
+            try:
+                old_path = None if key in evaluator.cache else validate_target(old_targets)
+                if old_path is None or old_path[0]:
+                    add(old_targets,key)
+                    old_score=evaluator.evaluate(old_targets,_checked_trajectory=old_path)
+                    if old_score>score:
+                        current=dict(old_targets);score=old_score
+                else:
+                    infeasible.add(key)
+            except EvaluationUnavailable:
+                pass
         baseline_score=max(x for x in (position_score,old_score) if x is not None)
         skipped=0
         budget_exhausted = False
         completed_rounds = 0
-        if shortlisted:
-            completed_rounds = 1
-            nodes = sorted(candidates)
-            for combination in product(*(candidates[node] for node in nodes)):
-                trial = dict(zip(nodes, combination))
-                if self._key(trial) in seen or not feasible(trial):
-                    continue
-                add(trial)
-                try:
-                    trial_score = evaluator.evaluate(trial)
-                except (EvaluationUnavailable, MotionUnavailable):
-                    skipped += 1
-                    continue
-                if trial_score > score:
-                    current, score = trial, trial_score
-        else:
-            for _ in range(self.rounds):
-                completed_rounds += 1
-                round_trials = []
-                round_seen = set()
-                for node in sorted(candidates):
-                    for target in candidates[node]:
-                        trial = dict(current)
-                        trial[node] = target
-                        key = self._key(trial)
-                        if key not in round_seen and feasible(trial):
-                            round_seen.add(key)
-                            round_trials.append(trial)
-                            add(trial)
-                best_target, best_score = current, score
-                for trial in round_trials:
-                    kt=self._key(trial)
-                    if kt==self._key(current):continue
-                    try:trial_score=evaluator.evaluate(trial)
+        for _ in range(self.rounds):
+            completed_rounds += 1
+            round_seen = set()
+            best_target, best_score = current, score
+            incumbent_key = self._key(current)
+            for node in sorted(candidates):
+                for target in candidates[node]:
+                    trial = dict(current)
+                    trial[node] = target
+                    key = self._key(trial)
+                    if key == incumbent_key or key in round_seen or key in infeasible:
+                        continue
+                    checked = None if key in evaluator.cache else validate_target(trial)
+                    if checked is not None and not checked[0]:
+                        infeasible.add(key)
+                        continue
+                    round_seen.add(key)
+                    add(trial,key)
+                    try:
+                        trial_score=evaluator.evaluate(trial,_checked_trajectory=checked)
                     except (EvaluationUnavailable,MotionUnavailable):
-                        skipped+=1;continue
+                        skipped+=1
+                        continue
                     if trial_score > best_score:
                         best_target, best_score = trial, trial_score
-                if best_score <= score:
-                    break
-                current, score = dict(best_target), best_score
-                budget_exhausted = completed_rounds == self.rounds
+            if best_score <= score:
+                break
+            current, score = dict(best_target), best_score
+            budget_exhausted = completed_rounds == self.rounds
         selected=dict(current)
-        termination = ('region_shortlist_complete' if shortlisted else
-                       ('coordination_round_limit' if budget_exhausted else 'no_improving_target'))
+        termination = 'coordination_round_limit' if budget_exhausted else 'no_improving_target'
         rows=[]
-        for trial in trials:
-            kt=self._key(trial)
-            if kt in evaluator.cache:
-                rows.append(dict(targets=dict(trial),status='complete',
-                    normalized_delay=evaluator.delay_by_key[kt],
-                    movement_cost=evaluator.movement_by_key[kt],
-                    utility=evaluator.cache[kt],
-                    is_current_position=kt==self._key(positions),
-                    is_previous_target=old_targets is not None and kt==self._key(old_targets),
-                    is_selected=kt==self._key(selected),
-                    net_gain=evaluator.cache[kt]-baseline_score))
+        if self.record_diagnostics:
+            for trial in trials:
+                kt=self._key(trial)
+                if kt in evaluator.cache:
+                    rows.append(dict(targets=dict(trial),status='complete',
+                        normalized_delay=evaluator.delay_by_key[kt],
+                        movement_cost=evaluator.movement_by_key[kt],
+                        utility=evaluator.cache[kt],
+                        is_current_position=kt==self._key(positions),
+                        is_previous_target=old_targets is not None and kt==self._key(old_targets),
+                        is_selected=kt==self._key(selected),
+                        net_gain=evaluator.cache[kt]-baseline_score))
         summary=base_summary()
         summary.update(termination_reason=termination,
             candidate_count=len(trials)-1,
             unique_candidates=len(trials),
-            feasible_by_order={('joint' if shortlisted else 'single'): max(0,len(trials)-1)},
+            feasible_by_order={'single': max(0,len(trials)-1)},
             exact_evaluations=len(evaluator.cache),
             snapshot_cache_hits=evaluator.snapshot_cache_hits,
             exact_reused=evaluator.target_cache_hits,
@@ -585,15 +531,14 @@ class UAVTargetOptimizer:
             search_seconds=perf_counter()-started,
             ga_calls=evaluator.work.ga_solver_entry_calls,
             ga_seconds=evaluator.ga_seconds,
-            candidate_scores=rows,
-            diagnostic_scope=('evaluated_region_shortlist_only' if shortlisted else
-                              'evaluated_unique_feasible_candidates_no_pruning'))
+            diagnostic_scope='evaluated_unique_feasible_candidates_no_pruning')
         diagnostic=None
         if self.record_diagnostics:
+            summary['candidate_scores'] = rows
             diagnostic=dict(current_positions=positions, previous_targets=old_targets,
                 candidates={n:[dict(point=p, source='candidate_targets') for p in pts] for n,pts in candidates.items()},
                 final_targets=selected, status='coordinated_target_selected', final_utility=score,
-                search_strategy=self.search_strategy,
+                search_strategy='full',
                 current_position_utility=position_score, previous_target_utility=old_score,
                 evaluation_inputs=dict(horizon=demand.horizon,
                     predicted_positions_by_step=demand.inside_by_step,
