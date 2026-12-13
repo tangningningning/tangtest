@@ -122,7 +122,7 @@ class IntegratedSystem:
         history_floor = episode_history_floor(job, split)
         env = grid3_episode_environment(p['root'], p['topology'], p['environment_kwargs'],
                                         urban, p['grid3_inputs'], window, history_floor,
-                                        prewarm_requests=self.mode in ('evaluate', 'joint-trial'))
+                                        prewarm_requests=True)
         try:
             cache, uav = p['documents']['cache'], p['documents']['uav']
             episode_total = grid3_task_count(p['grid3_inputs'], *window)

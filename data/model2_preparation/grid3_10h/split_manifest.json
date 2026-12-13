@@ -1,0 +1,26 @@
+{
+  "dataset_id": "grid3_10h_dde29196619e",
+  "source_files_sha256": {
+    "trajectory": "dde29196619e2840c309b1ed3e9696f690bf6d2349e6e1d1e8925e4933dfa712",
+    "task_records": "b7b1849353f55e690239da5dd1a4b4c902e9bee5c53da9fa86ac976b83b3a609",
+    "task_manifest": "807c67b34cf9e28f9e15468e838255c645b25adb25cfa446c60bcd3ce98c9e25",
+    "generation": "f310bd3ead1878ac1e77fd4cd611385ffc4797ca4978107e9e8332e09fa5438d"
+  },
+  "scene_id": "scenario_A_3x3/3-3-grid/10h",
+  "coordinate_frame": "model2_xy_m",
+  "sample_interval_s": 1,
+  "splits": [
+    {
+      "id": "train_grid3",
+      "role": "train",
+      "start_time_s": 1,
+      "end_time_s": 28818
+    },
+    {
+      "id": "evaluate_grid3",
+      "role": "evaluate",
+      "start_time_s": 28819,
+      "end_time_s": 36000
+    }
+  ]
+}

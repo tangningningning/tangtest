@@ -732,6 +732,8 @@ def validate_configuration(root, config_path=None, mode='train', *, policy_check
                 jobs_from_plan, plan_digest = load_mappo_episode_plan(
                     plan_path, dataset_id=data.get('dataset_id'), split_manifest_sha256=manifest_sha256,
                     master_seed=seed)
+                if execution.get('episode_plan_sha256') != plan_digest:
+                    raise ConfigurationError('Episode plan SHA256 does not match the formal configuration')
                 planned_training_episodes = len(jobs_from_plan['train'])
                 inline = execution.get('episodes_by_mode', {})
                 if any(inline.get(key) is not None for key in ('train', 'evaluate')):

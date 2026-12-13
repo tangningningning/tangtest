@@ -258,9 +258,11 @@
       "dataset_id": "grid3_10h_dde29196619e",
       "usage_declaration": "3×3 10小时冻结轨迹与对应任务；正式回合方案单独声明。",
       "split_manifest_path": "data/model2_preparation/grid3_10h/split_manifest.json",
-      "feature_statistics_id": null,
-      "feature_statistics_frozen": false,
-      "feature_statistics_training_split_ids": []
+      "feature_statistics_id": "fe99bc39fff1b161472bcde16378a1e5ced9459c7e6d31fbf8ca896295291216",
+      "feature_statistics_frozen": true,
+      "feature_statistics_training_split_ids": [
+        "train_grid3"
+      ]
     },
     "policy": {
       "checkpoint_path": null
@@ -271,12 +273,14 @@
         "evaluate": null
       },
       "output_directory": "results/model2/grid3_10h",
-      "episode_plan_path": "results/model2/grid3_10h/mappo/episode_plan.json"
+      "episode_plan_path": "results/model2/grid3_10h/mappo/episode_plan.json",
+      "episode_plan_sha256": "e6ebd804668cf500f72807dd937e905309a72a4bacac6b574a6686e405e54f3d"
     },
     "reference_calibration": {
       "aggregation": "system_vehicle_weighted_s",
       "candidate_manifest_path": "results/model2/grid3_10h/calibration/reference_candidate.json",
-      "current_calibration_id": null
+      "current_calibration_id": "grid3_10h_dde29196619e_reference_ddfbe0c8a8a872d1",
+      "approved_candidate_sha256": "e12de24c9a072e6ff25076ce69b230c579f744b48c3d695337f5d42b82631b77"
     }
   },
   "cache_mappo": {
@@ -308,10 +312,20 @@
     "training_feature_statistics_by_node": null,
     "training_feature_statistics_provenance": null,
     "training_feature_statistics_path": "results/model2/grid3_10h/mappo/training_feature_statistics.json",
-    "training_feature_statistics_sha256": null,
+    "training_feature_statistics_sha256": "ddfc99553bf285e730001f758b539a73d9f4203970d3cfcb2ce6a17d917712a1",
     "training_feature_collection": {
       "geometry": "fixed_initial_topology",
-      "windows": []
+      "approval_reference": "Grid3 round 9 stage 2: formal TRAIN, complete action windows only",
+      "windows": [
+        {
+          "split_id": "train_grid3",
+          "window_time_s": [
+            121,
+            28800
+          ],
+          "task_seed": 20261204
+        }
+      ]
     },
     "torch_random_seed": 20261204,
     "complete_episodes_per_batch": 4,
@@ -368,7 +382,18 @@
       "reference_time_s": null,
       "task_reference": {
         "mode": "by_service",
-        "by_service_s": null
+        "by_service_s": {
+          "1": 5.0078495538141645,
+          "2": 4.433472789528308,
+          "3": 3.8869384085632857,
+          "4": 3.326816350703521,
+          "5": 2.806405694569484,
+          "6": 1.6791509850100514,
+          "7": 6.9915736688405135,
+          "8": 5.234759212692801,
+          "9": 3.467295801331279,
+          "10": 1.7219400760865227
+        }
       },
       "ga_reference_policy": {
         "mode": "normalized_reference",
