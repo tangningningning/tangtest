@@ -39,6 +39,11 @@ def _normalise_service_map(
     return normalised
 
 
+def deployment_bits(service_sizes_bit, flags):
+    """Capacity and update accounting use service-instance bits, not task sizes."""
+    return sum(service_sizes_bit[f] * flag for f, flag in zip(TASK_TYPES, flags, strict=True))
+
+
 @dataclass(frozen=True, slots=True)
 class CacheSnapshot:
     node_id: str
@@ -115,7 +120,7 @@ class CacheManager:
                 raise EnvironmentConfigurationError(f"{node.node_id} 必须为所有服务提供二值缓存状态")
             vector = MappingProxyType(values)
             if self._service_sizes is not None:
-                used = sum(self._service_sizes[f] for f in TASK_TYPES if values[f])
+                used = deployment_bits(self._service_sizes, (values[f] for f in TASK_TYPES))
                 if capacity is not None and used > capacity:
                     raise EnvironmentConfigurationError(f"{node.node_id} 缓存占用 {used} bit 超出容量 {capacity} bit")
 
@@ -140,8 +145,8 @@ class CacheManager:
                 raise EnvironmentConfigurationError(f"{node_id} 的原缓存或候选容量未确定")
             changed = old.service_instances != new.service_instances
             candidate[node_id] = replace(new, version_slot=slot if changed else old.version_slot)
-            added[node_id] = sum(self._service_sizes[f] for f in TASK_TYPES
-                                 if new.service_instances[f] and not old.service_instances[f])
+            added[node_id] = deployment_bits(self._service_sizes,
+                (new.service_instances[f] and not old.service_instances[f] for f in TASK_TYPES))
         return candidate, MappingProxyType(added)
 
     def preview_event(self, slot, configurations):
@@ -169,6 +174,9 @@ def observe_local_unmet_demand(
     slot, potential_rates, previous_ema, ema_delta, *, baseline_ema=None, reset_satisfied=False
 ):
     """统计节点潜在服务区域的请求及其剩余边缘供给缺口，并更新缺口 EMA。"""
+    # A request is unmet only when no radio-qualified edge serves its type.
+    # Attribute that indicator to each potential receiver, separately from
+    # nearest-RSU request counts. No potential receiver means no local event.
     counts = {}
     for task in slot.tasks:
         service = task.service_type

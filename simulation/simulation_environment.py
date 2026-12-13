@@ -21,7 +21,6 @@ from simulation.cache_manager import CacheManager, CacheSnapshot
 from simulation.trajectory_replay import (
     A1TrajectoryReplay, Grid3TrajectoryReplay, HISTORY_WINDOW_SAMPLES, ObservationWindowReplay, TrajectoryDataError, VehicleState,
 )
-from simulation.request_prewarm import HISTORY_SOURCE, generate_request_history
 from simulation.task_generation import Task, TaskGenerator
 from simulation.rsu_service_popularity import (
     NEAREST_COVERED_RSU, VERIFIED_ASSOCIATION_ONLY, RSUPopularitySnapshot, RSUServicePopularity,
@@ -367,13 +366,9 @@ class Model2Environment:
         rsu_association_provider: Callable[[EnvironmentSlot], Mapping[str, str | None]] | None = None,
         frozen_task_source=None,
         urban_propagation=None,
-        request_history=(),
-        request_prewarm_identity=None,
     ) -> "Model2Environment":
         """Historical A1 replay only. Formal Grid3 uses from_sources via grid3_episode_environment."""
         root = Path(project_root).resolve()
-        if request_history and (history_split_start_time_s is None or request_history[0][0] < history_split_start_time_s):
-            raise EnvironmentConfigurationError('需求预热必须位于本回合所在的既有数据划分')
         scenario_root = root / "data" / "sumo" / scenario_name
         traffic_root = scenario_root / "traffic" / traffic_name
         metadata = _read_json(traffic_root / "run_metadata.json")
@@ -402,20 +397,6 @@ class Model2Environment:
 
         reader = open_trajectory()
         try:
-            history_source = None
-            if request_prewarm_identity is not None:
-                if (request_history or observation_window_time_s is None or history_split_start_time_s is None
-                        or rsu_request_association_strategy != NEAREST_COVERED_RSU):
-                    raise EnvironmentConfigurationError('合成预热需独立配置同一划分内的回合和最近覆盖RSU归属')
-                history_reader = open_trajectory()
-                try:
-                    history_rsus, _, _ = initial_runtime_nodes(topology)
-                    request_history = generate_request_history(history_reader, history_rsus, identity=request_prewarm_identity,
-                        split_start_s=history_split_start_time_s, episode_start_s=observation_window_time_s[0],
-                        window_slots=popularity_window_slots, calculate_reachability=calculate_vehicle_reachability)
-                finally:
-                    history_reader.close()
-                history_source = HISTORY_SOURCE
             task_generator = (TaskGenerator(seed=seed, slot_duration_s=step_length_s)
                               if frozen_task_source is None else None)
             if observation_window_time_s is not None:
@@ -440,8 +421,6 @@ class Model2Environment:
                 rsu_association_provider=rsu_association_provider,
                 frozen_task_source=frozen_task_source,
                 urban_propagation=urban_propagation,
-                request_history=request_history,
-                request_history_source=history_source,
             )
         except BaseException:
             reader.close()

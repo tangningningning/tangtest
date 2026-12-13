@@ -324,6 +324,74 @@ class CacheTriggerRegression(unittest.TestCase):
                        vehicles=vehicles, tasks=tuple(tasks), cache_state=caches,
                        reachability_by_vehicle=reachability)
 
+    def test_deployment_is_atomic_charged_once_and_visible_to_candidate_domain(self):
+        from training.cache_lstm_mappo import cache_update_cost
+
+        node = 'RSU:R0'
+        task = Task('2:0', 'v1', 7, 100, 100, 2)
+        slot = self.slot_with_tasks((task,), {'v1': (node,)})
+        sizes = dict.fromkeys(TASK_TYPES, 8)
+        env = object.__new__(Model2Environment)
+        env._closed = False
+        env.current_slot = 2
+        env._cache_manager = CacheManager((*slot.rsus, *slot.uavs), service_sizes_bit=sizes,
+            initial_cache_by_node={n: state.service_instances for n, state in slot.cache_state.items()})
+        slot = replace(slot, cache_state=env._cache_manager.snapshot(2))
+        self.assertEqual(build_legal_node_sets(slot).nodes_by_task[task.task_id], (slot.cloud.node_id,))
+        proposed = {n: dict(cache.service_instances) for n, cache in slot.cache_state.items()}
+        proposed[node][1], proposed[node][7] = 0, 1
+        invalid = {**proposed, 'RSU:R1': {**proposed['RSU:R1'], 2: 1}}
+        with self.assertRaises(EnvironmentConfigurationError):
+            env.apply_cache_event(slot, invalid)
+        self.assertEqual(env._cache_manager.snapshot(2), slot.cache_state)
+        preview, added = env.preview_cache_event(slot, proposed)
+        self.assertEqual(env._cache_manager.snapshot(2), slot.cache_state)
+        self.assertEqual(dict(added), {n: 8 if n == node else 0 for n in proposed})
+        self.assertEqual(cache_update_cost(added, 4., {node: 2.}), 1.)
+        actual, charged = env.apply_cache_event(slot, proposed)
+        self.assertEqual(preview.cache_state, actual.cache_state)
+        self.assertEqual(charged, added)
+        self.assertEqual(build_legal_node_sets(actual).nodes_by_task[task.task_id], (node,))
+        self.assertEqual(actual.cache_state[node].used_capacity_bit, 8)
+        with self.assertRaises(EnvironmentConfigurationError):
+            env.apply_cache_event(actual, proposed)
+        self.assertEqual(env._cache_manager.snapshot(3)[node].version_slot, 2)
+        self.assertEqual(env._cache_manager.snapshot(3)[node].service_instances, proposed[node])
+
+    def test_causal_prewarm_preserves_unresolved_requests_until_window_eviction(self):
+        from contextlib import nullcontext
+        from simulation.request_prewarm import GRID3_FROZEN_REQUESTS, collect_grid3_request_history
+        from simulation.rsu_service_popularity import NEAREST_COVERED_RSU, RSUServicePopularity, RequestEvent
+
+        topo, *_ = fixture()
+        node = topo.rsus[0].node_id
+        history = RSUServicePopularity(120, 1., strategy=NEAREST_COVERED_RSU)
+        # The one bounded source second has an unknown association, not a verified zero.
+        undecided = RequestEvent('1:1', 'v1', 3, 1, 500., None, 'coverage_unknown', (node,))
+        def slot(local, second):
+            return replace(topo, slot=local, source_time_s=float(second))
+
+        with patch('simulation.rsu_service_popularity.request_events', return_value=(undecided,)) as association:
+            observed = slot(1, 500)
+            observed = replace(observed, rsu_popularity=history.advance(observed))
+            open_window = Mock(return_value=nullcontext(SimpleNamespace(step=lambda: observed)))
+            timed = collect_grid3_request_history(open_window, episode_start_s=501, history_floor=500,
+                                                 window_slots=120)
+        association.assert_called_once()
+        open_window.assert_called_once_with(500, 500)
+        live = RSUServicePopularity(120, 1., strategy=NEAREST_COVERED_RSU)
+        live.seed_history(timed, 501, topo.rsus, source=GRID3_FROZEN_REQUESTS)
+        with patch('simulation.rsu_service_popularity.request_events', return_value=()):
+            for local in range(1, 120):
+                current = live.advance(slot(local, 500+local))
+            self.assertEqual(current.observed_slots, 120)
+            self.assertEqual(current.by_rsu[node].unresolved_window_requests, 1)
+            self.assertIsNone(current.by_rsu[node].requests_per_second)
+            current = live.advance(slot(120, 620))
+        self.assertEqual(current.window_start_slot, 1)
+        self.assertEqual(current.by_rsu[node].unresolved_window_requests, 0)
+        self.assertEqual(current.by_rsu[node].window_total, 0)
+
     def test_unmet_demand_triggers_for_missing_supply_and_full_cache_can_replace(self):
         node = 'RSU:R0'
         slot = self.slot_with_tasks((Task('t1', 'v1', 7, 100, 100, 2),), {'v1': (node,)})

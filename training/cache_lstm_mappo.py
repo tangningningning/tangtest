@@ -11,6 +11,7 @@ import torch
 from torch import nn
 from torch.distributions import Categorical
 
+from simulation.cache_manager import deployment_bits
 from simulation.task_generation import TASK_TYPES, ZIPF_PROBABILITIES
 from training.critic_features import CriticFeatures, expand_state
 
@@ -44,7 +45,7 @@ def feasible_cache_actions(sizes, capacity, current, triggered_services):
     choices = [(0, 1) if bit or i in added_indices else (0,) for i, bit in enumerate(current)]
     return tuple(vector for vector in product(*choices)
                  if (vector == current or any(vector[i] for i in added_indices))
-                 and sum(sizes[service] * bit for service, bit in zip(TASK_TYPES, vector, strict=True)) <= capacity)
+                 and deployment_bits(sizes, vector) <= capacity)
 
 
 class NodeCacheActor(nn.Module):

@@ -1,6 +1,5 @@
 """Assemble validated experiment settings and fresh episode components."""
 
-from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -19,7 +18,8 @@ from network.urban_adaptation import motion_for_scene
 from preparation.prepare_task_arrivals import grid3_inputs, grid3_task_count, open_task_source
 from simulation.trajectory_replay import GRID3_SECONDS, Grid3TrajectoryReplay, ObservationWindowReplay
 from simulation.simulation_environment import Model2Environment
-from simulation.rsu_service_popularity import NEAREST_COVERED_RSU, request_events
+from simulation.request_prewarm import GRID3_FROZEN_REQUESTS, collect_grid3_request_history
+from simulation.rsu_service_popularity import NEAREST_COVERED_RSU
 from training.cache_lstm_mappo import CacheNetworks
 from training.cache_mappo_training import CachePPOTrainer
 from training.mappo_monitoring import episode_monitoring
@@ -48,27 +48,23 @@ def grid3_episode_environment(root, topology, settings, urban, inputs, window, h
     """正式回合唯一环境工厂：因果位置历史、冻结任务及可选的已观测请求历史。"""
     popularity = {key: settings[key] for key in ('popularity_window_slots', 'rsu_request_association_strategy')
                   if key in settings}
-    request_history = []
-    source = None
+    request_history = ()
     lookback = popularity.get('popularity_window_slots')
     if (prewarm_requests and history_floor is not None and lookback
             and popularity.get('rsu_request_association_strategy') == NEAREST_COVERED_RSU):
-        first = max(history_floor, window[0]-lookback)
-        if first < window[0]:
-            with grid3_episode_environment(root, topology, popularity, urban, inputs, (first, window[0]-1)) as past:
-                for _ in range(past.num_slots):
-                    slot = past.step()
-                    requests = request_events(slot, strategy=NEAREST_COVERED_RSU)
-                    request_history.append((slot.source_time_s, Counter(
-                        (e.rsu_id, e.service_type) for e in requests if e.rsu_id is not None)))
-            source = 'grid3_frozen_requests'
+        def open_history(first, last):
+            return grid3_episode_environment(root, topology, popularity, urban, inputs, (first, last))
+
+        request_history = collect_grid3_request_history(open_history,
+            episode_start_s=window[0], history_floor=history_floor, window_slots=lookback)
     reader = ObservationWindowReplay(Grid3TrajectoryReplay(root, topology), *window,
                                       history_split_start_time_s=history_floor)
     tasks = open_task_source(root, start_time_s=window[0], end_time_s=window[1], inputs=inputs)
     try:
         return Model2Environment.from_sources(reader=reader, topology=topology, task_generator=None,
             frozen_task_source=tasks, source_dataset_status='grid3_frozen_tasks', urban_propagation=urban,
-            request_history=request_history, request_history_source=source, **popularity)
+            request_history=request_history,
+            request_history_source=GRID3_FROZEN_REQUESTS if request_history else None, **popularity)
     except BaseException:
         tasks.close()
         reader.close()

@@ -194,6 +194,8 @@ def generate_initial_cache(
     概率必须覆盖1—10且总和为1，绝对容差1e-12，不静默归一化；bit数量为明确整数。
     任一必要大小或容量缺失时，以missing_fields中止全部操作，不能将部分缓存表当作完整初始化。
     """
+    from simulation.cache_manager import deployment_bits
+
     ids = tuple(node_ids)
     if any(not isinstance(n, str) or not n.partition(':')[2]
            or n.partition(':')[0] not in ('RSU', 'UAV') for n in ids):
@@ -242,7 +244,7 @@ def generate_initial_cache(
         )
         vector = {f: int(f in selected) for f in TASK_TYPES}
         # 按CacheManager使用的表示形式独立复查输出。
-        actual_used = sum(sizes[f] * vector[f] for f in TASK_TYPES)
+        actual_used = deployment_bits(sizes, (vector[f] for f in TASK_TYPES))
         if actual_used != used or actual_used > capacities[node]:
             raise InitializationParameterError('Internal cache capacity inconsistency')
         vectors[node] = vector

@@ -181,6 +181,8 @@ class CacheEpisodeRunner:
                         action, logp, mask = actor.configuration(self.states[node][0], candidates, action=chosen)
                     else:
                         action, logp, mask = actor.configuration(self.states[node][0], candidates)
+                    if action not in candidates:
+                        raise ValueError(f'Actor proposed a deployment outside the recorded mask for {node}')
                     actions[node], logps[node], masks[node] = action, float(logp.item()), mask
             observations = {
                 node: {f: dict(requests=counts[node, f][0], unmet_requests=counts[node, f][1],
@@ -206,6 +208,7 @@ class CacheEpisodeRunner:
                     slot, actual_added = self.environment.apply_cache_event(slot, vectors)
                     if actual_added != added or slot.cache_state != preview.cache_state:
                         raise ValueError('Committed cache differs from the evaluated proposal')
+                    # Reconcile the same observation against the accepted deployment, not a second EMA step.
                     observe_local_unmet_demand(
                         slot, potential, self.local_unmet_ema, self.trigger.ema_delta,
                         baseline_ema=ema_before_observation, reset_satisfied=True)

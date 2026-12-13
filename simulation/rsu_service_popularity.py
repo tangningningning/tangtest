@@ -193,14 +193,16 @@ class RSUServicePopularity:
         if len(history) > self.window_slots:
             raise ValueError('需求历史超过统计窗口')
         ids = tuple(n.node_id for n in rsus)
-        for i, (time, counts) in enumerate(history):
+        for i, (time, counts, unresolved) in enumerate(history):
             expected = episode_start_s - (len(history)-i)*self.slot_duration_s
-            if time != expected or any(node not in ids or f not in TASK_TYPES or type(count) is not int or count < 0
-                                       for (node, f), count in counts.items()):
-                raise ValueError('需求历史时刻、归属或请求计数无效')
-        for _, counts in history:
-            self._history.append((Counter(counts), Counter()))
-            self._counts.update(counts)
+            if (time != expected
+                    or any(node not in ids or type(f) is not int or f not in TASK_TYPES
+                           or type(count) is not int or count < 0 for (node, f), count in counts.items())
+                    or any(node not in ids or type(count) is not int or count < 0
+                           for node, count in unresolved.items())):
+                raise ValueError('Invalid source time or RSU request counts in causal preload')
+        for _, counts, unresolved in history:
+            self._append_request_counts(Counter(counts), Counter(unresolved))
         if history:
             self._last_time = history[-1][0]
             self._rsu_ids = ids
@@ -238,13 +240,7 @@ class RSUServicePopularity:
         unresolved = Counter(node for event in events for node in event.possible_rsu_ids)
 
         if self.window_slots is not None:
-            if len(self._history) == self.window_slots:
-                old_counts, old_unresolved = self._history.popleft()
-                self._counts.subtract(old_counts)
-                self._unresolved.subtract(old_unresolved)
-            self._history.append((counts, unresolved))
-            self._counts.update(counts)
-            self._unresolved.update(unresolved)
+            self._append_request_counts(counts, unresolved)
         observed = len(self._history)
         by_rsu = {node: self._node_result(node, counts, observed) for node in rsu_ids}
         self._rsu_ids, self._last_slot, self._last_time = rsu_ids, slot.slot, slot.source_time_s
@@ -254,6 +250,15 @@ class RSUServicePopularity:
             MappingProxyType({f: unassociated[f] for f in TASK_TYPES}),
             MappingProxyType({f: unresolved_by_service[f] for f in TASK_TYPES}),
             MappingProxyType(self.configuration_metadata(len(rsu_ids),observed)))
+
+    def _append_request_counts(self, counts, unresolved):
+        if len(self._history) == self.window_slots:
+            old_counts, old_unresolved = self._history.popleft()
+            self._counts.subtract(old_counts)
+            self._unresolved.subtract(old_unresolved)
+        self._history.append((counts, unresolved))
+        self._counts.update(counts)
+        self._unresolved.update(unresolved)
 
     def _node_result(self, node, current, observed):
         current_counts = MappingProxyType({f: current[node, f] for f in TASK_TYPES})
@@ -275,53 +280,8 @@ class RSUServicePopularity:
 
 
 @dataclass(frozen=True, slots=True)
-class FutureRSUAssociationWeights:
-    """由外部已核实的预测服务关联提供，键为 UAV ID 和固定 RSU ID。"""
-    control_slot: int
-    source: str
-    by_uav: Mapping[str, Mapping[str, float]]
-
-
-@dataclass(frozen=True, slots=True)
 class UAVRegionalDemand:
     status: str
     weighted_window_requests: Mapping[int, float] | None = None
     reasons: tuple[str, ...] = ()
     weight_source: str | None = None
-
-
-def derive_uav_rsu_demand(snapshot: RSUPopularitySnapshot, uav_ids,
-                          weights: FutureRSUAssociationWeights | None = None):
-    """按有效未来权重加总RSU窗口请求数。函数不保存UAV状态。"""
-    ids = tuple(uav_ids)
-    if weights is None:
-        return MappingProxyType({u: UAVRegionalDemand('missing_weights',
-            reasons=('future_rsu_association_weights_by_uav', 'no_future_association_weights_supplied')) for u in ids})
-    if (weights.control_slot != snapshot.slot or not isinstance(weights.source, str)
-        or not weights.source.strip() or set(weights.by_uav) - set(ids)):
-        raise ValueError('Future RSU association weights must identify the current control slot, source and UAV IDs')
-    results = {}
-    for uav in ids:
-        regional = weights.by_uav.get(uav)
-        if regional is None:
-            results[uav] = UAVRegionalDemand('missing_weights',
-                reasons=(f'future_rsu_association_weights_by_uav[{uav}]',))
-            continue
-        if (not isinstance(regional, Mapping) or set(regional) != set(snapshot.by_rsu)
-            or any(type(x) not in (int, float) or not math.isfinite(x) or not 0 <= x <= 1 for x in regional.values())):
-            raise ValueError(f'Future weights for {uav} require explicit finite [0,1] values for every RSU')
-        if snapshot.window_slots is None or snapshot.observed_slots < snapshot.window_slots:
-            results[uav] = UAVRegionalDemand('unavailable_rsu_statistics', reasons=('complete_rsu_window',),
-                                             weight_source=weights.source)
-            continue
-        contributing = tuple(node for node in snapshot.by_rsu if regional[node] > 0)
-        unavailable = tuple(f'{node}:{snapshot.by_rsu[node].status}' for node in contributing
-                            if snapshot.by_rsu[node].status not in ('ready', 'no_requests'))
-        if unavailable:
-            results[uav] = UAVRegionalDemand('unavailable_rsu_statistics', reasons=unavailable,
-                                             weight_source=weights.source)
-            continue
-        values = MappingProxyType({f: math.fsum(regional[node] * snapshot.by_rsu[node].window_counts[f]
-                                                for node in contributing) for f in TASK_TYPES})
-        results[uav] = UAVRegionalDemand('derived', values, weight_source=weights.source)
-    return MappingProxyType(results)
