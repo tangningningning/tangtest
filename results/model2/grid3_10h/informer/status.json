@@ -1,0 +1,19 @@
+{
+  "status": "completed",
+  "completed_epochs": 6,
+  "best_epoch": 5,
+  "best_validation": {
+    "samples": 80410,
+    "normalized_mse": 0.00042284584662816176,
+    "normalized_mae": 0.014151136690585533,
+    "ade_m": 3.775391226155524,
+    "fde_m": 4.2972730529394
+  },
+  "optimizer_steps": 106680,
+  "training_samples": 568958,
+  "artifact_path": "C:\\Users\\tangning\\Desktop\\code\\adaptive_cache_mec\\results\\model2\\grid3_10h\\informer\\informer_best.pt",
+  "trained_artifact_published": true,
+  "training_started_utc": "2026-12-13T14:00:18.5639011+00:00",
+  "training_finished_utc": "2026-12-13T15:05:08.1625056+00:00",
+  "training_elapsed_seconds": 3889.5929932
+}

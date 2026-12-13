@@ -1,0 +1,10 @@
+{
+  "split": "test",
+  "best_epoch": 5,
+  "device": "cuda",
+  "samples": 161679,
+  "normalized_mse": 0.00041748384453551456,
+  "normalized_mae": 0.014101673313596665,
+  "ade_m": 3.76122474029944,
+  "fde_m": 4.28705530884521
+}
